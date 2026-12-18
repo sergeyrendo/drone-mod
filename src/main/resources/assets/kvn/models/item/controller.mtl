@@ -1,0 +1,54 @@
+newmtl rubber
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/rubber
+
+newmtl carbon
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/carbon
+
+newmtl armor
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/armor
+
+newmtl steel
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/steel
+
+newmtl serial
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/serial
+
+newmtl tx12
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/tx12
+
+newmtl silver
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/silver
+
+newmtl mint
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/mint
+
+newmtl straw
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/straw
+
+newmtl amber
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/amber
+
+newmtl lcd
+Ka 0.65 0.65 0.65
+Kd 1 1 1
+map_Kd kvn:block/lcd

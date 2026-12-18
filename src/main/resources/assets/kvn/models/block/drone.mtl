@@ -1,0 +1,74 @@
+newmtl straw
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/straw
+
+newmtl carbon
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/carbon
+
+newmtl rubber
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/rubber
+
+newmtl silver
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/silver
+
+newmtl steel
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/steel
+
+newmtl moss
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/moss
+
+newmtl olive
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/olive
+
+newmtl armor
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/armor
+
+newmtl kvn
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/kvn
+
+newmtl serial
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/serial
+
+newmtl red
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/red
+
+newmtl optic
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/optic
+
+newmtl mint
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/mint
+
+newmtl led
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/led
+
+newmtl copper
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/copper

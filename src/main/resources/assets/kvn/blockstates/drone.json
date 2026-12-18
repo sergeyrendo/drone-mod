@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=south": {
+      "model": "kvn:block/drone",
+      "y": 0
+    },
+    "facing=west": {
+      "model": "kvn:block/drone",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "kvn:block/drone",
+      "y": 180
+    },
+    "facing=east": {
+      "model": "kvn:block/drone",
+      "y": 270
+    }
+  }
+}

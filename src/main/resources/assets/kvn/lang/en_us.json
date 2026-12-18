@@ -1,0 +1,6 @@
+{
+  "block.kvn.drone": "KVN Drone",
+  "item.kvn.controller": "TX12 Controller",
+  "hint.kvn.use": "Right-click to toggle the FPV display",
+  "hint.kvn.channel": "Sneak + right-click to cycle screens"
+}

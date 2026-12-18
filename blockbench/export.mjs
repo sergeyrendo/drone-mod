@@ -1,0 +1,79 @@
+// Refresh the Forge resources after editing the meshes in Blockbench 5.
+// Run with Node.js from any directory. Both projects share material names.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const assets = join(here, '../src/main/resources/assets/kvn');
+const images = new Map();
+const light = { mint: 1, led: 1, amber: 1, lcd: 0.65 };
+const fmt = x => +x.toFixed(7);
+
+function readTexture(t) {
+    assert.match(t.name, /^[a-z0-9_]+\.png$/);
+    assert.match(t.source, /^data:image\/png;base64,/);
+    const data = Buffer.from(t.source.split(',')[1], 'base64');
+    assert.equal(data.readUInt32BE(16), 16, t.name);
+    assert.equal(data.readUInt32BE(20), 16, t.name);
+    if (images.has(t.name)) {
+        assert(images.get(t.name).equals(data), 'Different textures share the name ' + t.name);
+    }
+    images.set(t.name, data);
+    return t.name.slice(0, -4);
+}
+
+// BB mesh vertices are relative to the element pivot. OBJ coordinates for
+// Forge are in blocks, measured from the lower north-west corner.
+function bake(project, path, scale, offsetY) {
+    const model = JSON.parse(readFileSync(join(here, project + '.bbmodel'), 'utf8'));
+    const names = model.textures.map(readTexture);
+    const vertices = [], uv = new Map(), faces = new Map();
+    for (const obj of [...model.groups, ...model.elements]) {
+        assert(!obj.rotation?.some(Boolean), 'Bake rotations before export: ' + obj.name);
+    }
+    for (const mesh of model.elements) {
+        if (mesh.export === false) continue;
+        assert.equal(mesh.type, 'mesh', 'Convert to mesh: ' + mesh.name);
+        const indices = new Map();
+        for (const [key, v] of Object.entries(mesh.vertices)) {
+            const p = v.map((x, i) => (x + mesh.origin[i]) / scale + (i === 1 ? offsetY : 0.5));
+            assert(p.every(Number.isFinite), mesh.name);
+            indices.set(key, vertices.push('v ' + p.map(fmt).join(' ')));
+        }
+        for (const f of Object.values(mesh.faces)) {
+            const name = names[f.texture];
+            assert(name && [3, 4].includes(f.vertices.length), mesh.name);
+            const refs = f.vertices.map(key => {
+                const [u, v] = f.uv[key];
+                assert(indices.has(key) && u >= 0 && u <= 16 && v >= 0 && v <= 16, mesh.name);
+                const pair = fmt(u / 16) + ' ' + fmt(1 - v / 16);
+                if (!uv.has(pair)) uv.set(pair, uv.size + 1);
+                return indices.get(key) + '/' + uv.get(pair);
+            });
+            if (!faces.has(name)) faces.set(name, []);
+            faces.get(name).push('f ' + refs.join(' '));
+        }
+    }
+
+    const base = join(assets, 'models', path);
+    const obj = ['mtllib ' + path.split('/').pop() + '.mtl', ...vertices,
+        ...Array.from(uv.keys(), pair => 'vt ' + pair), 'o ' + project];
+    const mtl = [];
+    for (const [name, polygons] of faces) {
+        obj.push('usemtl ' + name, ...polygons);
+        const k = light[name] ?? 0;
+        mtl.push('newmtl ' + name, `Ka ${k} ${k} ${k}`, 'Kd 1 1 1', 'map_Kd kvn:block/' + name, '');
+    }
+    mkdirSync(dirname(base), { recursive: true });
+    writeFileSync(base + '.obj', obj.join('\n') + '\n');
+    writeFileSync(base + '.mtl', mtl.join('\n'));
+    console.log(project, model.elements.length, 'meshes,', vertices.length, 'vertices');
+}
+
+bake('kvn', 'block/drone', 32, 0);
+bake('tx12', 'item/controller', 31, 0.035);
+mkdirSync(join(assets, 'textures/block'), { recursive: true });
+for (const [name, data] of images) writeFileSync(join(assets, 'textures/block', name), data);
+

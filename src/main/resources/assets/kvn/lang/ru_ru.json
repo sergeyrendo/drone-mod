@@ -1,0 +1,6 @@
+{
+  "block.kvn.drone": "Дрон KVN",
+  "item.kvn.controller": "Пульт TX12",
+  "hint.kvn.use": "ПКМ — включить или выключить HUD",
+  "hint.kvn.channel": "Shift + ПКМ — сменить экран"
+}
