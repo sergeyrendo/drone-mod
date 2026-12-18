@@ -1,0 +1,54 @@
+{
+  "loader": "forge:separate_transforms",
+  "gui_light": "front",
+  "textures": { "particle": "kvn:block/fpv_shell" },
+  "perspectives": {
+    "gui": {
+      "loader": "forge:item_layers",
+      "textures": { "layer0": "kvn:item/fpv_goggles" }
+    }
+  },
+  "base": {
+    "loader": "forge:obj",
+    "model": "kvn:models/item/fpv_goggles.obj",
+    "automatic_culling": false,
+    "flip_v": true,
+    "ambientocclusion": false,
+    "textures": { "particle": "kvn:block/fpv_shell" },
+    "display": {
+      "head": {
+        "rotation": [0, 180, 0],
+        "scale": [1.6, 1.6, 1.6]
+      },
+      "thirdperson_righthand": {
+        "rotation": [-20, 180, 0],
+        "translation": [0, 2, 1],
+        "scale": [0.65, 0.65, 0.65]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [-20, 180, 0],
+        "translation": [0, 2, 1],
+        "scale": [0.65, 0.65, 0.65]
+      },
+      "firstperson_righthand": {
+        "rotation": [-6, 6, 0],
+        "translation": [-1.65, 3.55, -4],
+        "scale": [0.51, 0.51, 0.51]
+      },
+      "firstperson_lefthand": {
+        "rotation": [-6, 6, 0],
+        "translation": [-1.65, 3.55, -4],
+        "scale": [0.51, 0.51, 0.51]
+      },
+      "ground": {
+        "translation": [0, 2.5, 0],
+        "scale": [0.64, 0.64, 0.64]
+      },
+      "fixed": {
+        "rotation": [0, 180, 0],
+        "translation": [0, 0, -4],
+        "scale": [1, 1, 1]
+      }
+    }
+  }
+}

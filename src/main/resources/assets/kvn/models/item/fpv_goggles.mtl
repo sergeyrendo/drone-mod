@@ -1,0 +1,19 @@
+newmtl fpv_shell
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_shell
+
+newmtl fpv_strap
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_strap
+
+newmtl fpv_panel
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_panel
+
+newmtl fpv_optics
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_optics

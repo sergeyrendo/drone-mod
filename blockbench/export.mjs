@@ -1,5 +1,5 @@
 // Refresh the Forge resources after editing the meshes in Blockbench 5.
-// Run with Node.js from any directory. Both projects share material names.
+// Run with Node.js from any directory. Projects share material names.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -50,6 +50,7 @@ function podParts(model, project) {
 // BB mesh vertices are relative to the element pivot. OBJ coordinates for
 // Forge are in blocks, measured from the lower north-west corner.
 function bake(project, path, scale, offsetY) {
+    if (process.argv.length > 2 && !process.argv.slice(2).includes(project)) return;
     const model = JSON.parse(readFileSync(join(here, project + '.bbmodel'), 'utf8'));
     const names = model.textures.map(readTexture);
     const vertices = [], uv = new Map(), parts = new Map();
@@ -109,6 +110,9 @@ function bake(project, path, scale, offsetY) {
 
 bake('kvn', 'block/drone', 32, 0);
 bake('tx12', 'item/controller', 31, 0.035);
+// The head center is at Y=4 in Blockbench. The head display scale cancels vanilla's 0.625.
+bake('fpv_goggles', 'item/fpv_goggles', 16, 0.25);
+assert(images.size, 'Expected a Blockbench project name: kvn, tx12, fpv_goggles');
 mkdirSync(join(assets, 'textures/block'), { recursive: true });
 for (const [name, data] of images) writeFileSync(join(assets, 'textures/block', name), data);
 

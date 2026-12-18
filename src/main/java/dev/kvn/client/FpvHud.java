@@ -48,6 +48,9 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.use").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.fly").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.channel").withStyle(ChatFormatting.GRAY));
+        } else if (event.getItemStack().is(KvnMod.FPV_GOGGLES.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.goggles").withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.preview").withStyle(ChatFormatting.GRAY));
         } else if (event.getItemStack().is(KvnMod.DRONE_ITEM.get())) {
             event.getToolTip().add(Component.translatable("hint.kvn.pod").withStyle(ChatFormatting.GREEN));
         }
@@ -56,13 +59,16 @@ public final class FpvHud {
     @SubscribeEvent
     public static void hideVanilla(RenderGuiOverlayEvent.Pre event) {
         var id = event.getOverlay().id();
-        if (FlightControl.powered(held()) && (id.equals(VanillaGuiOverlay.CROSSHAIR.id())
-                || id.equals(VanillaGuiOverlay.ITEM_NAME.id()) || id.equals(VanillaGuiOverlay.HOTBAR.id())))
+        if (!Display.receiver(Minecraft.getInstance()).isEmpty() && !id.equals(VanillaGuiOverlay.CHAT_PANEL.id()))
             event.setCanceled(true);
     }
 
     @SubscribeEvent
     public static void hands(RenderHandEvent event) {
+        if (!Display.receiver(Minecraft.getInstance()).isEmpty()) {
+            event.setCanceled(true);
+            return;
+        }
         if (!Handheld.supported(held())) return;
         event.setCanceled(true);
         if (event.getHand() == InteractionHand.MAIN_HAND) Grip.firstPerson(event, held());
@@ -75,8 +81,10 @@ public final class FpvHud {
 
     static void draw(GuiGraphics g, Drone drone, int ticks, int screen) {
         Minecraft mc = Minecraft.getInstance();
-        int w = WIDTH, h = HEIGHT;
         g.pose().pushPose();
+        float scale = Math.min((float) g.guiWidth() / WIDTH, (float) g.guiHeight() / HEIGHT);
+        int w = Math.round(g.guiWidth() / scale), h = Math.round(g.guiHeight() / scale);
+        g.pose().scale(scale, scale, 1);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         if (ticks < BOOT_TICKS || (screen == 0 && drone != null)) {
@@ -124,7 +132,10 @@ public final class FpvHud {
         region(g, 535 + right / 2, 10, 535, 10, 285, 60);                 // voltage
         region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);              // cross
         region(g, 0, 425 + bottom, 0, 425, 212, 165);                     // link
-        region(g, 1025 + right, 390 + bottom, 1025, 390, 255, 154);       // current, throttle
+        region(g, 1025 + right, 390 + bottom, 1025, 390, 255, 117);
+        region(g, 1025 + right, 507 + bottom, 1025, 507, 96, 37);
+        int percent = number(g, 1130 + right, 513 + bottom, Integer.toString(drone.power()));
+        region(g, percent + 8, 507 + bottom, 1179, 507, 27, 37);
         region(g, 1025 + right, 544 + bottom, 1025, 544, 130, 42);
         region(g, 0, 642 + bottom, 0, 642, 222, 44);                      // firmware
         region(g, 0, 686 + bottom, 0, 686, 780, 37);                       // status line
@@ -136,7 +147,7 @@ public final class FpvHud {
         int end = number(g, 26, 101, decimal(drone.getY()));
         region(g, end + 6, 96, 104, 96, 97, 36);                          // alt m
         number(g, 650 + right / 2, 656 + bottom, Integer.toString(Minecraft.getInstance().getFps()));
-        number(g, 1162 + right, 549 + bottom, decimal(drone.getXRot()));
+        number(g, 1162 + right, 549 + bottom, decimal(drone.noseAngle()));
     }
 
     private static String twoDigits(int n) {

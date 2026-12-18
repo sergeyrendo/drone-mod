@@ -4,6 +4,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -17,6 +20,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkHooks;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.UUID;
 
@@ -25,7 +30,15 @@ public final class Drone extends Entity {
     private static final double CRASH_SPEED = 0.50; // blocks per tick
     private UUID owner;
     private ServerPlayer pilot;
-    private Vec3 input = Vec3.ZERO;
+    public static final float SCALE = 2f / 3f;
+    private static final EntityDataAccessor<Quaternionf> ROTATION =
+            SynchedEntityData.defineId(Drone.class, EntityDataSerializers.QUATERNION);
+    private static final EntityDataAccessor<Integer> POWER =
+            SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
+    private Quaternionf previous = new Quaternionf(), current = new Quaternionf();
+    private int powerChange, turn;
+    private float pitchDelta, rollDelta;
+    private float yawRate, motorPower;
     private int lastInput;
     private Vec3 target;
     private float lastYaw, lastPitch;
@@ -38,6 +51,7 @@ public final class Drone extends Entity {
     void place(Player player, Vec3 base) {
         owner = player.getUUID();
         moveTo(base.x, base.y, base.z, player.getYRot(), 12);
+        levelFrame();
     }
 
     @Override
@@ -56,15 +70,66 @@ public final class Drone extends Entity {
     void connect(ServerPlayer player) {
         owner = player.getUUID();
         pilot = player;
-        input = Vec3.ZERO;
+        resetInput();
+        entityData.set(POWER, 50);
+        motorPower = 50;
         lastInput = tickCount;
     }
 
-    void steer(ServerPlayer player, int forward, int left, int lift, float yaw, float pitch) {
-        if (pilot != player || !Float.isFinite(yaw) || !Float.isFinite(pitch)) return;
-        setRot(Mth.wrapDegrees(yaw), Mth.clamp(pitch, -55, 75));
-        input = new Vec3(Integer.signum(left), Integer.signum(lift), Integer.signum(forward));
+    void steer(ServerPlayer player, int power, int yaw, float pitch, float roll) {
+        if (pilot != player || !Float.isFinite(roll) || !Float.isFinite(pitch)) return;
+        powerChange = Integer.signum(power);
+        turn = Integer.signum(yaw);
+        pitchDelta += pitch;
+        rollDelta += roll;
         lastInput = tickCount;
+    }
+
+    private void resetInput() {
+        powerChange = turn = 0;
+        yawRate = 0;
+        pitchDelta = rollDelta = 0;
+    }
+
+    private void levelFrame() {
+        entityData.set(ROTATION, new Quaternionf().rotationY(-getYRot() * Mth.DEG_TO_RAD));
+    }
+
+    public Quaternionf orientation(float partial) {
+        return new Quaternionf(previous).slerp(current, partial);
+    }
+
+    public int power() {
+        return entityData.get(POWER);
+    }
+
+    public float noseAngle() {
+        float vertical = current.transform(new Vector3f(0, 0, 1)).y;
+        return (float) Math.toDegrees(Math.asin(Mth.clamp(-vertical, -1f, 1f)));
+    }
+
+    private Vec3 fly(Vec3 velocity) {
+        if (tickCount - lastInput > 6) resetInput();
+        entityData.set(POWER, Mth.clamp(power() + 2 * powerChange, 0, 100));
+        motorPower += (power() - motorPower) * 0.4f;
+        yawRate += (turn * 4f - yawRate) * 0.35f;
+        float heading = yawRate;
+        // Consume part of the pending mouse movement each tick, preserving total travel.
+        float pitchStep = Mth.clamp(pitchDelta * 0.45f, -24f, 24f);
+        float rollStep = Mth.clamp(rollDelta * 0.45f, -24f, 24f);
+        setYRot(getYRot() + heading);
+        // World heading, then body-local pitch and roll. Never decompose into Euler angles.
+        Quaternionf rotation = new Quaternionf(entityData.get(ROTATION))
+                .rotateLocalY(-heading * Mth.DEG_TO_RAD)
+                .rotateX(pitchStep * Mth.DEG_TO_RAD)
+                .rotateZ(rollStep * Mth.DEG_TO_RAD).normalize();
+        pitchDelta -= pitchStep;
+        rollDelta -= rollStep;
+        entityData.set(ROTATION, rotation);
+        Vector3f thrust = rotation.transform(new Vector3f(0, 1, 0));
+        double gravity = 0.07;
+        double force = gravity * motorPower / 50.0;
+        return velocity.add(thrust.x * force, thrust.y * force - gravity, thrust.z * force).scale(0.91);
     }
 
     public boolean atCrashSpeed() {
@@ -75,6 +140,8 @@ public final class Drone extends Entity {
     public void tick() {
         super.tick();
         if (level().isClientSide) {
+            previous = current;
+            current = entityData.get(ROTATION);
             yRotO = getYRot() - Mth.wrapDegrees(getYRot() - lastYaw);
             xRotO = lastPitch;
             lastYaw = getYRot();
@@ -87,26 +154,26 @@ public final class Drone extends Entity {
         }
 
         if (pilot != null && (!pilot.isAlive() || pilot.isRemoved() || pilot.level() != level()
-                || !available(pilot) || !FlightControl.linked(pilot.getMainHandItem(), this))) {
+                || !available(pilot) || tickCount - lastInput > 40 || !FlightControl.linked(pilot.getMainHandItem(), this))) {
+            if (FlightControl.linked(pilot.getMainHandItem(), this)) {
+                FlightControl.stop(pilot.getMainHandItem(), level());
+                pilot.displayClientMessage(net.minecraft.network.chat.Component.translatable("kvn.link.lost"), true);
+            }
             pilot = null;
+            entityData.set(POWER, 0);
         }
         Vec3 velocity = getDeltaMovement();
         if (pilot != null) {
-            if (tickCount - lastInput > 6) input = Vec3.ZERO;
-            Vec3 horizontal = new Vec3(input.x, 0, input.z).normalize().scale(0.55)
-                    .yRot(-getYRot() * Mth.DEG_TO_RAD);
-            Vec3 desired = horizontal.add(0, input.y * 0.32, 0);
-            velocity = velocity.lerp(desired, 0.32);
-            if (position().add(velocity).distanceToSqr(pilot.position()) > (RANGE - 1) * (RANGE - 1)
-                    && velocity.dot(position().subtract(pilot.position())) > 0) velocity = Vec3.ZERO;
+            velocity = fly(velocity);
         } else {
+            if (onGround()) levelFrame();
             velocity = new Vec3(velocity.x * 0.75, Math.max(-0.25, velocity.y - 0.04), velocity.z * 0.75);
         }
         if (getY() + velocity.y > level().getMaxBuildHeight() - 1) {
             velocity = velocity.with(Direction.Axis.Y, Math.min(0, velocity.y));
         }
         if (!level().hasChunkAt(blockPosition().offset(Mth.floor(velocity.x * 3), 0, Mth.floor(velocity.z * 3)))) {
-            velocity = Vec3.ZERO;
+            velocity = new Vec3(0, velocity.y, 0);
         }
         setDeltaMovement(velocity);
         boolean fast = atCrashSpeed();
@@ -149,6 +216,12 @@ public final class Drone extends Entity {
 
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
+        if (player.getItemInHand(hand).is(KvnMod.FPV_GOGGLES.get())) {
+            if (player instanceof ServerPlayer serverPlayer) {
+                FpvGoggles.pair(serverPlayer, player.getItemInHand(hand), this);
+            }
+            return InteractionResult.sidedSuccess(level().isClientSide);
+        }
         if (!player.getItemInHand(hand).isEmpty()) return InteractionResult.PASS;
         if (!level().isClientSide && pilot == null && (owner == null || owner.equals(player.getUUID()))) {
             player.setItemInHand(hand, new ItemStack(KvnMod.DRONE_ITEM.get()));
@@ -158,10 +231,14 @@ public final class Drone extends Entity {
     }
 
     @Override
-    protected void defineSynchedData() {}
+    protected void defineSynchedData() {
+        entityData.define(ROTATION, new Quaternionf());
+        entityData.define(POWER, 0);
+    }
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        levelFrame();
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
     }
 
