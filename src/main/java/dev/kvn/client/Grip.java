@@ -1,0 +1,255 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import dev.kvn.Drone;
+import dev.kvn.FlightControl;
+import dev.kvn.Handheld;
+import dev.kvn.KvnMod;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.layers.PlayerItemInHandLayer;
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
+import net.minecraft.client.renderer.entity.player.PlayerRenderer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.PlayerModelPart;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
+import net.minecraftforge.client.extensions.common.IClientItemExtensions;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+public final class Grip implements IClientItemExtensions {
+    public static final Grip INSTANCE = new Grip();
+    private static final HumanoidModel.ArmPose HOLD = HumanoidModel.ArmPose.create("KVN_HOLD", true,
+            (model, player, arm) -> {
+                ItemStack stack = player.getMainHandItem();
+                float press = press(stack, Minecraft.getInstance().getFrameTime());
+                float raise = raise(stack, Minecraft.getInstance().getFrameTime());
+                float angle = -1.12f - 0.31f * raise;
+                model.rightArm.setRotation(angle - press * 0.08f, -0.15f - press * 0.38f, 0);
+                model.leftArm.setRotation(angle, 0.15f, 0);
+                if (stack.is(KvnMod.CONTROLLER.get()) && raise > 0) {
+                    model.head.xRot = Mth.lerp(raise, model.head.xRot, 0.70f);
+                    model.head.yRot *= 1 - raise;
+                }
+            });
+
+    @Override
+    public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+        return hand == InteractionHand.MAIN_HAND ? HOLD : null;
+    }
+
+    private static float elapsed(ItemStack stack, String key, float partial) {
+        if (!stack.hasTag() || !stack.getTag().contains(key)) return 100;
+        return Minecraft.getInstance().level.getGameTime() - stack.getTag().getLong(key) + partial;
+    }
+
+    private static float press(ItemStack stack, float partial) {
+        float t = Mth.clamp(elapsed(stack, "PressedAt", partial) / 9f, 0, 1);
+        return Mth.sin(t * Mth.PI);
+    }
+
+    private static float raise(ItemStack stack, float partial) {
+        float t = Mth.clamp((elapsed(stack, "PressedAt", partial) - 5) / 9f, 0, 1);
+        float smooth = t * t * (3 - 2 * t);
+        return FlightControl.powered(stack) ? smooth : 1 - smooth;
+    }
+
+    @SubscribeEvent
+    public static void register(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(KvnMod.FLYING_DRONE.get(), Aircraft::new);
+    }
+
+    @SubscribeEvent
+    public static void layers(EntityRenderersEvent.AddLayers event) {
+        for (String skin : event.getSkins()) {
+            PlayerRenderer renderer = event.getSkin(skin);
+            if (renderer != null) renderer.layers.replaceAll(layer -> layer.getClass() == PlayerItemInHandLayer.class
+                    ? new BothHands(renderer, layer) : layer);
+        }
+    }
+
+    private static final class BothHands extends RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> {
+        private final RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> vanilla;
+
+        BothHands(PlayerRenderer renderer, RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> vanilla) {
+            super(renderer);
+            this.vanilla = vanilla;
+        }
+
+        @Override
+        public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player,
+                           float walk, float amount, float partial, float age, float yaw, float pitch) {
+            ItemStack stack = player.getMainHandItem();
+            if (!Handheld.supported(stack)) {
+                vanilla.render(pose, buffers, light, player, walk, amount, partial, age, yaw, pitch);
+                return;
+            }
+            float up = raise(stack, partial);
+            pose.pushPose();
+            pose.translate(0, getParentModel().rightArm.y / 16f + 0.25f - up * 0.18f, -0.59f - up * 0.095f);
+            pose.mulPose(Axis.ZP.rotationDegrees(180));
+            if (stack.is(KvnMod.CONTROLLER.get())) {
+                pose.mulPose(Axis.XP.rotationDegrees(-36 - up * 6));
+                pose.scale(0.82f, 0.82f, 0.82f);
+                pose.translate(-0.5, -0.34, -0.51);
+                radio(stack, pose, buffers, light, partial);
+            } else {
+                pose.scale(0.68f, 0.68f, 0.68f);
+                pose.translate(0, 0.28, 0);
+                drone(stack, pose, buffers, light);
+            }
+            pose.popPose();
+        }
+    }
+
+    static void firstPerson(RenderHandEvent event, ItemStack stack) {
+        PoseStack pose = event.getPoseStack();
+        MultiBufferSource buffers = event.getMultiBufferSource();
+        int light = event.getPackedLight();
+        float partial = event.getPartialTick();
+        pose.pushPose();
+        if (stack.is(KvnMod.CONTROLLER.get())) {
+            float up = raise(stack, partial);
+            // Fit the actual LCD to the hand projection, including narrow windows.
+            var projection = RenderSystem.getProjectionMatrix();
+            float distance = 0.35f;
+            float zoom = 2 * distance * Math.min(0.82f / (0.25452f * projection.m00()),
+                    0.78f / (0.12839f * projection.m11()));
+            pose.translate(0, -0.24f * (1 - up), Mth.lerp(up, -0.86f, -distance));
+            pose.mulPose(Axis.XP.rotationDegrees(-16 * (1 - up)));
+            float size = Mth.lerp(up, 0.89f, zoom);
+            pose.scale(size, size, size);
+            pose.translate(-0.5, Mth.lerp(up, -0.34f, -0.18855f), -0.599);
+            radio(stack, pose, buffers, light, partial);
+            arm(pose, buffers, light, false, 0.18f, 0.30f, 0.545f);
+            float push = press(stack, partial);
+            arm(pose, buffers, light, true, 0.82f - 0.29f * push, 0.30f + 0.115f * push, 0.545f + 0.071f * push);
+        } else {
+            pose.translate(0, -0.08, -0.89);
+            pose.mulPose(Axis.XP.rotationDegrees(18));
+            pose.scale(0.82f, 0.82f, 0.82f);
+            drone(stack, pose, buffers, light);
+            for (int side : new int[]{-1, 1}) arm(pose, buffers, light, side > 0, side * 0.30f, -0.31f, 0.13f);
+        }
+        pose.popPose();
+    }
+
+    private static void arm(PoseStack pose, MultiBufferSource buffers, int light, boolean right,
+                            float x, float y, float z) {
+        var mc = Minecraft.getInstance();
+        var player = mc.player;
+        if (player.isInvisible() || !(mc.getEntityRenderDispatcher().getRenderer(player) instanceof PlayerRenderer renderer)) return;
+        var model = renderer.getModel();
+        pose.pushPose();
+        pose.translate(x, y, z);
+        pose.mulPose(Axis.YP.rotationDegrees(right ? 28 : -28));
+        pose.mulPose(Axis.XP.rotationDegrees(-49));
+        pose.scale(0.78f, 0.78f, 0.78f);
+        pose.translate(right ? 0.06 : -0.06, -0.625, 0);
+        part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(player.getSkinTextureLocation()), light);
+        if (player.isModelPartShown(right ? PlayerModelPart.RIGHT_SLEEVE : PlayerModelPart.LEFT_SLEEVE))
+            part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(player.getSkinTextureLocation()), light);
+        pose.popPose();
+    }
+
+    private static void part(ModelPart part, PoseStack pose, MultiBufferSource buffers, RenderType type, int light) {
+        var previous = part.storePose();
+        part.setPos(0, 0, 0);
+        part.setRotation(0, 0, 0);
+        part.render(pose, buffers.getBuffer(type), light, OverlayTexture.NO_OVERLAY);
+        part.loadPose(previous);
+    }
+
+    private static BakedModel cached;
+    private static final List<BakedQuad> body = new ArrayList<>(), button = new ArrayList<>(), lcd = new ArrayList<>();
+
+    private static void radio(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light, float partial) {
+        var mc = Minecraft.getInstance();
+        var renderer = mc.getItemRenderer();
+        var model = renderer.getModel(stack, mc.level, null, 0);
+        if (model != cached) {
+            body.clear();
+            button.clear();
+            lcd.clear();
+            for (var quad : model.getQuads(null, null, RandomSource.create(42))) {
+                if (Math.abs(Float.intBitsToFloat(quad.getVertices()[2]) - 0.5956452f) < 0.00001f)
+                    lcd.add(quad);
+                else (powerKey(quad) ? button : body).add(quad);
+            }
+            cached = model;
+        }
+        var vertices = buffers.getBuffer(RenderType.entityCutout(TextureAtlas.LOCATION_BLOCKS));
+        renderer.renderQuadList(pose, vertices, body, stack, light, OverlayTexture.NO_OVERLAY);
+        if (!Display.active(stack)) renderer.renderQuadList(pose, vertices, lcd, stack, light, OverlayTexture.NO_OVERLAY);
+        pose.pushPose();
+        pose.translate(0, 0, -0.0105 * press(stack, partial));
+        renderer.renderQuadList(pose, vertices, button, stack, light, OverlayTexture.NO_OVERLAY);
+        pose.popPose();
+        Display.draw(stack, pose, buffers);
+    }
+
+    // Isolate the moving cap, rim and power glyph in the TX12 OBJ. Leave the rubber socket fixed.
+    private static boolean powerKey(BakedQuad quad) {
+        int[] data = quad.getVertices();
+        for (int i = 0; i < data.length; i += data.length / 4) {
+            float x = Float.intBitsToFloat(data[i]), y = Float.intBitsToFloat(data[i + 1]), z = Float.intBitsToFloat(data[i + 2]);
+            if (Math.abs(x - 0.5f) > 0.0301f || y < 0.394f || y > 0.44f || z < 0.587f) return false;
+        }
+        return true;
+    }
+
+    private static void drone(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light) {
+        var mc = Minecraft.getInstance();
+        mc.getItemRenderer().renderStatic(stack, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY, pose, buffers, mc.level, 0);
+    }
+
+    private static final class Aircraft extends EntityRenderer<Drone> {
+        private final ItemStack model = new ItemStack(KvnMod.DRONE_ITEM.get());
+
+        Aircraft(EntityRendererProvider.Context context) {
+            super(context);
+            shadowRadius = 0.38f;
+        }
+
+        @Override
+        public void render(Drone entity, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
+            pose.pushPose();
+            pose.translate(0, 0.5, 0);
+            pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+            drone(model, pose, buffers, light);
+            pose.popPose();
+            super.render(entity, yaw, partial, pose, buffers, light);
+        }
+
+        @Override
+        public ResourceLocation getTextureLocation(Drone entity) {
+            return TextureAtlas.LOCATION_BLOCKS;
+        }
+    }
+}

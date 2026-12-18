@@ -1,10 +1,14 @@
 {
+  "itemGroup.kvn.fpv": "KVN FPV",
+  "item.kvn.drone": "KVN Drone",
   "block.kvn.drone": "KVN Drone",
   "hint.kvn.pod": "Right-click a placed drone with an empty hand to change its shell",
   "pod.kvn.standard": "Shell • Standard",
   "pod.kvn.og7v": "Shell • OG-7V",
   "pod.kvn.tbg7v": "Shell • TBG-7V",
   "item.kvn.controller": "TX12 Controller",
-  "hint.kvn.use": "Right-click to toggle the FPV display",
-  "hint.kvn.channel": "Sneak + right-click to cycle screens"
+  "entity.kvn.drone": "KVN Drone",
+  "hint.kvn.use": "Right-click a drone to pair, right-click to toggle power",
+  "hint.kvn.fly": "WASD to fly, mouse to look, Space / Shift to ascend / descend",
+  "hint.kvn.channel": "Sneak + right-click to cycle screens. Empty hand to pick up drone"
 }
