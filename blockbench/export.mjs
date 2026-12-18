@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const here = dirname(fileURLToPath(import.meta.url));
 const assets = join(here, '../src/main/resources/assets/kvn');
 const images = new Map();
-const light = { mint: 1, led: 1, amber: 1, lcd: 0.65 };
+const light = { mint: 1, led: 1, amber: 1, indicator: 1, lcd: 0.65 };
 const fmt = x => +x.toFixed(7);
 
 function readTexture(t) {
@@ -24,18 +24,46 @@ function readTexture(t) {
     return t.name.slice(0, -4);
 }
 
+// Forge toggles OBJ parts by name. Ignore editor visibility so hidden pods
+// are available in game even when only one is shown in Blockbench.
+function podParts(model, project) {
+    const groups = new Map(model.groups.map(g => [g.uuid, g.name]));
+    const parts = new Map();
+    const required = new Set(['pod_standard', 'pod_og7v', 'pod_tbg7v']);
+    function walk(nodes, part) {
+        for (const node of nodes) {
+            if (typeof node === 'string') {
+                parts.set(node, part);
+                continue;
+            }
+            const suffix = groups.get(node.uuid).split(' / ').at(-1);
+            const pod = suffix.startsWith('pod_');
+            if (pod) assert(required.delete(suffix), 'Unknown or duplicate pod group: ' + suffix);
+            walk(node.children, pod ? suffix : part);
+        }
+    }
+    walk(model.outliner, project);
+    if (project === 'kvn') assert(!required.size, 'Missing groups: ' + [...required]);
+    return parts;
+}
+
 // BB mesh vertices are relative to the element pivot. OBJ coordinates for
 // Forge are in blocks, measured from the lower north-west corner.
 function bake(project, path, scale, offsetY) {
     const model = JSON.parse(readFileSync(join(here, project + '.bbmodel'), 'utf8'));
     const names = model.textures.map(readTexture);
-    const vertices = [], uv = new Map(), faces = new Map();
+    const vertices = [], uv = new Map(), parts = new Map();
+    const membership = podParts(model, project);
     for (const obj of [...model.groups, ...model.elements]) {
         assert(!obj.rotation?.some(Boolean), 'Bake rotations before export: ' + obj.name);
     }
     for (const mesh of model.elements) {
         if (mesh.export === false) continue;
         assert.equal(mesh.type, 'mesh', 'Convert to mesh: ' + mesh.name);
+        const part = membership.get(mesh.uuid);
+        assert(part, 'Missing outliner entry: ' + mesh.name);
+        if (!parts.has(part)) parts.set(part, new Map());
+        const faces = parts.get(part);
         const indices = new Map();
         for (const [key, v] of Object.entries(mesh.vertices)) {
             const p = v.map((x, i) => (x + mesh.origin[i]) / scale + (i === 1 ? offsetY : 0.5));
@@ -59,10 +87,17 @@ function bake(project, path, scale, offsetY) {
 
     const base = join(assets, 'models', path);
     const obj = ['mtllib ' + path.split('/').pop() + '.mtl', ...vertices,
-        ...Array.from(uv.keys(), pair => 'vt ' + pair), 'o ' + project];
+        ...Array.from(uv.keys(), pair => 'vt ' + pair)];
     const mtl = [];
-    for (const [name, polygons] of faces) {
-        obj.push('usemtl ' + name, ...polygons);
+    const materials = new Set();
+    for (const [part, faces] of parts) {
+        obj.push('o ' + part);
+        for (const [name, polygons] of faces) {
+            obj.push('usemtl ' + name, ...polygons);
+            materials.add(name);
+        }
+    }
+    for (const name of materials) {
         const k = light[name] ?? 0;
         mtl.push('newmtl ' + name, `Ka ${k} ${k} ${k}`, 'Kd 1 1 1', 'map_Kd kvn:block/' + name, '');
     }

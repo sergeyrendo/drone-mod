@@ -1,6 +1,7 @@
 {
   "loader": "forge:obj",
   "model": "kvn:models/block/drone.obj",
+  "visibility": { "pod_og7v": false, "pod_tbg7v": false },
   "automatic_culling": false,
   "flip_v": true,
   "ambientocclusion": false,

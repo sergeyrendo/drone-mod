@@ -1,5 +1,9 @@
 {
   "block.kvn.drone": "KVN Drone",
+  "hint.kvn.pod": "Right-click a placed drone with an empty hand to change its shell",
+  "pod.kvn.standard": "Shell • Standard",
+  "pod.kvn.og7v": "Shell • OG-7V",
+  "pod.kvn.tbg7v": "Shell • TBG-7V",
   "item.kvn.controller": "TX12 Controller",
   "hint.kvn.use": "Right-click to toggle the FPV display",
   "hint.kvn.channel": "Sneak + right-click to cycle screens"

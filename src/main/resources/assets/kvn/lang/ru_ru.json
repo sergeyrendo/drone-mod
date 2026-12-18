@@ -1,5 +1,9 @@
 {
   "block.kvn.drone": "Дрон KVN",
+  "hint.kvn.pod": "ПКМ пустой рукой по установленному дрону — сменить снаряд",
+  "pod.kvn.standard": "Снаряд • Стандартный",
+  "pod.kvn.og7v": "Снаряд • ОГ-7В",
+  "pod.kvn.tbg7v": "Снаряд • ТБГ-7В",
   "item.kvn.controller": "Пульт TX12",
   "hint.kvn.use": "ПКМ — включить или выключить HUD",
   "hint.kvn.channel": "Shift + ПКМ — сменить экран"

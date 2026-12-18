@@ -1,0 +1,4 @@
+{
+  "parent": "kvn:block/drone",
+  "visibility": { "pod_standard": false, "pod_tbg7v": true }
+}

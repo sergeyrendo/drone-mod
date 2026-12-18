@@ -17,7 +17,7 @@ public final class KvnMod {
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, ID);
     private static final RegistryObject<Block> DRONE = BLOCKS.register("drone", DroneBlock::new);
-    private static final RegistryObject<Item> DRONE_ITEM = ITEMS.register("drone",
+    public static final RegistryObject<Item> DRONE_ITEM = ITEMS.register("drone",
             () -> new BlockItem(DRONE.get(), new Item.Properties().stacksTo(1)));
     public static final RegistryObject<Item> CONTROLLER = ITEMS.register("controller",
             () -> new Item(new Item.Properties().stacksTo(1)));

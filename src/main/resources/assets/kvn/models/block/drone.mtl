@@ -13,45 +13,75 @@ Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/rubber
 
-newmtl silver
+newmtl braid
 Ka 0 0 0
 Kd 1 1 1
-map_Kd kvn:block/silver
+map_Kd kvn:block/braid
+
+newmtl ivory
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/ivory
 
 newmtl steel
 Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/steel
 
-newmtl moss
-Ka 0 0 0
-Kd 1 1 1
-map_Kd kvn:block/moss
-
-newmtl olive
-Ka 0 0 0
-Kd 1 1 1
-map_Kd kvn:block/olive
-
 newmtl armor
 Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/armor
 
-newmtl kvn
+newmtl silver
 Ka 0 0 0
 Kd 1 1 1
-map_Kd kvn:block/kvn
+map_Kd kvn:block/silver
+
+newmtl cobalt
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/cobalt
 
 newmtl serial
 Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/serial
 
+newmtl pcb
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/pcb
+
+newmtl copper
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/copper
+
+newmtl indicator
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/indicator
+
+newmtl amber
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/amber
+
+newmtl wire_red
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/wire_red
+
 newmtl red
 Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/red
+
+newmtl wire_yellow
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/wire_yellow
 
 newmtl optic
 Ka 0 0 0
@@ -68,7 +98,22 @@ Ka 1 1 1
 Kd 1 1 1
 map_Kd kvn:block/led
 
-newmtl copper
+newmtl moss
 Ka 0 0 0
 Kd 1 1 1
-map_Kd kvn:block/copper
+map_Kd kvn:block/moss
+
+newmtl olive
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/olive
+
+newmtl azure
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/azure
+
+newmtl khaki
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/khaki

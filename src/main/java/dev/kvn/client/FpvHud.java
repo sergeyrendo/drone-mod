@@ -61,6 +61,8 @@ public final class FpvHud {
         if (event.getItemStack().is(KvnMod.CONTROLLER.get())) {
             event.getToolTip().add(Component.translatable("hint.kvn.use").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.channel").withStyle(ChatFormatting.GRAY));
+        } else if (event.getItemStack().is(KvnMod.DRONE_ITEM.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.pod").withStyle(ChatFormatting.GREEN));
         }
     }
 

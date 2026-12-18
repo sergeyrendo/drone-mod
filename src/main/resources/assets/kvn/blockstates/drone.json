@@ -1,20 +1,16 @@
 {
   "variants": {
-    "facing=south": {
-      "model": "kvn:block/drone",
-      "y": 0
-    },
-    "facing=west": {
-      "model": "kvn:block/drone",
-      "y": 90
-    },
-    "facing=north": {
-      "model": "kvn:block/drone",
-      "y": 180
-    },
-    "facing=east": {
-      "model": "kvn:block/drone",
-      "y": 270
-    }
+    "facing=south,pod=standard": { "model": "kvn:block/drone", "y": 0 },
+    "facing=south,pod=og7v": { "model": "kvn:block/drone_og7v", "y": 0 },
+    "facing=south,pod=tbg7v": { "model": "kvn:block/drone_tbg7v", "y": 0 },
+    "facing=west,pod=standard": { "model": "kvn:block/drone", "y": 90 },
+    "facing=west,pod=og7v": { "model": "kvn:block/drone_og7v", "y": 90 },
+    "facing=west,pod=tbg7v": { "model": "kvn:block/drone_tbg7v", "y": 90 },
+    "facing=north,pod=standard": { "model": "kvn:block/drone", "y": 180 },
+    "facing=north,pod=og7v": { "model": "kvn:block/drone_og7v", "y": 180 },
+    "facing=north,pod=tbg7v": { "model": "kvn:block/drone_tbg7v", "y": 180 },
+    "facing=east,pod=standard": { "model": "kvn:block/drone", "y": 270 },
+    "facing=east,pod=og7v": { "model": "kvn:block/drone_og7v", "y": 270 },
+    "facing=east,pod=tbg7v": { "model": "kvn:block/drone_tbg7v", "y": 270 }
   }
 }
