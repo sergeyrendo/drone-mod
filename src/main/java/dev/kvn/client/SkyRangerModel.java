@@ -43,6 +43,9 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     private static final String[] LIDS = {"hatch_driver","hatch_gunner","hatch_commander"};
     private static final double SHOE_PITCH = 2.906905;
     private static final Map<String,Part> parts = new HashMap<>();
+    private static final ResourceLocation CASE_MESH = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/sky_case.mesh.gz");
+    static final ResourceLocation CASE_TEXTURE = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/sky_case.png");
+    private static Part casing,smallCase;
     private static float[][] path;
 
     private SkyRangerModel(EntityRendererProvider.Context context) {
@@ -58,25 +61,37 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         event.register(SkyRangerClient.RELOAD);
         event.register(SkyRangerClient.RADAR);
         event.register(SkyRangerClient.LOCK);
+        event.register(SkyRangerClient.CONSOLE);
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) resources -> {
-            try (var input = new DataInputStream(new GZIPInputStream(resources.open(MESH)))) {
+            try (var input = new DataInputStream(new GZIPInputStream(resources.open(MESH)));
+                 var shell = new DataInputStream(new GZIPInputStream(resources.open(CASE_MESH)))) {
+                casing = readPart(shell,new Vector3f());
+                smallCase = readPart(shell,new Vector3f());
                 parts.clear();
                 path = table(input,2);
                 int count = input.readInt();
                 for (int i=0; i<count; i++) {
                     String name = new String(input.readNBytes(input.readInt()), StandardCharsets.US_ASCII);
                     var pivot = new Vector3f(input.readFloat(),input.readFloat(),input.readFloat());
-                    float[] vertices = new float[input.readInt()*20];
-                    for (int j=0; j<vertices.length; j++) vertices[j] = input.readFloat();
-                    parts.put(name,new Part(pivot,vertices,normals(vertices)));
+                    parts.put(name,readPart(input,pivot));
                 }
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         });
+    }
+
+    private static Part readPart(DataInputStream input,Vector3f pivot) throws IOException {
+        float[] vertices = new float[input.readInt()*20];
+        for (int j=0; j<vertices.length; j++) vertices[j] = input.readFloat();
+        return new Part(pivot,vertices,normals(vertices));
+    }
+
+    static void drawCase(PoseStack pose,VertexConsumer out,int light,boolean close) {
+        if (casing!=null) (close ? casing : smallCase).draw(pose,out,light);
     }
 
     private static float[][] table(DataInputStream in, int columns) throws IOException {

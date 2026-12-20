@@ -32,6 +32,20 @@ public final class KvnMod {
     public static final RegistryObject<SimpleParticleType> SMOKE = PARTICLES.register("blast_smoke", () -> new SimpleParticleType(false));
     public static final RegistryObject<SimpleParticleType> DEBRIS = PARTICLES.register("blast_debris", () -> new SimpleParticleType(false));
     public static final RegistryObject<SimpleParticleType> SPARK = PARTICLES.register("blast_spark", () -> new SimpleParticleType(false));
+    public static final RegistryObject<SimpleParticleType> SKY_MUZZLE = skyParticle("sky_muzzle");
+    public static final RegistryObject<SimpleParticleType> SKY_GLOW = skyParticle("sky_glow");
+    public static final RegistryObject<SimpleParticleType> SKY_TRACER = skyParticle("sky_tracer");
+    public static final RegistryObject<SimpleParticleType> SKY_PUFF = skyParticle("sky_puff");
+    public static final RegistryObject<SimpleParticleType> SKY_HIT = skyParticle("sky_hit");
+    public static final RegistryObject<SimpleParticleType> SKY_FRAGMENTS = skyParticle("sky_fragments");
+    public static final RegistryObject<SimpleParticleType> SKY_CHIP = skyParticle("sky_chip");
+    public static final RegistryObject<SimpleParticleType> SKY_SPLINTER = skyParticle("sky_splinter");
+    public static final RegistryObject<SimpleParticleType> SKY_DIRT = skyParticle("sky_dirt");
+    public static final RegistryObject<SimpleParticleType> SKY_SHARD = skyParticle("sky_shard");
+
+    private static RegistryObject<SimpleParticleType> skyParticle(String name) {
+        return PARTICLES.register(name,() -> new SimpleParticleType(false));
+    }
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
     private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, ID);
     public static final RegistryObject<EntityType<SkyRanger>> SKYRANGER_ENTITY = ENTITIES.register("skyranger_35",

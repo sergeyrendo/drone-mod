@@ -1,0 +1,9 @@
+{
+  "textures": [
+    "snassets_particles:smoke/smokecluster0_translucent",
+    "snassets_particles:smoke/smokecluster1_translucent",
+    "snassets_particles:smoke/smokecluster2_translucent",
+    "snassets_particles:smoke/smokecluster3_translucent",
+    "snassets_particles:smoke/smokecluster4_translucent"
+  ]
+}

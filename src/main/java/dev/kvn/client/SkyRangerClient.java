@@ -33,6 +33,7 @@ public final class SkyRangerClient {
     static final KeyMapping RELOAD = new KeyMapping("key.kvn.sky.reload", GLFW.GLFW_KEY_R, "key.categories.kvn");
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
     static final KeyMapping LOCK = new KeyMapping("key.kvn.sky.lock", GLFW.GLFW_KEY_X, "key.categories.kvn");
+    static final KeyMapping CONSOLE = new KeyMapping("key.kvn.sky.console", GLFW.GLFW_KEY_C, "key.categories.kvn");
     private static List<Contact> contacts = List.of();
 
     public static void sweep(SkyRadar.Sweep report) {
@@ -72,6 +73,10 @@ public final class SkyRangerClient {
     }
 
     @SubscribeEvent public static void overlay(RenderGuiOverlayEvent.Pre event) {
+        if (Minecraft.getInstance().screen instanceof SkyRadarScreen) {
+            event.setCanceled(true);
+            return;
+        }
         if (SkyOptics.amount(1)<=0) return;
         var id = event.getOverlay().id();
         if (id.equals(VanillaGuiOverlay.CROSSHAIR.id()) || id.equals(VanillaGuiOverlay.HOTBAR.id())) event.setCanceled(true);
@@ -98,15 +103,28 @@ public final class SkyRangerClient {
         event.setCanceled(true);
     }
 
+    @SubscribeEvent public static void unload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            SkyParticles.clear();
+            SkyCases.clear();
+            contacts = List.of();
+        }
+    }
+
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         var mc = Minecraft.getInstance();
         var sky = vehicle();
-        if (!mc.isPaused()) SkyOptics.tick(sky);
+        if (!mc.isPaused()) {
+            SkyOptics.tick(sky);
+            SkyCases.tick(mc);
+        }
         boolean reload = false, radar = false, lock = false;
         while (RELOAD.consumeClick()) reload = true;
         while (RADAR.consumeClick()) radar = true;
         while (LOCK.consumeClick()) lock = true;
+        boolean open = false;
+        while (CONSOLE.consumeClick()) open = true;
         if (sky != null && !mc.isPaused()) {
             var keys = mc.options;
             boolean active = mc.screen == null && mc.isWindowActive();
@@ -114,6 +132,23 @@ public final class SkyRangerClient {
             int role = sky.seat(mc.player);
             boolean operator = role==SkyRanger.GUNNER || role==SkyRanger.COMMANDER;
             if (!operator || !sky.radarOn()) contacts = List.of();
+            if (open && active && operator) {
+                mc.setScreen(new SkyRadarScreen(sky));
+                active = attack = false;
+            }
+            int selection = 0;
+            boolean console = mc.screen instanceof SkyRadarScreen;
+            if (mc.screen instanceof SkyRadarScreen screen && operator) {
+                screen.update(contacts);
+                if (mc.isWindowActive()) {
+                    radar = screen.power;
+                    lock = screen.acquire;
+                    selection = screen.request;
+                    reload = screen.reload;
+                    attack = screen.firing() && role==SkyRanger.GUNNER;
+                }
+                screen.consume();
+            }
             boolean hatch = active && !useHeld && (used || keys.keyUse.isDown());
             useHeld = keys.keyUse.isDown();
             boolean action = attack && (role == SkyRanger.GUNNER || (role == SkyRanger.COMMANDER && !held));
@@ -121,8 +156,9 @@ public final class SkyRangerClient {
             int steer = active ? Boolean.compare(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0;
             if (requested != 0 || role == SkyRanger.DRIVER || role == SkyRanger.GUNNER || action || hatch
                     || operator && (radar || lock)) {
-                new FlightControl.Crew(requested,throttle,steer,action,active && reload,hatch,
-                        active && operator && radar,active && operator && lock).send();
+                boolean input = (active || console) && mc.isWindowActive();
+                new FlightControl.Crew(requested,throttle,steer,action,input && reload,hatch,
+                        input && operator && radar,input && operator && lock,selection).send();
             }
             held = attack;
         } else {
@@ -174,6 +210,7 @@ public final class SkyRangerClient {
     }
 
     @SubscribeEvent public static void projection(RenderLevelStageEvent event) {
+        if (event.getStage()==RenderLevelStageEvent.Stage.AFTER_ENTITIES) SkyCases.render(event);
         if (vehicle() != null && event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             projection = event.getProjectionMatrix().m11();
         }

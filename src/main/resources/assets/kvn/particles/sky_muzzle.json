@@ -1,0 +1,10 @@
+{
+  "textures": [
+    "snassets_particles:muzzleflashes/muzzleflash0_translucent",
+    "snassets_particles:muzzleflashes/muzzleflash1_translucent",
+    "snassets_particles:muzzleflashes/muzzleflash2_translucent",
+    "snassets_particles:muzzleflashes/muzzleflash3_translucent",
+    "snassets_particles:muzzleflashes/muzzleflash4_translucent",
+    "snassets_particles:muzzleflashes/muzzleflash5_translucent"
+  ]
+}

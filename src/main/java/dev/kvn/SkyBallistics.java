@@ -3,17 +3,17 @@ package dev.kvn;
 import net.minecraft.world.phys.Vec3;
 
 /** SkyRanger's in-game round. Distances in blocks, time in Minecraft ticks. */
-final class SkyBallistics {
-    static final double MUZZLE = 4.33;
+public final class SkyBallistics {
+    public static final double MUZZLE = 4.33;
     static final double SPEED = 10;
     static final double GRAVITY = 0.024;
-    static final double LIFETIME = (SkyRadar.RANGE-MUZZLE)/SPEED;
+    public static final double LIFETIME = (SkyRadar.RANGE-MUZZLE)/SPEED;
 
     record Solution(Vec3 aim, double ticks) {
         boolean inRange() { return ticks <= LIFETIME; }
     }
 
-    static Vec3 position(Vec3 muzzle, Vec3 velocity, double age) {
+    public static Vec3 position(Vec3 muzzle, Vec3 velocity, double age) {
         return muzzle.add(velocity.scale(age)).add(0,-0.5*GRAVITY*age*age,0);
     }
 

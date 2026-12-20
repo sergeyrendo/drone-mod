@@ -1,7 +1,7 @@
 package dev.kvn;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class SkySight {
-    record Hit(Vec3 point, Entity entity) {}
+    record Hit(Vec3 point, Entity entity, BlockHitResult block) {}
     private final List<Round> rounds = new ArrayList<>();
 
     static Hit trace(SkyRanger sky, Vec3 start, Vec3 direction) {
@@ -24,7 +24,7 @@ final class SkySight {
         while (range < 192 && level.hasChunkAt(BlockPos.containing(start.add(direction.scale(range + 8))))) range += 8;
         Vec3 end = start.add(direction.scale(range));
         Hit hit = segment(sky,start,end,false);
-        return hit == null ? new Hit(end,null) : hit;
+        return hit == null ? new Hit(end,null,null) : hit;
     }
 
     // First impact along this tick's segment, including an aircraft crossing
@@ -49,7 +49,8 @@ final class SkySight {
                 point = impact;
             }
         }
-        return target == null && block.getType()==HitResult.Type.MISS ? null : new Hit(point,target);
+        return target == null && block.getType()==HitResult.Type.MISS ? null :
+                new Hit(point,target,target==null ? block : null);
     }
 
     static boolean clear(SkyRanger sky,Vec3 pivot,Vec3 direction,double ticks) {
@@ -71,12 +72,13 @@ final class SkySight {
         if (obstruction != null) muzzle = obstruction.point();
         level.playSound(null, muzzle.x, muzzle.y, muzzle.z, SoundEvents.GENERIC_EXPLODE,
                 SoundSource.PLAYERS, 1.5f, 1.75f);
-        level.sendParticles(ParticleTypes.SMALL_FLAME, muzzle.x,muzzle.y,muzzle.z, 2,0.05,0.05,0.05,0.015);
+        var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
+        long id = SkyBurst.key(sky,sky.tickCount);
+        FlightControl.broadcast(level,sky,new SkyBurst(id,SkyBurst.Kind.SHOT,muzzle,velocity));
         if (obstruction != null) {
-            impact(level,gunner,obstruction);
+            impact(level,sky,gunner,id,obstruction,velocity);
             return;
         }
-        var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
         rounds.add(new Round(gunner,muzzle,velocity,sky.tickCount));
     }
 
@@ -93,23 +95,16 @@ final class SkySight {
             Vec3 to = SkyBallistics.position(muzzle,velocity,Math.min(age,SkyBallistics.LIFETIME));
             if (!level.hasChunkAt(BlockPos.containing(to)) || !level.hasChunkAt(BlockPos.containing(from))) return true;
             Hit hit = segment(sky,from,to,true);
-            Vec3 end = hit == null ? to : hit.point();
-            for (int i=0;i<3;i++) {
-                var p = from.lerp(end,i/3.0);
-                level.sendParticles(ParticleTypes.END_ROD,p.x,p.y,p.z,0,0,0,0,0);
-            }
-            if (hit != null) impact(level,gunner,hit);
+            if (hit != null) impact(level,sky,gunner,SkyBurst.key(sky,launch),hit,to.subtract(from));
             return hit != null || age>=SkyBallistics.LIFETIME;
         }
     }
 
-    private static void impact(ServerLevel level,Player gunner,Hit hit) {
-        Vec3 p = hit.point();
-        level.sendParticles(ParticleTypes.CRIT,p.x,p.y,p.z,8,0.14,0.14,0.14,0.14);
+    private static void impact(ServerLevel level,SkyRanger sky,Player gunner,long id,Hit hit,Vec3 flight) {
+        FlightControl.broadcast(level,sky,SkyBurst.impact(level,id,hit,flight));
         if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();
-            level.sendParticles(ParticleTypes.EXPLOSION,p.x,p.y,p.z,1,0,0,0,0);
         } else if (hit.entity() != null) {
             hit.entity().hurt(level.damageSources().playerAttack(gunner),18);
         }

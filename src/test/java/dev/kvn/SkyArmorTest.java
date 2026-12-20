@@ -28,12 +28,18 @@ public final class SkyArmorTest {
         check(whip.bend(1,1).x<0,"Whip trails the mount");
         for (int tick=0;tick<120;tick++) whip.step(root,new Quaternionf(),0);
         check(Math.abs(whip.bend(1,1).x)<0.0001,"Whip returns to rest");
-        var echo = new SkyRadar.Contact(123,new Vec3(2,4,-38),new Vec3(-0.5,0,1),true);
+        var echo = new SkyRadar.Contact(123,new Vec3(2,4,-38),new Vec3(-0.5,0,1),true,SkyRadar.Type.FPV);
         var report = new SkyRadar.Sweep(456,java.util.List.of(echo));
         var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
         try {
             report.write(buffer);
             check(report.equals(SkyRadar.Sweep.read(buffer)),"Radar packet round trip");
+            for (var kind : SkyBurst.Kind.values()) {
+                var hit = new SkyBurst((456L<<32)|123,kind,echo.point(),echo.motion());
+                hit.write(buffer);
+                var copy = SkyBurst.read(buffer);
+                check(copy.equals(hit) && copy.vehicleId()==456 && !buffer.isReadable(),"Shot packet "+kind);
+            }
         } finally {
             buffer.release();
         }

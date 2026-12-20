@@ -22,7 +22,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class FlightControl {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "13", "13"::equals, "13"::equals);
+            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "14", "14"::equals, "14"::equals);
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
@@ -204,6 +204,15 @@ public final class FlightControl {
         }
     }
 
+    static void broadcast(ServerLevel level, SkyRanger sky, SkyBurst burst) {
+        for (var player : level.players()) {
+            if (player.getVehicle()==sky || player.distanceToSqr(burst.point())<=208*208
+                    || DroneView.sees(player,burst.point())) {
+                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),burst);
+            }
+        }
+    }
+
     private record Window(ChunkPos center) {}
 
     private record Designation(int id, Vec3 point) {
@@ -228,7 +237,7 @@ public final class FlightControl {
     }
 
     public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
-                       boolean hatch, boolean radar, boolean lock) {
+                       boolean hatch, boolean radar, boolean lock, int selection) {
         public void send() { CHANNEL.sendToServer(this); }
 
         private void handle(ServerPlayer player) {
@@ -237,15 +246,18 @@ public final class FlightControl {
     }
 
     static void register() {
+        CHANNEL.messageBuilder(SkyBurst.class, 7, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(SkyBurst::write).decoder(SkyBurst::read)
+                .consumerMainThread((burst,ctx) -> dev.kvn.client.SkyParticles.play(burst)).add();
         CHANNEL.messageBuilder(SkyRadar.Sweep.class, 6, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(SkyRadar.Sweep::write).decoder(SkyRadar.Sweep::read)
                 .consumerMainThread((sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep)).add();
         CHANNEL.messageBuilder(Crew.class, 5, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((c, buf) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
                         .writeBoolean(c.action).writeBoolean(c.reload).writeBoolean(c.hatch)
-                        .writeBoolean(c.radar).writeBoolean(c.lock))
+                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection))
                 .decoder(buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
-                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean()))
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),buf.readInt()))
                 .consumerMainThread((crew, ctx) -> crew.handle(ctx.get().getSender())).add();
         CHANNEL.messageBuilder(Designation.class, 4, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((d, buf) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z))

@@ -1,0 +1,54 @@
+package dev.kvn;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.phys.Vec3;
+
+/** One launch and at most one impact per round. Vector is the initial
+ * velocity on launch, or the outward surface normal on impact. */
+public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) {
+    public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST }
+
+    static long key(SkyRanger sky, int launch) {
+        return (long)sky.getId()<<32 | Integer.toUnsignedLong(launch);
+    }
+
+    public int vehicleId() { return (int)(round>>>32); }
+
+    static SkyBurst impact(ServerLevel level,long round,SkySight.Hit hit,Vec3 flight) {
+        var e = hit.entity();
+        if (e!=null) {
+            Kind kind = e instanceof Drone && !e.isInvulnerable() ? Kind.AIRBURST
+                    : e instanceof LivingEntity ? Kind.SOFT : Kind.METAL;
+            return new SkyBurst(round,kind,hit.point(),flight.normalize().reverse());
+        }
+        var pos = hit.block().getBlockPos();
+        var state = level.getBlockState(pos);
+        var sound = state.getSoundType(level,pos,null);
+        Kind kind;
+        if (sound==SoundType.GLASS) kind = Kind.GLASS;
+        else if (state.is(BlockTags.LOGS) || state.is(BlockTags.PLANKS) || sound==SoundType.WOOD
+                || sound==SoundType.NETHER_WOOD || sound==SoundType.BAMBOO_WOOD) kind = Kind.WOOD;
+        else if (state.is(BlockTags.MINEABLE_WITH_SHOVEL) || state.is(BlockTags.LEAVES)) kind = Kind.SOIL;
+        else if (sound==SoundType.METAL || sound==SoundType.COPPER || sound==SoundType.CHAIN
+                || sound==SoundType.ANVIL) kind = Kind.METAL;
+        else kind = Kind.STONE;
+        return new SkyBurst(round,kind,hit.point(),Vec3.atLowerCornerOf(hit.block().getDirection().getNormal()));
+    }
+
+    void write(FriendlyByteBuf buf) {
+        buf.writeLong(round);
+        buf.writeEnum(kind);
+        buf.writeDouble(point.x).writeDouble(point.y).writeDouble(point.z);
+        buf.writeFloat((float)vector.x).writeFloat((float)vector.y).writeFloat((float)vector.z);
+    }
+
+    static SkyBurst read(FriendlyByteBuf buf) {
+        return new SkyBurst(buf.readLong(),buf.readEnum(Kind.class),
+                new Vec3(buf.readDouble(),buf.readDouble(),buf.readDouble()),
+                new Vec3(buf.readFloat(),buf.readFloat(),buf.readFloat()));
+    }
+}

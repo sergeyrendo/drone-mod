@@ -23,12 +23,39 @@ final class SkyScope {
     private final VertexConsumer vertices;
 
     private SkyScope(GuiGraphics gui) {
+        this(gui,Mth.clamp(Math.min(gui.guiHeight()/5,gui.guiWidth()/9),32,78));
+    }
+
+    private SkyScope(GuiGraphics gui,int radius) {
+        this(gui,gui.guiWidth()-radius-26,gui.guiHeight()-radius-34,radius);
+    }
+
+    private SkyScope(GuiGraphics gui,int cx,int cy,int radius) {
         this.gui = gui;
-        r = Mth.clamp(Math.min(gui.guiHeight()/5,gui.guiWidth()/9),32,78);
-        x = gui.guiWidth()-r-26;
-        y = gui.guiHeight()-r-34;
+        r = radius;
+        x = cx;
+        y = cy;
         matrix = gui.pose().last().pose();
         vertices = gui.bufferSource().getBuffer(RenderType.gui());
+    }
+
+    static void plan(GuiGraphics gui,int cx,int cy,int radius,SkyRanger sky,float partial) {
+        var scope = new SkyScope(gui,cx,cy,radius);
+        double barrel = sky.heading(partial)+180-sky.traverse(partial);
+        double sweep = barrel-sky.radarAngle(partial);
+        for (int i=1;i<=4;i++) {
+            double d = i*radius/4.0;
+            scope.arc(d-(i==4?1.25:1),d,0,360,i==4 ? 0xff39ff22 : 0x713ec733);
+        }
+        for (int a=0;a<360;a+=90) scope.ray(a,0,radius,0.6,0x99419e2f);
+        scope.arc(0,radius,barrel-2,barrel+2,0x5537f327);
+        scope.ray(barrel,0,radius,0.85,0xcc5dfe38);
+        if (sky.radarOn()) {
+            for (int i=0;i<9;i++) scope.arc(0,radius,sweep+i,sweep+i+1,((9-i)*9<<24)|0x2bf622);
+            scope.ray(sweep,0,radius,1.1,0xff4aff28);
+            scope.ray(sweep+4,0,radius,0.66,0xff3cff2e);
+        }
+        gui.flush();
     }
 
     static void draw(GuiGraphics gui,SkyRanger sky,List<Contact> contacts,Contact selected,float partial) {

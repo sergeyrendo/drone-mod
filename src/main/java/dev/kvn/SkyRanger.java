@@ -346,11 +346,15 @@ public final class SkyRanger extends Entity {
                 nextRadarInput = tickCount+3;
                 if (!radarOn()) {
                     sender.displayClientMessage(Component.translatable("kvn.sky.radar_off"),true);
-                } else if (entityData.get(RADAR)>0) {
+                } else if (lockId()>0 && (input.selection()==0 || lockId()==input.selection())) {
                     entityData.set(RADAR,-1);
                 } else {
                     var sweep = SkyRadar.Sweep.capture(this,sender,SkyRadar.contacts(this));
-                    var target = SkyRadar.select(sweep.contacts(),level(),camera(role,1),sender.getLookAngle());
+                    // The console can nominate a distant contact outside the player's view.
+                    // Only a fresh server scan can confirm the requested track.
+                    var target = input.selection()==0
+                            ? SkyRadar.select(sweep.contacts(),level(),camera(role,1),sender.getLookAngle())
+                            : sweep.contacts().stream().filter(c -> c.id()==input.selection()).findFirst().orElse(null);
                     if (target == null) sender.displayClientMessage(Component.translatable("kvn.sky.no_target"),true);
                     else {
                         entityData.set(RADAR,target.id());
@@ -390,6 +394,10 @@ public final class SkyRanger extends Entity {
     Entity lockedTarget() {
         int id = entityData.get(RADAR);
         return id > 0 ? level().getEntity(id) : null;
+    }
+
+    public Vec3 casePort(float partial) {
+        return worldPoint(turretPoint(24,47,10,partial),partial);
     }
 
     public Vec3 radarOrigin(float partial) {

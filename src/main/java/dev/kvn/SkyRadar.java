@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 
-/** Visible contacts only. A key press requests acquisition, never an entity ID. */
+/** Both the sight and the operator console use server-verified contacts. */
 public final class SkyRadar {
     public static final int RANGE = 192;
     private static final double CONE = Math.cos(Math.toRadians(9));
@@ -56,7 +56,16 @@ public final class SkyRadar {
         return sky.level().getEntities(sky,new AABB(origin,origin).inflate(RANGE),e -> visible(sky,origin,e));
     }
 
-    public record Contact(int id, Vec3 point, Vec3 motion, boolean friendly) {
+    public enum Type {
+        MAVIC, HORNET, FPV, PLAYER, MOB;
+
+        static Type of(Entity e) {
+            return e instanceof Mavic ? MAVIC : e instanceof Hornet ? HORNET : e instanceof Drone ? FPV
+                    : e instanceof Player ? PLAYER : MOB;
+        }
+    }
+
+    public record Contact(int id, Vec3 point, Vec3 motion, boolean friendly, Type type) {
         public Vec3 position(Level level, float partial) {
             Entity e = level.getEntity(id);
             return e == null ? point : center(e,partial);
@@ -68,21 +77,24 @@ public final class SkyRadar {
     public record Sweep(int vehicle, List<Contact> contacts) {
         static Sweep capture(SkyRanger sky, Player observer, List<Entity> aircraft) {
             return new Sweep(sky.getId(),aircraft.stream().map(e -> new Contact(e.getId(),center(e,1),
-                    e.getDeltaMovement(),e instanceof Drone d ? d.alliedTo(observer) : observer.isAlliedTo(e))).toList());
+                    e.getDeltaMovement(),e instanceof Drone d ? d.alliedTo(observer) : observer.isAlliedTo(e),Type.of(e))).toList());
         }
 
         void write(FriendlyByteBuf buf) {
             buf.writeVarInt(vehicle);
-            buf.writeCollection(contacts,(b,c) -> b.writeVarInt(c.id)
+            buf.writeCollection(contacts,(b,c) -> {
+                b.writeVarInt(c.id)
                     .writeDouble(c.point.x).writeDouble(c.point.y).writeDouble(c.point.z)
                     .writeFloat((float)c.motion.x).writeFloat((float)c.motion.y).writeFloat((float)c.motion.z)
-                    .writeBoolean(c.friendly));
+                    .writeBoolean(c.friendly);
+                b.writeEnum(c.type);
+            });
         }
 
         static Sweep read(FriendlyByteBuf buf) {
             return new Sweep(buf.readVarInt(),buf.readList(b -> new Contact(b.readVarInt(),
                     new Vec3(b.readDouble(),b.readDouble(),b.readDouble()),
-                    new Vec3(b.readFloat(),b.readFloat(),b.readFloat()),b.readBoolean())));
+                    new Vec3(b.readFloat(),b.readFloat(),b.readFloat()),b.readBoolean(),b.readEnum(Type.class))));
         }
     }
 
