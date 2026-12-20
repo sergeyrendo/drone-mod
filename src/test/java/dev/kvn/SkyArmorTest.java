@@ -63,12 +63,34 @@ public final class SkyArmorTest {
         check(target.intersects(visitor.move(-1,0,0)),"Barrel remains solid");
         check(!target.move(10,3,8).intersects(visitor.move(10,3,8)),"Translated gap still clear");
         check(target.move(10,3,8).intersects(visitor.move(9,3,8)),"Translated barrel remains solid");
+        var post = new AABB(0.35,2.5,-4.1,0.47,3.4,-3.9);
+        var passed = new SkyArmor(new Vec3(0.85,0,0),new Quaternionf(),0,0,(s,z)->0);
+        check(!flat.overlaps(post) && !passed.overlaps(post) && passed.enters(post,flat),
+                "Barrel cannot skip a thin post between ticks");
+        check(!passed.enters(post.move(0,0.9,0),flat),"Clear above the muzzle");
         var aboveTower = new AABB(-0.4,3.65,0.16,0.2,5.45,0.76);
         check(flat.bounds().intersects(aboveTower) && !target.intersects(aboveTower),"Can fly above turret, below radar top");
         var vertical = new SkyArmor(Vec3.ZERO,new Quaternionf(),45,SkyRanger.MAX_ELEVATION,(side,z)->0);
         var raisedTarget = new SkyArmor.Target(vertical);
         check(vertical.bounds().maxY>7 && !raisedTarget.intersects(new AABB(1,4.9,1,1.6,6.7,1.6)),
                 "Steep elevation does not extend a wall above hull");
+        var cabin = new SkyCabin();
+        cabin.tick(SkyCabin.input(1,1,0), 11,12,13);
+        check(cabin.seated(1,0)==0 && cabin.yoke(0)==0 && cabin.yoke(1)<0, "Smooth entry and steering");
+        for (int i=0; i<20; i++) {
+            cabin.tick(SkyCabin.input(1,1,0.3),11,12,13);
+            cabin.turret(1.8f,0);
+        }
+        check(cabin.seated(1,1)==1 && cabin.yoke(1)<-18, "Driver settles in seat");
+        check(cabin.pedal(true,1)==-19 && cabin.pedal(false,1)==0, "Right foot on throttle");
+        check(cabin.stick(false,true,1)>17 && cabin.stick(false,false,1)==0,"Only right grip follows traverse");
+        for (int i=0; i<24; i++) {
+            cabin.tick(SkyCabin.input(0,-1,0.3),11,12,13);
+            cabin.turret(0,1.6f);
+        }
+        check(cabin.pedal(true,1)==0 && cabin.pedal(false,1)==-15, "Left foot on brake");
+        check(Math.abs(cabin.stick(false,true,1))<0.01 && cabin.stick(false,false,1)<-17, "Left grip follows elevation");
+        check(Math.abs(cabin.yoke(1))<0.01, "Steering recentres");
         var motor = new SkyDrive();
         float angle=0;
         for (int i=0;i<100;i++) angle=motor.elevate(angle,95);
@@ -80,8 +102,14 @@ public final class SkyArmorTest {
         check(radar.bounds.contains(corner) && !flat.overlaps(new AABB(corner,corner).inflate(0.015)),
                 "Tree beside sloped radar housing");
         check(flat.overlaps(new AABB(radar.center,radar.center).inflate(0.03)),"Radar housing is solid");
-        check(flat.boxes().stream().filter(b->b instanceof SkyContour).count()==11,
-                "All eleven rigid envelopes loaded");
+        check(flat.boxes().stream().filter(b->b instanceof SkyContour).count()==12,
+                "Twelve rigid envelopes including the hitch");
+        check(flat.boxes().stream().anyMatch(b->b.index==55 && b.center.z>3.9),"Rear hitch");
+        for (int side:new int[]{-1,1}) {
+            check(flat.boxes().stream().filter(b->b.part==TRACK && b.center.x*side>1.3).count()==3,
+                    "Three track sections on each side");
+        }
+        check(!flat.overlaps(new AABB(-0.15,0.04,-0.15,0.15,0.31,0.15)),"Space under belly");
         check(flat.boxes().stream().filter(b->b.part==BARREL).allMatch(b->b instanceof SkyContour),
                 "Barrel sections follow model taper");
         check(!radar.contains(corner) && radar.pick(corner,corner.add(0,0.2,0))==null,

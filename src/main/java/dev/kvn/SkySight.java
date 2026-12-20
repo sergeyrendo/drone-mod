@@ -100,6 +100,27 @@ final class SkySight {
         }
     }
 
+    // Add exposed windows to this same explosion, before other listeners
+    // filter the list (claims, protections). Never increase its damage radius.
+    static void shatterWindows(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event) {
+        var blast=event.getExplosion();
+        if (!(blast.getDirectSourceEntity() instanceof SkyRanger sky) || !blast.interactsWithBlocks()
+                || !(event.getLevel() instanceof ServerLevel level)) return;
+        var p=blast.center();
+        var affected=event.getAffectedBlocks();
+        for (var pos:BlockPos.withinManhattan(BlockPos.containing(p),3,3,3)) {
+            if (pos.distToCenterSqr(p)>9 || !level.hasChunkAt(pos) || !level.getWorldBorder().isWithinBounds(pos)) continue;
+            var state=level.getBlockState(pos);
+            if (!state.is(net.neoforged.neoforge.common.Tags.Blocks.GLASS_PANES)
+                    && !state.is(net.neoforged.neoforge.common.Tags.Blocks.GLASS_BLOCKS)) continue;
+            if (state.getDestroySpeed(level,pos)<0 || state.getExplosionResistance(level,pos,blast)>1
+                    || affected.contains(pos)) continue;
+            var hit=level.clip(new ClipContext(p,Vec3.atCenterOf(pos),ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE,sky));
+            if (hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(pos)) affected.add(pos.immutable());
+        }
+    }
+
     private static void impact(ServerLevel level,SkyRanger sky,Player gunner,long id,Hit hit,Vec3 flight) {
         // Sample the surface before the explosion removes it. One packet drives
         // the SnAssets effect instead of also sending the vanilla smoke cloud.

@@ -417,28 +417,34 @@ fn engine(
     if load == 0. && belt < 0.004 {
         belt = 0.;
     }
-    *travel += 0.28 * ((belt / 0.47).min(1.) - *travel);
+    // Ignore small position corrections while cruising at maximum speed.
+    let rolling = (belt / crate::drive::TOP_SPEED as f32).min(1.);
+    let rolling = if rolling > 0.965 { 1. } else { rolling };
+    *travel += (if rolling > 0. { 0.16 } else { 0.32 }) * (rolling - *travel);
     if *travel < 0.0005 {
         *travel = 0.;
     }
-    *demand += 0.18 * (load - *demand);
+    *demand += 0.12 * (load - *demand);
     // Hysteresis prevents repeated shifts when speed is near a boundary.
-    if *gear < 2. && *travel > 0.37 + 0.34 * *gear {
+    if *gear < 4. && *travel > 0.19 + 0.20 * *gear {
         *gear += 1.;
-    } else if *gear > 0. && *travel < 0.27 + 0.34 * (*gear - 1.) {
+    } else if *gear > 0. && *travel < 0.13 + 0.20 * (*gear - 1.) {
         *gear -= 1.;
     }
-    let target = (0.44 * *demand + *travel - 0.22 * *gear).clamp(0., 1.);
-    *rpm += (target - *rpm) * if target > *rpm { 0.24 } else { 0.13 };
+    let target = (0.39 * *demand + 1.08 * *travel - 0.155 * *gear).clamp(0., 1.);
+    let diff = target - *rpm;
+    if diff.abs() > 0.003 || target < 0.01 {
+        *rpm += (diff * 0.13).clamp(-0.027, 0.034);
+    }
     let volume = *gain * if cabin { 0.68 } else { 1. };
     let power = (*rpm * 1.35 + *demand * 0.27).clamp(0., 1.);
     let voices = [
-        volume * (0.41 - 0.35 * power),
+        volume * (0.52 - 0.41 * power),
         0.94 + 0.44 * *rpm,
-        volume * power * (0.37 + 0.31 * *demand),
-        0.59 + 0.72 * *rpm,
-        volume * 0.51 * travel.sqrt(),
-        0.54 + 0.95 * *travel,
+        volume * power * (0.45 + 0.34 * *demand),
+        0.77 + 0.37 * *rpm,
+        volume * 0.46 * travel.sqrt(),
+        0.59 + 0.59 * travel.sqrt(),
     ];
     state[7..].copy_from_slice(&voices);
     if start {
@@ -478,20 +484,18 @@ unsafe extern "system" fn Java_dev_kvn_client_NativeClient_engine(
 
 // Delay in ticks, distant sample flag, main gain, optional impact gain.
 fn cue(distance: f64, shot: bool, airburst: bool) -> [f32; 4] {
-    if distance > 208. {
+    if distance >= 448. {
         return [0.; 4];
     }
-    let far = distance > 45.;
-    let main = match (shot, far) {
-        (true, true) => 0.51,
-        (true, false) => 0.84,
-        (false, true) => 0.49,
-        (false, false) => 0.78,
-    };
-    let impact = if !shot && !airburst && !far { 0.66 } else { 0. };
+    // Blend recordings across 24..84 blocks. OpenAL applies the final
+    // linear rolloff relative to the listener as it moves.
+    let t = ((distance as f32 - 24.) / 60.).clamp(0., 1.);
+    let far = t * t * (3. - 2. * t);
+    let main = if shot { 0.96 - 0.32 * far } else { 0.78 - 0.19 * far };
+    let impact = if !shot && !airburst { 0.66 * (1. - far) } else { 0. };
     [
         (distance / 17.15).round() as f32,
-        if far { 1. } else { 0. },
+        far,
         main,
         impact,
     ]
@@ -568,17 +572,32 @@ mod tests {
         assert_eq!(engine(&mut state, false, true, false, 0., 0., 0.), 0);
         assert_eq!(engine(&mut state, true, true, false, 1., 0.47, -0.47), 2);
         for _ in 0..60 {
-            assert_eq!(engine(&mut state, true, true, false, 1., 0.47, -0.47), 1);
+            assert_eq!(engine(&mut state, true, true, false, 1., 0.862, -0.862), 1);
         }
-        assert_eq!(state[5], 2.);
-        assert!(state[11] > 0.5);
+        assert_eq!(state[5], 4.);
+        assert!(state[11] > 0.44);
+        let pitch = state[10];
+        for t in 0..200 {
+            let velocity = crate::drive::TOP_SPEED * if t % 2 == 0 { 0.98 } else { 1.02 };
+            engine(&mut state, true, true, false, 1., velocity, velocity);
+            assert!((state[10] - pitch).abs() < 0.005);
+        }
         for _ in 0..30 {
             engine(&mut state, false, true, false, 0., 0., 0.);
         }
         assert_eq!(&state[7..], &[0.; 6]);
         assert_eq!(cue(17.15, false, false), [1., 0., 0.78, 0.66]);
-        assert_eq!(cue(50., true, false), [3., 1., 0.51, 0.]);
-        assert_eq!(cue(209., false, false), [0.; 4]);
+        assert_eq!(cue(54., true, false)[1], 0.5);
+        for shot in [true, false] {
+            let mut gain = 1.;
+            for d in 0..448 {
+                let [delay, _, v, _] = cue(d as f64, shot, false);
+                assert!(v <= gain && v > 0.);
+                assert_eq!(delay, (d as f64 / 17.15).round() as f32);
+                gain = v;
+            }
+            assert_eq!(cue(448., shot, false), [0.; 4]);
+        }
     }
 
     #[test]

@@ -18,7 +18,13 @@ import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -42,6 +48,7 @@ public final class SkyParticles {
     private static final Map<Long,Sprite> tracers = new HashMap<>();
     private static long lastTick;
     private static int detailBudget;
+    private static int roadBudget;
     // Depth-test against the world, but keep the halo, core and smoke from
     // cutting holes in one another when multiple rounds overlap in projection.
     private static final ParticleRenderType LIGHT = new Sheet(true), GAS = new Sheet(false);
@@ -77,7 +84,7 @@ public final class SkyParticles {
     static void clear() {
         tracers.clear();
         lastTick=0;
-        detailBudget=0;
+        detailBudget=roadBudget=0;
     }
 
     private static Sprite emit(Supplier<SimpleParticleType> type,Vec3 p,Vec3 v,
@@ -90,6 +97,116 @@ public final class SkyParticles {
         return null;
     }
 
+    private static void budget(ClientLevel level) {
+        long tick=level.getGameTime();
+        if (tick!=lastTick) {
+            lastTick=tick;
+            detailBudget=32;
+            roadBudget=50;
+        }
+    }
+
+    // Use the same signed travel as the animated shoes. During a pivot turn
+    // the two trails come off opposite ends, even with the hull stationary.
+    static void drive(Minecraft mc,SkyRanger sky) {
+        if (mc.level==null || sky.isInvisible() || SkyRangerClient.inside(sky)) return;
+        double d2=sky.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition());
+        if (d2>64*64) return;
+        int step=switch (mc.options.particles().get()) {
+            case MINIMAL -> 5;
+            case DECREASED -> 2;
+            default -> 1;
+        };
+        if (d2>28*28) step=Math.max(step,3);
+        int tick=sky.tickCount+sky.getId();
+        if (tick%step!=0) return;
+        budget(mc.level);
+        if (roadBudget<=0) return;
+        var rand=mc.level.random;
+        float speed=0;
+        for (int side=0;side<2;side++) {
+            double travel=sky.trackDistance(side,1)-sky.trackDistance(side,0);
+            if (Math.abs(travel)<0.006) continue;
+            float rate=Math.min(1,Math.abs(sky.speedKmh())/62f+(float)Math.min(0.08,Math.abs(travel)));
+            speed=Math.max(speed,rate);
+            if (rate<0.08 && rand.nextFloat()>rate*12.5) continue;
+            int sign=travel>0 ? 1 : -1;
+            float x=(side==0 ? 1 : -1)*(21.8f/16+rand.nextFloat()*0.24f-0.12f);
+            var rot=sky.orientation(1);
+            var at=sky.position().add(new Vec3(rot.transform(new org.joml.Vector3f(
+                    x,sky.wheelHeight(side,sign>0 ? 7 : 1,1)/16,sign*37.2f/16))));
+            var ray=mc.level.clip(new ClipContext(at.add(0,0.44,0),at.add(0,-0.38,0),
+                    ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,sky));
+            if (ray.getType()==HitResult.Type.MISS) continue;
+            var pos=ray.getBlockPos();
+            var state=mc.level.getBlockState(pos);
+            boolean water=state.getFluidState().is(FluidTags.WATER);
+            boolean sand=state.is(BlockTags.SAND);
+            boolean snow=state.is(BlockTags.SNOW);
+            boolean mud=state.is(Blocks.MUD)||state.is(Blocks.MUDDY_MANGROVE_ROOTS);
+            boolean soil=mud||state.is(BlockTags.DIRT)||state.is(Blocks.GRAVEL)
+                    ||state.is(Blocks.DIRT_PATH)||state.is(Blocks.FARMLAND);
+            boolean powder=sand||snow;
+            boolean soft=soil||powder||water;
+            if (!soft && rand.nextFloat()>0.18f+rate*0.28f) continue;
+
+            // A short, low ribbon of block fragments from each contact patch.
+            // Scatter across the shoe and along the distance travelled this tick
+            // so that the trail does not break into dots at cruising speed.
+            var p=ray.getLocation().add(0,0.055,0);
+            var along=new Vec3(rot.transform(new org.joml.Vector3f(0,0,sign)));
+            var across=new Vec3(rot.transform(new org.joml.Vector3f(1,0,0)));
+            int count=soil ? 8+Math.round(rate*10) : soft ? 3+Math.round(rate*4) : 1;
+            var material=state.is(Blocks.GRASS_BLOCK) ? Blocks.DIRT.defaultBlockState() : state;
+            var fragment=new BlockParticleOption(ParticleTypes.BLOCK,material).setPos(pos);
+            for (int i=0;i<count && roadBudget>0;i+=step) {
+                roadBudget--;
+                double offset=rand.nextDouble()*Math.min(Math.abs(travel),0.86);
+                double width=rand.nextDouble()*0.52-0.26;
+                double back=(0.08+rand.nextDouble()*0.25)*(0.55+0.6*rate);
+                double spread=rand.nextDouble()*0.34-0.17+x*0.012;
+                double rise=0.07+rand.nextDouble()*(soft ? 0.155+0.10*rate : 0.085);
+                double dx=along.x*back+across.x*spread, dz=along.z*back+across.z*spread;
+                var chip=mc.particleEngine.createParticle(water?ParticleTypes.SPLASH:fragment,
+                        p.x+along.x*offset+across.x*width,p.y,p.z+along.z*offset+across.z*width,dx,rise,dz);
+                if (chip!=null) {
+                    chip.setParticleSpeed(dx,rise,dz);
+                    chip.setLifetime(6+rand.nextInt(6));
+                    if (soil && !mud) {
+                        float light=0.57f+rand.nextFloat()*0.42f;
+                        chip.setColor(light,light,light);
+                    }
+                    chip.scale(mud ? 1.28f : soil ? 0.62f+rand.nextFloat()*0.61f : soft ? 0.86f : 0.55f);
+                }
+            }
+            // Pale loose dust stays aloft on sand and snow. On turf the
+            // distinct square clods remain visible all the way to the ground.
+            if (powder && roadBudget>0) {
+                roadBudget--;
+                int tint=snow ? 0xf0f6ff : state.is(Blocks.RED_SAND) ? 0xc97749 : 0xffe49c;
+                emit(SKY_PUFF,p.add(0,0.12,0),along.scale(0.11).add(0,0.09+rate*0.03,0),
+                        0.65f+rate*0.47f,17+rand.nextInt(7),tint,0.52f+rate*0.21f);
+            }
+        }
+        // The two vertical grilles in the V5.3 rear modules span x=14.35..26.15,
+        // y=17.64..26.38. Keep the first frames attached to the moving mesh.
+        if (speed==0) return;
+        for (int side=-1;side<=1;side+=2) {
+            if (roadBudget<=0) break;
+            float x=side*(20.25f+rand.nextFloat()*5-2.5f);
+            var outlet=sky.exhaust(x,0,1);
+            if (!mc.level.getFluidState(BlockPos.containing(outlet)).isEmpty()) continue;
+            roadBudget--;
+            var puff=emit(SKY_PUFF,outlet,Vec3.ZERO,0.38f+speed*0.21f,15+rand.nextInt(5),
+                    0x777878,0.25f+0.17f*sky.engineLoad());
+            if (puff!=null) {
+                puff.emitter=sky;
+                puff.ventX=x;
+                puff.scale(0.46f);
+            }
+        }
+    }
+
     public static void play(SkyBurst burst) {
         var mc = Minecraft.getInstance();
         if (mc.level==null) return;
@@ -100,15 +217,12 @@ public final class SkyParticles {
         Vec3 p = burst.point(), n = burst.vector().normalize();
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceToSqr(p);
         SkyAudio.play(mc,burst,Math.sqrt(distance));
+        if (distance>208*208) return;
         if (distance>72*72) step=4;
         else if (distance>32*32) step=Math.max(2,step);
         // Share a per-tick detail allowance across vehicles. Never drop
         // flight paths, muzzle flashes or impact cues to make room for debris.
-        long tick=mc.level.getGameTime();
-        if (tick!=lastTick) {
-            lastTick=tick;
-            detailBudget=32;
-        }
+        budget(mc.level);
         var rand = mc.level.random;
         if (burst.kind()==SHOT) {
             if (mc.level.getEntity(burst.vehicleId()) instanceof SkyRanger vehicle) {
@@ -149,11 +263,16 @@ public final class SkyParticles {
         // Every confirmed impact has one visible detonation. Reuse the SnAssets
         // bang/fire animation from grenades without spawning grenade fragments.
         Vec3 blast=at.add(n.scale(air ? 0 : 0.13));
-        mc.particleEngine.createParticle(FLASH.get(),blast.x,blast.y,blast.z,air ? 1.55 : 0.98,0,0);
+        // Distant hits get one small flash. Stacking a glow, a white core
+        // and hot fragments at the same pixel hides the target in the sight.
+        float flashScale=(float)Mth.clampedLerp(1.0,0.36,(Math.sqrt(distance)-24)/52);
+        var flash=mc.particleEngine.createParticle(FLASH.get(),blast.x,blast.y,blast.z,
+                (air ? 1.55 : 0.98)*flashScale,0,0);
+        if (flash!=null && distance>48*48) flash.setLifetime(4);
         if (distance<128*128 && detailBudget>0) {
             detailBudget--;
             emit(SKY_PUFF,blast,n.scale(0.06).add(0,0.085,0),air ? 1.9f : 1.15f,19,0x554e47,0.67f);
-            int flames=step==4 ? 0 : air ? 4/step : 1;
+            int flames=step==4 || distance>52*52 ? 0 : air ? 4/step : 1;
             for (int i=0;i<flames;i++) {
                 var v = air ? Vec3.ZERO.offsetRandom(rand,0.4f) : n.scale(0.09).add(0,0.055,0);
                 var fire=mc.particleEngine.createParticle(FLAME.get(),blast.x,blast.y,blast.z,v.x,v.y,v.z);
@@ -163,8 +282,9 @@ public final class SkyParticles {
                 }
             }
         }
-        if (hot) {
-            if (air || metal) emit(SKY_GLOW,at,Vec3.ZERO,air ? 3.9f : 1.45f,3,0xffbb5d,0.72f);
+        if (hot && distance<56*56) {
+            if ((air || metal) && distance<36*36)
+                emit(SKY_GLOW,at,Vec3.ZERO,air ? 3.9f : 1.45f,3,0xffbb5d,0.72f);
             emit(SKY_HIT,at,n.scale(0.06),air ? 1.55f : 0.74f,4,0xffffff,1);
             if (step<4) emit(SKY_FRAGMENTS,at,n.scale(0.15),air ? 2.3f : 1.06f,6,0xffdf9a,1);
         }
@@ -187,7 +307,7 @@ public final class SkyParticles {
             detailBudget--;
             Vec3 spray = Vec3.ZERO.offsetRandom(rand,air ? 1.2f : 0.88f);
             if (!air) spray = spray.add(n.scale(0.17+rand.nextDouble()*0.4-spray.dot(n)));
-            if (hot && step<4) emit(SKY_TRACER,at,spray,0.07f+rand.nextFloat()*0.08f,4+rand.nextInt(5),0xffd797,1);
+            if (hot && distance<56*56 && step<4) emit(SKY_TRACER,at,spray,0.07f+rand.nextFloat()*0.08f,4+rand.nextInt(5),0xffd797,1);
             if (i<4 && step<4 && burst.kind()!=SOFT) emit(chips,at,spray.scale(0.52),0.18f+rand.nextFloat()*0.13f,
                     7+rand.nextInt(6),0xffffff,1);
             if (i<(air ? 5 : 2)) emit(SKY_PUFF,at,spray.scale(air ? 0.35 : 0.19),
@@ -199,6 +319,8 @@ public final class SkyParticles {
         private final boolean lit,smoke,chip;
         private float size,opacity;
         private SkyBurst round;
+        private SkyRanger emitter;
+        private float ventX;
         private boolean stopped,muzzleGas;
 
         Sprite(ClientLevel level,double x,double y,double z,double dx,double dy,double dz,
@@ -231,6 +353,17 @@ public final class SkyParticles {
                 return;
             }
             super.tick();
+            if (emitter!=null) {
+                var at=emitter.exhaust(ventX,age,1);
+                setPos(at.x,at.y,at.z);
+                if (age>=4 || emitter.isRemoved()) {
+                    var flow=emitter.exhaust(ventX,age+1,1).subtract(at)
+                            .add(emitter.position().subtract(emitter.getPosition(0)).scale(0.4))
+                            .offsetRandom(random,0.045f);
+                    xd=flow.x; yd=flow.y; zd=flow.z;
+                    emitter=null;
+                }
+            }
             float t = (float)age/lifetime;
             alpha = opacity*(1-t*t);
             if (smoke) {
@@ -274,24 +407,33 @@ public final class SkyParticles {
         }
 
         @Override public void render(VertexConsumer out,Camera camera,float partial) {
+            if (emitter!=null) {
+                // Use the same interpolated pose as the grille on this frame,
+                // including when the particle queue is a tick behind the hull.
+                var p=emitter.exhaust(ventX,age+partial,partial);
+                xo=x=p.x; yo=y=p.y; zo=z=p.z;
+            }
             if (smoke && (alpha<0.1f || camera.getPosition().distanceToSqr(x,y,z)<0.49)) return;
             if (round!=null) {
                 Vec3 head = new Vec3(xo,yo,zo).lerp(new Vec3(x,y,z),partial);
                 Vec3 dir = new Vec3(x-xo,y-yo,z-zo).normalize();
                 Vec3 eye = head.subtract(camera.getPosition());
-                Vec3 width = dir.cross(eye).normalize();
+                Vec3 cross = dir.cross(eye);
+                Vec3 width = cross.normalize();
                 double distance=eye.length();
                 double length = Math.min(Math.min(2.55,distance*0.052),head.distanceTo(round.point()));
                 Vec3 tail = eye.subtract(dir.scale(length));
-                // A small angular floor keeps distant rounds legible. Draw each
-                // capsule in the camera plane so its ends stay round at oblique angles.
+                // From behind the gun the streak projects to a single point.
+                // Keep it thin and avoid piling both additive halos onto it.
                 Vec3 toward=eye.normalize().reverse();
                 if (width.lengthSqr()<0.01) width=new Vec3(camera.getLeftVector());
                 Vec3 along=width.cross(toward).normalize();
-                double radius=Mth.clamp(distance*0.0054,0.027,0.79);
-                capsule(out,eye,tail,width,along,radius*5.7,0xffbf78,0.23f,0);
-                capsule(out,eye,tail,width,along,radius*2.6,0xffce88,0.54f,0);
-                capsule(out,eye,tail,width,along,radius,0xfff6dc,1,0.43f);
+                float side=(float)Mth.clamp(cross.length()*3.0/Math.max(0.01,distance),0,1);
+                float zoom=SkyOptics.active() ? 0.55f : 1;
+                double radius=Mth.clamp(distance*(0.00125+side*0.0033),0.018,0.12+side*0.38)*zoom;
+                if (side>0.22f) capsule(out,eye,tail,width,along,radius*4.6,0xffbf78,0.18f*side,0);
+                capsule(out,eye,tail,width,along,radius*2.2,0xffce88,0.14f+0.29f*side,0);
+                capsule(out,eye,tail,width,along,radius,0xfff6dc,0.71f+0.29f*side,0.34f);
                 return;
             }
             super.render(out,camera,partial);

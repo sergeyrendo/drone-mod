@@ -20,7 +20,7 @@ import java.util.Optional;
 
 import static dev.kvn.OrientedBox.Part.*;
 
-/** A snapshot of the hidden HB meshes in Skyranger-35-V5.2. The server and
+/** A snapshot of the hidden HB meshes in Skyranger-35-Olive-V5.3. The server and
  * renderer share bind coordinates, joint angles and the suspension stroke. */
 public final class SkyArmor {
     private record Clip(float[] pivot, float[][] frames) {}
@@ -273,7 +273,7 @@ public final class SkyArmor {
     }
 
     boolean enters(AABB obstacle,SkyArmor before) {
-        return enters(obstacle,before,false);
+        return entering(obstacle,before,false)!=null;
     }
 
     private static boolean onTower(OrientedBox b) {
@@ -286,18 +286,25 @@ public final class SkyArmor {
         return total;
     }
 
-    boolean enters(AABB obstacle,SkyArmor before,boolean towerOnly) {
+    OrientedBox entering(AABB obstacle,SkyArmor before,boolean towerOnly) {
         for (int i=0;i<boxes.size();i++) {
-            var box = boxes.get(i);
+            var box=boxes.get(i);
             if (towerOnly && !onTower(box)) continue;
-            if (!box.intersects(obstacle)) continue;
-            var old = before.boxes.get(i);
-            if (!old.intersects(obstacle)) return true;
-            // Suspension or a turning attachment may already touch a block.
-            // Allow separating or tangential motion along that surface.
-            if (old.contact(obstacle,Vec3.ZERO,box.center.subtract(old.center))<1) return true;
+            var old=before.boxes.get(i);
+            if (box.intersects(obstacle)) {
+                // Suspension or a turning attachment may already touch a block.
+                // Allow separating or tangential motion along that surface.
+                if (!old.intersects(obstacle)
+                        || old.contact(obstacle,Vec3.ZERO,box.center.subtract(old.center))<1) return box;
+            } else if (!towerOnly && box.part==BARREL && old.bounds.minmax(box.bounds).intersects(obstacle)) {
+                // A thin post can fall entirely between the barrel's two poses
+                // during a single tick of sideways motion.
+                Vec3 step=box.center.subtract(old.center);
+                if (step.lengthSqr()>0.01 && !old.intersects(obstacle)
+                        && old.contact(obstacle,Vec3.ZERO,step)<1) return box;
+            }
         }
-        return false;
+        return null;
     }
 
     boolean hits(OrientedBox moving, Vec3 travel) {

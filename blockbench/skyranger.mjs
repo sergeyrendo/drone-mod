@@ -1,4 +1,4 @@
-// node blockbench/skyranger.mjs path/to/Skyranger-35-V5.2.bbmodel
+// node blockbench/skyranger.mjs path/to/Skyranger-35-Olive-V5.3.bbmodel
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
@@ -25,7 +25,41 @@ const parts = new Map();
 const {width,height} = model.resolution;
 assert.equal(model.textures.length,1);
 
-// The two cabins are only drawn when their hatches are moving or open.
+// Faces belonging to the same solid must always use the same pivot. In
+// V5.3 the grips and the fixed housings are welded into one export mesh.
+function controlParts(e,driver) {
+    const root=new Map(Object.keys(e.vertices).map(k=>[k,k]));
+    function find(k) {
+        if (root.get(k)!==k) root.set(k,find(root.get(k)));
+        return root.get(k);
+    }
+    for (const f of Object.values(e.faces)) {
+        for (const k of f.vertices) root.set(find(k),find(f.vertices[0]));
+    }
+    const solids=new Map(), map=new Map();
+    for (const [k,v] of Object.entries(e.vertices)) {
+        const key=find(k);
+        if (!solids.has(key)) solids.set(key,[]);
+        solids.get(key).push(v.map((x,i)=>x+e.origin[i]));
+    }
+    for (const [k,points] of solids) {
+        const top=Math.max(...points.map(p=>p[1])), front=Math.max(...points.map(p=>p[2]));
+        const cx=points.reduce((s,p)=>s+p[0],0)/points.length;
+        const center=driver ? 8.55 : Math.sign(e.origin[0])*11.72;
+        const sign=cx<center ? -1 : 1, side=sign<0 ? 'l' : 'r';
+        if (driver && front>-27.0) {
+            const grip=Math.abs(cx-center)>2.4;
+            map.set(k,grip ? ['driver_'+side,[center+sign*3.29,16.43,-26.82]]
+                : ['yoke',[center,16.43,-26.82]]);
+        } else if (!driver && top>33.1 && Math.abs(cx-center)>3) {
+            const seat=center<0 ? 'gunner_' : 'commander_';
+            map.set(k,[seat+side,[center+sign*4.09,32.87,13.23]]);
+        }
+    }
+    return face=>map.get(find(face.vertices[0]));
+}
+
+// Keep the two interiors separate so we can cull the unoccupied compartment.
 function visit(node, part = 'hull', pivot = [0,0,0]) {
     if (typeof node === 'string') {
         const e = elements.get(node);
@@ -38,9 +72,14 @@ function visit(node, part = 'hull', pivot = [0,0,0]) {
             part = wheel.name.replace('wheel','axle');
             pivot = wheel.origin;
         }
+        const steering = e.name.includes('рулевые рукоятки');
+        const controls=steering || e.name.includes('Регуляторы и парные рукоятки')
+                ? controlParts(e,steering) : null;
         const whip = e.name === 'Штыревая антенна';
         for (const face of Object.values(e.faces)) {
             let name = part, origin = pivot;
+            const movable=controls?.(face);
+            if (movable) [name,origin]=movable;
             if (whip) {
                 // Disconnected cylinders in a single mesh. Leave the socket
                 // on the turret and hinge the two rods at their own bases.
@@ -72,15 +111,17 @@ function visit(node, part = 'hull', pivot = [0,0,0]) {
     }
     assert(!g.rotation.some(Boolean));
     if (name.startsWith('shoe_') && !name.endsWith('_00')) return;
-    if (/^(turret$|scanner$|barrel$|mantlet_flap$|flap_leaf_|wheel_|roller_|shoe_|hatch_|driver_carriage$)/.test(name)) {
+    if (name === 'Сцепка прицепа') part='hitch';
+    if (/^(turret$|scanner$|barrel$|mantlet_flap$|flap_leaf_|wheel_|roller_|shoe_|hatch_|driver_carriage$|pedal_|shackle_)/.test(name)) {
         part = name;
         pivot = g.origin;
     }
     for (const child of node.children) visit(child,part,pivot);
 }
 model.outliner.forEach(n => visit(n));
-for (const name of ['scanner','whip_0','whip_1','tip_0','tip_1']) assert(parts.has(name),name);
+for (const name of ['scanner','yoke','whip_0','whip_1','tip_0','tip_1']) assert(parts.has(name),name);
 for (const side of ['l','r']) {
+    for (const seat of ['driver','gunner','commander']) assert(parts.has(seat+'_'+side));
     assert.equal(model.groups.filter(g => g.name.startsWith('shoe_'+side)).length,84);
     for (let i=0; i<9; i++) {
         assert(parts.has('wheel_'+side+'_0'+i) && parts.has('axle_'+side+'_0'+i));
@@ -119,49 +160,40 @@ const covers = ['mantlet_flap','flap_leaf_1','flap_leaf_2','flap_leaf_3','flap_l
 const keys = ['barrel',...covers].map(name => curve('elevation_up',name,'rotation'));
 const angles = keys[0].map((_,i) => keys.map(k => k[i][1]));
 
-// Fit one oriented box to a complete assembly, rather than one per
-// construction cube. Rows store HB id, centre, full dimensions and X pitch.
-const meshes = new Map(model.elements.filter(e=>/^HB_\d+/.test(e.name))
-    .map(e => [Number(e.name.slice(3,5)),e]));
+// Stable runtime ids, independent of Blockbench's changing HB_nn indices.
 const hitboxes = [];
-function fit(id, ids=[id], pitch=0) {
-    const c = Math.cos(pitch*Math.PI/180), s = Math.sin(pitch*Math.PI/180);
-    const points = ids.flatMap(key => {
-        const e = meshes.get(key);
-        assert(e && !e.rotation.some(Boolean));
-        return Object.values(e.vertices).map(v => {
-            const [x,y,z] = v.map((p,i)=>p+e.origin[i]);
-            return [x,c*y+s*z,-s*y+c*z];
-        });
-    });
-    const axes = [0,1,2].map(i => points.map(p => p[i]));
-    const min = axes.map(a=>Math.min(...a)), max = axes.map(a=>Math.max(...a));
-    const [x,y,z] = min.map((v,i)=>(v+max[i])/2);
-    hitboxes.push([id,x,c*y-s*z,s*y+c*z,...max.map((v,i)=>v-min[i]),pitch].map(v=>+v.toFixed(5)));
-}
 
 // The glacis is part of the hull's sloped envelope.
 hitboxes.push([28],[23,0,14.1,0.5,32.4,14.85,112,0]);
-fit(55); // Tow hook.
-for (const id of [13,22]) {
-    const x = meshes.get(id).origin[0];
-    hitboxes.push([id,x,6.85,0,9.16,13.65,74.4,0]);
+hitboxes.push([55]);
+for (const [id,side] of [[13,'l'],[22,'r']]) {
+    const {vertices,pivot} = parts.get('shoe_'+side+'_00');
+    const xs = vertices.filter((_,i)=>i%5===0);
+    const x = pivot[0]+(Math.min(...xs)+Math.max(...xs))/2;
+    const width = Math.max(...xs)-Math.min(...xs);
+    assert(Math.abs(x-(id===13?21.8:-21.8))<0.1 && width>9 && width<11);
+    hitboxes.push([id,x,6.85,0,width,13.65,74.4,0]);
     for (const sign of [-1,1]) {
-        hitboxes.push([id,x,10.26,46.66*sign,9.16,12.85,20.1,-19.8*sign]);
+        hitboxes.push([id,x,10.26,46.66*sign,width,12.85,20.1,-19.8*sign]);
     }
 }
 // Turret body and cheeks, hatches, radar, mantlet, shroud and muzzle.
 hitboxes.push([33],[24],[35],[39],[42],[43],[46],[47],[49],[44]);
 const wrap = (...args)=>contour(parts,hitboxes,...args);
 const contours = [
-    wrap(28,'hull',(x,y,z)=>z<=62 && y>=8.6,[[0,1,-0.35],[0,1,0.5],[1,0,-0.25],[1,0,0.25]]),
-    wrap(33,'turret',(x,y)=>y<=54.12,[[0,1,-0.51],[1,0,0.45],[1,0,-0.45],[1,0.25,0],[1,-0.25,0]]),
+    wrap(28,'hull',(x,y,z)=>z<=62 && y>=8.6,[[0,1,-0.35],[0,1,0.5],[1,0,-0.25],[1,0,0.25],
+        [1,0.3,0],[1,-0.3,0],[1,0,0.08],[1,0,-0.08],[0,1,0.27],[0,1,-0.18]]),
+    wrap(55,'hitch'),
+    wrap(33,'turret',(x,y)=>y<=54.12,[[0,1,-0.51],[1,0,0.45],[1,0,-0.45],[1,0.25,0],[1,-0.25,0],
+        [1,0,0.17],[1,0,-0.17],[1,0.32,0.45],[1,-0.32,-0.45],[1,0.32,-0.45],[1,-0.32,0.45]]),
     wrap(24,'hatch_driver'),wrap(35,'hatch_commander'),wrap(39,'hatch_gunner'),
     wrap(42,'scanner',undefined,[[0,1,0.62],[0,1,-0.62],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1]]),
     wrap(44,'mantlet_flap',undefined,[[0,1,-0.23]]),
     ...[[43,-19,4],[46,-39,-19],[47,-56,-39],[49,-71,-56]].map(([id,z0,z1])=>
-        wrap(id,'barrel',undefined,[[0,1,0.07],[1,0,0.075],[1,0,-0.075]],[z0,z1]))
+        wrap(id,'barrel',undefined,[[0,1,0.07],[1,0,0.075],[1,0,-0.075],
+            [1,1,0.07],[-1,1,0.07],[0.41,1,0.07],[-0.41,1,0.07],[1,0.41,0.03],[-1,0.41,0.03]],[z0,z1]))
 ];
+assert(hitboxes.find(b=>b[0]===55)[3]>60,'Trailer hitch must be behind the hull');
 const hatches = ['driver','gunner','commander'].map(role=>{
     const name = 'hatch_'+role;
     const clips = ['open','close'].map(action=>{

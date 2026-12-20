@@ -9,7 +9,7 @@ const dir=process.argv[2];
 if (!dir) throw Error("Supply the source sample directory");
 const out=new URL('../src/main/resources/assets/kvn/sounds/sky/',import.meta.url);
 mkdirSync(out,{recursive:true});
-const hz=48000, tau=Math.PI*2;
+const hz=48000;
 const pcm=['-f','f32le','-ar',String(hz),'-ac','1'];
 function ff(args,input) {
     const r=spawnSync(process.argv[3]||'ffmpeg',['-y','-v','error',...args],
@@ -39,19 +39,6 @@ function loop(a,seconds=0.38) {
     return b;
 }
 
-// Two five-cylinder banks, with slightly different pulse strengths. Use
-// integral engine cycles so this low layer wraps with the recorded loop.
-function rumble(a,rpm,level) {
-    const cycles=Math.round(rpm/120*a.length/hz);
-    for (let i=0;i<a.length;i++) {
-        const t=tau*i/a.length;
-        const p=cycles*t+0.012*Math.sin(5*t)+0.02*Math.sin(2*t);
-        const bank=Math.sin(p*5)+0.38*Math.sin(p*15+0.4);
-        const exhaust=Math.sin(p*10+0.2)+0.47*Math.sin(p*20)+0.2*Math.sin(p*30+0.7);
-        a[i]+=level*(bank*0.68+exhaust)*(1+0.1*Math.sin(p)+0.07*Math.cos(9*t));
-    }
-}
-
 function save(name,a) {
     for (let i=0;i<a.length;i++) a[i]=0.89*Math.tanh(a[i]*1.25);
     ff([...pcm,'-i','pipe:0','-c:a','libvorbis','-q:a','5',
@@ -66,27 +53,12 @@ save('start',start);
 const idle=loop(read('443319_2417207',2.35,5.72,'highpass=f=35,lowpass=f=2600',0.12));
 const clatter=loop(read('453627_612689',1.1,5.72,'highpass=f=430,lowpass=f=4100',0.047));
 for (let i=0;i<idle.length;i++) idle[i]+=clatter[i];
-rumble(idle,690,0.063);
 save('idle',idle);
 
-const rev=read('637913_612689',2.91,4.76,'highpass=f=43,lowpass=f=4800',0.15);
-// Compensate for the original vehicle approaching the microphone.
-let mean=0.02;
-for (let i=0;i<rev.length;i++) {
-    mean+=(rev[i]*rev[i]-mean)/(hz*0.22);
-    rev[i]*=0.15/Math.sqrt(mean+0.001);
-}
-const load=loop(rev,0.54);
-rumble(load,1620,0.078);
+// Both takes run at steady speed. Let the drive, rather than a recorded
+// acceleration, set the pitch. Crossfade each recording before mixing.
+const load=loop(read('453627_612689',15.6,14.38,'highpass=f=32,bass=g=6:f=118,lowpass=f=2200',0.128),0.86);
+const low=loop(read('637514_612689',1.8,14.38,'highpass=f=50,lowpass=f=920,bass=g=3:f=120',0.093),0.86);
+for (let i=0;i<load.length;i++) load[i]+=low[i];
 save('load',load);
-
-const tread=loop(read('187676_71257',0.18,5.22,'highpass=f=370,lowpass=f=6500',0.105),0.47);
-// Emphasize the short articulating-link transients over the rolling noise.
-for (let i=0;i<tread.length;i++) {
-    const p=i/tread.length*114;
-    const j=Math.floor(p), t=(p-j)/24;
-    const strength=0.8+0.15*Math.cos(1.73*j)+0.1*Math.sin(0.6*j);
-    tread[i]*=0.83+strength*0.7*Math.exp(-185*t);
-    tread[i]+=strength*Math.exp(-166*t)*(0.089*Math.sin(tau*517*t)+0.055*Math.sin(tau*1273*t));
-}
-save('tracks',tread);
+save('tracks',loop(read('187676_71257',0.18,5.22,'highpass=f=420,lowpass=f=5000',0.088),0.47));

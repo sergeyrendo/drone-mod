@@ -118,6 +118,8 @@ public final class KvnMod {
     }
 
     public KvnMod(IEventBus bus) {
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                net.neoforged.bus.api.EventPriority.HIGHEST, SkySight::shatterWindows);
         NativeLoader.load();
         BLOCKS.register(bus);
         ITEMS.register(bus);

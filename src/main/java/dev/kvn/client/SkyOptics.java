@@ -31,7 +31,7 @@ final class SkyOptics {
     static void tick(SkyRanger sky) {
         previous = blend;
         var mc = Minecraft.getInstance();
-        manualSight=sky!=null && sky.seat(mc.player)==SkyRanger.GUNNER && mc.options.getCameraType().isFirstPerson()
+        manualSight=sky!=null && !SkyRangerClient.inside(sky) && sky.seat(mc.player)==SkyRanger.GUNNER && mc.options.getCameraType().isFirstPerson()
                 && mc.getCameraEntity()==mc.player;
         if (!manualSight) {
             previous = blend = 0;

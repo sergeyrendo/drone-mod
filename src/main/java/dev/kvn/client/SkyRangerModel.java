@@ -61,6 +61,8 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         event.register(SkyRangerClient.RADAR);
         event.register(SkyRangerClient.LOCK);
         event.register(SkyRangerClient.CONSOLE);
+        event.register(SkyRangerClient.CABIN);
+        event.register(SkyRangerClient.BELT);
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
@@ -133,18 +135,57 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         pose.mulPose(sky.orientation(partial));
         pose.scale(1/16f,1/16f,1/16f);
         draw(sky,partial,pose,buffers,light);
+        if (sky.isVehicle()) SkyCrew.render(sky,partial,pose,buffers,light);
         pose.popPose();
         super.render(sky,yaw,partial,pose,buffers,light);
+    }
+
+    private static final String[][] STICKS={{"driver_l","driver_r"},{"gunner_l","gunner_r"},{"commander_l","commander_r"}};
+
+    static net.minecraft.world.phys.Vec3 gripPivot(int role,int side) {
+        return new net.minecraft.world.phys.Vec3(parts.get(STICKS[role-1][side]).pivot);
+    }
+
+    private static void sticks(SkyRanger sky,float partial,PoseStack pose,VertexConsumer out,int light,int role) {
+        boolean driver=role==SkyRanger.DRIVER;
+        for (int i=0;i<2;i++) {
+            var grip=parts.get(STICKS[role-1][i]);
+            pose.pushPose();
+            pose.translate(grip.pivot.x,grip.pivot.y,grip.pivot.z);
+            pose.mulPose((i==1 ? Axis.ZP : Axis.XP).rotationDegrees(sky.cabin().stick(driver,i==1,partial)));
+            grip.draw(pose,out,light);
+            pose.popPose();
+        }
     }
 
     private static void draw(SkyRanger sky, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
         if (parts.isEmpty()) return;
         var out = buffers.getBuffer(RenderType.entityCutoutNoCull(TEXTURE));
         parts.get("hull").draw(pose,out,light);
+        parts.get("hitch").draw(pose,out,light);
+        float load=sky==null ? 0 : sky.engineLoad();
+        float swing=sky==null ? 0 : (float)Math.sin((sky.tickCount+partial)*0.55)*load*7;
+        parts.get("shackle_l").rotate(pose,out,light,swing);
+        parts.get("shackle_r").rotate(pose,out,light,swing*0.9f);
         float driver = sky == null ? 0 : sky.hatchTime(1,partial);
         float gunner = sky == null ? 0 : sky.hatchTime(2,partial);
         float commander = sky == null ? 0 : sky.hatchTime(3,partial);
-        if (driver > 0) parts.get("driver_cabin").draw(pose,out,light);
+        boolean inside=sky!=null && SkyRangerClient.inside(sky);
+        int role=inside ? sky.seat(Minecraft.getInstance().player) : 0;
+        if (driver > 0 || role==SkyRanger.DRIVER) {
+            parts.get("driver_cabin").draw(pose,out,light);
+            var cabin=sky.cabin();
+            parts.get("pedal_throttle").rotate(pose,out,light,cabin.pedal(true,partial));
+            parts.get("pedal_brake").rotate(pose,out,light,cabin.pedal(false,partial));
+            var yoke=parts.get("yoke");
+            pose.pushPose();
+            pose.translate(yoke.pivot.x,yoke.pivot.y,yoke.pivot.z);
+            pose.mulPose(Axis.ZP.rotationDegrees(cabin.yoke(partial)));
+            yoke.draw(pose,out,light);
+            pose.translate(-yoke.pivot.x,-yoke.pivot.y,-yoke.pivot.z);
+            sticks(sky,partial,pose,out,light,SkyRanger.DRIVER);
+            pose.popPose();
+        }
         hatch(1,driver,pose,out,light);
         pose.pushPose();
         var tower = parts.get("turret");
@@ -170,7 +211,11 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
             tip.draw(pose,out,light);
             pose.popPose();
         }
-        if (gunner > 0 || commander > 0) parts.get("tower_cabin").draw(pose,out,light);
+        if (gunner > 0 || commander > 0 || role>=SkyRanger.GUNNER) {
+            parts.get("tower_cabin").draw(pose,out,light);
+            sticks(sky,partial,pose,out,light,SkyRanger.GUNNER);
+            sticks(sky,partial,pose,out,light,SkyRanger.COMMANDER);
+        }
         hatch(2,gunner,pose,out,light);
         hatch(3,commander,pose,out,light);
         float angle = sky == null ? 0 : sky.elevation(partial)-4;

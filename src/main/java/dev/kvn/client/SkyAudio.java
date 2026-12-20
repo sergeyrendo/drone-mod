@@ -18,24 +18,25 @@ final class SkyAudio {
         NativeClient.cue(distance, burst.kind() == SHOT, burst.kind() == AIRBURST, cue);
         if (cue[2] == 0) return;
         int delay = (int) cue[0];
-        boolean far = cue[1] != 0;
+        float far = cue[1];
         var p=burst.point();
         var random=RandomSource.create(0x9e3779b97f4a7c15L*burst.round()+burst.kind().ordinal());
-        if (burst.kind()==SHOT) {
-            sound(mc,p,(far?SKY_GUN_FAR:SKY_GUN).get(),SoundSource.PLAYERS,
-                    cue[2],delay,random);
-        } else {
-            boolean strike=cue[3]>0;
-            if (strike) sound(mc,p,(burst.kind()==METAL?SKY_METAL:SKY_STRIKE).get(),
+        boolean shot=burst.kind()==SHOT;
+        if (cue[3]>0.015f) {
+            sound(mc,p,(burst.kind()==METAL?SKY_METAL:SKY_STRIKE).get(),
                     SoundSource.BLOCKS,cue[3],delay,random);
-            sound(mc,p,(far?SKY_BLAST_FAR:SKY_BLAST).get(),SoundSource.BLOCKS,
-                    cue[2],delay+(strike?1:0),random);
+            delay++;
         }
+        var source=shot ? SoundSource.PLAYERS : SoundSource.BLOCKS;
+        if (far<0.999f) sound(mc,p,(shot?SKY_GUN:SKY_BLAST).get(),source,
+                cue[2]*(float)Math.sqrt(1-far),delay,random);
+        if (far>0.001f) sound(mc,p,(shot?SKY_GUN_FAR:SKY_BLAST).get(),source,
+                cue[2]*(float)Math.sqrt(far),delay,random);
     }
 
     private static void sound(Minecraft mc,Vec3 p,SoundEvent event,SoundSource source,float gain,
                               int delay,RandomSource random) {
-        var cue=new SimpleSoundInstance(event,source,gain,0.945f+random.nextFloat()*0.11f,random,p.x,p.y,p.z);
+        var cue=new SimpleSoundInstance(event,source,gain,0.975f+random.nextFloat()*0.05f,random,p.x,p.y,p.z);
         if (delay==0) mc.getSoundManager().play(cue);
         else mc.getSoundManager().playDelayed(cue,delay);
     }

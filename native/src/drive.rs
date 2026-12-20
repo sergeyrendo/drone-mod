@@ -4,6 +4,7 @@ use jni_sys::*;
 
 const MASS: f64 = 36_000.;
 const DT: f64 = 1. / 20.;
+pub(crate) const TOP_SPEED: f64 = 62. / 3.6 * DT;
 const INERTIA: f64 = MASS * (7.8 * 7.8 + 3.6 * 3.6) / 12.;
 
 fn approach(value: f64, target: f64, change: f64) -> f64 {
@@ -37,15 +38,15 @@ fn step(state: &mut [f64; 3], throttle: i32, steer: i32, slope: f64, grounded: b
         velocity = approach(velocity, 0., DT * 215000. / MASS);
         *traction = 0.;
     } else {
-        let drag = 17500. + 1100. * velocity * velocity + turn.abs() * 7500.;
+        let drag = 17500. + 88. * velocity * velocity + turn.abs() * 7500.;
         let resistance = if throttle == 0 { 93000. } else { drag };
         let force = *traction - MASS * 9.81 * slope.sin();
         velocity = approach(velocity + force * DT / MASS, 0., resistance * DT / MASS);
     }
-    *speed = (velocity * DT).clamp(-0.29, 0.47);
+    *speed = (velocity * DT).clamp(-0.29, TOP_SPEED);
 
     // Taper steering as the target rate approaches.
-    let wanted = steer as f64 * (1.55 - speed.abs() * 1.38);
+    let wanted = steer as f64 * (1.55 - 0.98 * speed.abs() / TOP_SPEED);
     let torque = if steer == 0 { 185000. } else { 135000. };
     let torque_step = (torque / INERTIA).to_degrees() * DT * DT;
     *turn = approach(
@@ -169,6 +170,18 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_speed_and_steering() {
+        let mut state = [0.; 3];
+        for _ in 0..420 {
+            step(&mut state, 1, 0, 0., true);
+            assert!(state[0] <= TOP_SPEED);
+        }
+        assert!((state[0]*72.-62.).abs()<1e-6);
+        step(&mut state, 1, 1, 0., true);
+        assert!(state[1]>0.);
+    }
 
     #[test]
     fn brake_before_reversing() {

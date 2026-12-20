@@ -37,6 +37,11 @@ public final class SkyRangerClient {
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
     static final KeyMapping LOCK = new KeyMapping("key.kvn.sky.lock", GLFW.GLFW_KEY_X, "key.categories.kvn");
     static final KeyMapping CONSOLE = new KeyMapping("key.kvn.sky.console", GLFW.GLFW_KEY_C, "key.categories.kvn");
+    static final KeyMapping CABIN = new KeyMapping("key.kvn.sky.cabin", GLFW.GLFW_KEY_I, "key.categories.kvn");
+    static final KeyMapping BELT = new KeyMapping("key.kvn.sky.belt", GLFW.GLFW_KEY_B, "key.categories.kvn");
+    private static boolean interior=true;
+    private static int viewedSeat;
+    private static float seatHeading;
     private static List<Contact> contacts = List.of();
 
     public static void sweep(SkyRadar.Sweep report) {
@@ -55,6 +60,44 @@ public final class SkyRangerClient {
     private static SkyRanger vehicle() {
         var player = Minecraft.getInstance().player;
         return player != null && player.getVehicle() instanceof SkyRanger sky ? sky : null;
+    }
+
+    static boolean inside(SkyRanger sky) {
+        var mc=Minecraft.getInstance();
+        return interior && mc.options.getCameraType().isFirstPerson() && mc.getCameraEntity()==mc.player
+                && mc.player!=null && mc.player.getVehicle()==sky;
+    }
+
+    private static void updateView(Minecraft mc,SkyRanger sky) {
+        boolean change=false;
+        while (CABIN.consumeClick()) change=true;
+        if (sky==null) {
+            interior=true;
+            viewedSeat=0;
+            return;
+        }
+        if (change && mc.screen==null && mc.options.getCameraType().isFirstPerson()) interior=!interior;
+        int role=sky.seat(mc.player);
+        int next=inside(sky) ? role : 0;
+        if (viewedSeat==next) return;
+        // Seat-relative free look. Returning to the sight starts on the
+        // actual bore line, even after looking behind the seat.
+        if (next!=0) {
+            seatHeading=sky.heading(1)-(role==SkyRanger.DRIVER?0:sky.traverse(1));
+            mc.player.setYRot(seatHeading);
+            mc.player.setXRot(role==SkyRanger.DRIVER?34:24);
+            mc.gui.setOverlayMessage(Component.translatable("kvn.sky.view",CABIN.getTranslatedKeyMessage(),BELT.getTranslatedKeyMessage()),false);
+        } else if (role==SkyRanger.GUNNER) {
+            var dir=sky.barrelDirection(1);
+            mc.player.setYRot((float)Math.toDegrees(Math.atan2(-dir.x,dir.z)));
+            mc.player.setXRot((float)-Math.toDegrees(Math.asin(Mth.clamp(dir.y,-1,1))));
+        } else {
+            mc.player.setYRot(sky.heading(1));
+            mc.player.setXRot(0);
+        }
+        mc.player.yRotO=mc.player.getYRot();
+        mc.player.xRotO=mc.player.getXRot();
+        viewedSeat=next;
     }
 
     public static boolean observing(int entityId) {
@@ -81,14 +124,26 @@ public final class SkyRangerClient {
             event.setCanceled(true);
             return;
         }
-        if (!SkyOptics.active()) return;
+        if (!SkyOptics.active() && !(vehicle()!=null && inside(vehicle()))) return;
         var id = event.getName();
         if (id.equals(VanillaGuiLayers.CROSSHAIR) || id.equals(VanillaGuiLayers.HOTBAR)) event.setCanceled(true);
     }
 
-    @SubscribeEvent public static void seat(InputEvent.Key event) {
+    @SubscribeEvent(priority=EventPriority.HIGHEST)
+    public static void seat(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
-        if (vehicle() == null || mc.screen != null || event.getAction() != GLFW.GLFW_PRESS) return;
+        if (vehicle()==null || mc.screen!=null || event.getAction()==GLFW.GLFW_RELEASE) return;
+        // B is also the default waypoint shortcut. Give it to the seat belt
+        // only in a crew seat and leave all key bindings intact on foot.
+        if (BELT.matches(event.getKey(),event.getScanCode())) {
+            for (var key:mc.options.keyMappings) {
+                if (key==BELT || !key.matches(event.getKey(),event.getScanCode())) continue;
+                if (!key.getName().toLowerCase(java.util.Locale.ROOT).contains("xaero")) continue;
+                key.setDown(false);
+                while (key.consumeClick()) {}
+            }
+        }
+        if (event.getAction()!=GLFW.GLFW_PRESS) return;
         for (int i=0; i<3; i++) {
             var key = mc.options.keyHotbarSlots[i];
             if (key.matches(event.getKey(),event.getScanCode())) {
@@ -128,7 +183,7 @@ public final class SkyRangerClient {
         float steps=(float)event.getScrollDeltaY();
         if (!mc.options.getCameraType().isFirstPerson()) {
             desiredChase=Mth.clamp(desiredChase-steps*1.5f,5,27);
-        } else if (sky.seat(mc.player)==SkyRanger.GUNNER && sky.lockId()<=0) {
+        } else if (!inside(sky) && sky.seat(mc.player)==SkyRanger.GUNNER && sky.lockId()<=0) {
             SkyOptics.adjust(steps);
         } else return;
         event.setCanceled(true);
@@ -141,6 +196,7 @@ public final class SkyRangerClient {
             oldChase=chase;
             chase=Mth.lerp(0.36f,chase,desiredChase);
             if (Math.abs(chase-desiredChase)<0.01f) chase=desiredChase;
+            updateView(mc,sky);
             SkyOptics.tick(sky);
             SkyEngine.tick(mc);
             SkyCases.tick(mc);
@@ -153,6 +209,8 @@ public final class SkyRangerClient {
         }
         while (RADAR.consumeClick()) radar = true;
         while (LOCK.consumeClick()) lock = true;
+        boolean belt=false;
+        while (BELT.consumeClick()) belt=true;
         boolean open = false;
         while (CONSOLE.consumeClick()) open = true;
         if (sky != null && !mc.isPaused()) {
@@ -162,6 +220,10 @@ public final class SkyRangerClient {
             int role = sky.seat(mc.player);
             boolean operator = role==SkyRanger.GUNNER || role==SkyRanger.COMMANDER;
             if (!operator || !sky.radarOn()) contacts = List.of();
+            if (operator && active && (open || lock) && inside(sky)) {
+                interior=false;
+                updateView(mc,sky);
+            }
             if (open && active && operator) {
                 mc.setScreen(new SkyRadarScreen(sky));
                 active = attack = false;
@@ -181,14 +243,14 @@ public final class SkyRangerClient {
             }
             boolean hatch = active && !useHeld && (used || keys.keyUse.isDown());
             useHeld = keys.keyUse.isDown();
-            boolean action = attack && (role == SkyRanger.GUNNER || (role == SkyRanger.COMMANDER && !held));
+            boolean action = attack && (!inside(sky) || console) && (role == SkyRanger.GUNNER || (role == SkyRanger.COMMANDER && !held));
             int throttle = active ? Boolean.compare(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0;
             int steer = active ? Boolean.compare(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0;
             if (requested != 0 || role == SkyRanger.DRIVER || role == SkyRanger.GUNNER || action || hatch
-                    || operator && (radar || lock)) {
+                    || belt || operator && (radar || lock)) {
                 boolean input = (active || console) && mc.isWindowActive();
                 new FlightControl.Crew(requested,throttle,steer,action,input && reload,hatch,
-                        input && operator && radar,input && operator && lock,selection).send();
+                        input && operator && radar,input && operator && lock,selection,inside(sky),active && belt).send();
             }
             held = attack;
         } else {
@@ -199,6 +261,16 @@ public final class SkyRangerClient {
         used = false;
         clicked = false;
         requested = 0;
+    }
+
+    @SubscribeEvent public static void seatbelt(net.neoforged.neoforge.client.event.MovementInputUpdateEvent event) {
+        var player=event.getEntity();
+        if (player.getVehicle() instanceof SkyRanger sky && sky.belted(sky.seat(player))
+                && event.getInput().shiftKeyDown) {
+            event.getInput().shiftKeyDown=false;
+            Minecraft.getInstance().gui.setOverlayMessage(
+                    Component.translatable("kvn.sky.unbuckle",BELT.getTranslatedKeyMessage()),false);
+        }
     }
 
     @SubscribeEvent public static void crew(RenderPlayerEvent.Pre event) {
@@ -214,9 +286,14 @@ public final class SkyRangerClient {
         var mc = Minecraft.getInstance();
         var sky = vehicle();
         var camera = event.getCamera();
-        if (sky == null || camera.getEntity() != mc.player || camera.isDetached()
-                || sky.seat(mc.player) != SkyRanger.GUNNER) return;
+        if (sky == null || camera.getEntity() != mc.player || camera.isDetached()) return;
         float partial = (float)event.getPartialTick();
+        if (inside(sky)) {
+            if (sky.seat(mc.player)!=SkyRanger.DRIVER)
+                event.setYaw(event.getYaw()+sky.heading(partial)-sky.traverse(partial)-seatHeading);
+            return;
+        }
+        if (sky.seat(mc.player) != SkyRanger.GUNNER) return;
         event.setPitch(Mth.clamp(event.getPitch(), -SkyRanger.MAX_ELEVATION, -SkyRanger.MIN_ELEVATION));
         SkyOptics.stabilize(event, sky, tracked(sky, partial), partial);
     }
@@ -244,7 +321,8 @@ public final class SkyRangerClient {
             }
         } else {
             int role = sky.seat(mc.player);
-            camera.setPosition(role==SkyRanger.GUNNER ? sky.gunnerEye(partial) : sky.camera(role,partial));
+            camera.setPosition(inside(sky) ? sky.seatEye(role,partial)
+                    : role==SkyRanger.GUNNER ? sky.gunnerEye(partial) : sky.camera(role,partial));
         }
     }
 
@@ -291,7 +369,8 @@ public final class SkyRangerClient {
             return;
         }
         int role = sky.seat(mc.player);
-        if (role == 0) return;
+        if (role==SkyRanger.DRIVER) SkyDashboard.hud(g,sky);
+        if (role == 0 || inside(sky)) return;
         boolean scanning = (role == SkyRanger.GUNNER || role == SkyRanger.COMMANDER) && sky.radarOn();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Vec3 target = scanning ? tracked(sky,partial) : null;

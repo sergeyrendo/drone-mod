@@ -13,7 +13,7 @@ import java.util.Map;
 
 import static dev.kvn.KvnMod.*;
 
-/** Mix the engine at the front grille and the track noise under the hull.
+/** Mix the engine at the rear grille and the track noise under the hull.
  * Each client follows the same replicated inputs and measured belt travel. */
 final class SkyEngine {
     private static final Map<SkyRanger,SkyEngine> vehicles=new HashMap<>();
@@ -29,6 +29,12 @@ final class SkyEngine {
         vehicles.computeIfAbsent(sky,SkyEngine::new);
     }
 
+    static int gear(SkyRanger sky) {
+        var engine=vehicles.get(sky);
+        if (engine==null || engine.mixer[9]==0) return Math.min(5,1+Math.abs(sky.speedKmh())/12);
+        return 1+(int)engine.mixer[5];
+    }
+
     static void clear() {
         for (var engine:vehicles.values()) engine.silence();
         vehicles.clear();
@@ -40,6 +46,7 @@ final class SkyEngine {
                 engine.silence();
                 return true;
             }
+            SkyParticles.drive(mc,engine.sky);
             engine.mix(mc);
             return false;
         });
@@ -54,12 +61,16 @@ final class SkyEngine {
     }
 
     private void mix(Minecraft mc) {
-        boolean enabled = !sky.isSilent() && sky.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()) <= 100*100
+        boolean enabled = !sky.isSilent() && sky.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()) <= 54*54
                 && mc.options.getSoundSourceVolume(SoundSource.MASTER) != 0
                 && mc.options.getSoundSourceVolume(SoundSource.NEUTRAL) != 0;
         boolean cabin = mc.player != null && mc.player.getVehicle() == sky && mc.options.getCameraType().isFirstPerson();
-        int mode = NativeClient.engine(mixer, sky.isVehicle(), enabled, cabin, sky.engineLoad(),
-                sky.trackDistance(0, 1) - sky.trackDistance(0, 0), sky.trackDistance(1, 1) - sky.trackDistance(1, 0));
+        // Position interpolation can compress two ticks of movement into
+        // one frame. Subtract the common component to isolate the pivot turn.
+        double left=sky.trackDistance(0,1)-sky.trackDistance(0,0);
+        double right=sky.trackDistance(1,1)-sky.trackDistance(1,0);
+        double turn=(left-right)*0.5, speed=sky.speedKmh()/72.0;
+        int mode=NativeClient.engine(mixer,sky.isVehicle(),enabled,cabin,sky.engineLoad(),speed+turn,speed-turn);
         if (mode == 0) {
             silence();
             return;

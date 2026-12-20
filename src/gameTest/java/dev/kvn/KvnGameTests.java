@@ -6,11 +6,69 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.nbt.CompoundTag;
 
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public class KvnGameTests {
+    @GameTest(template = "flight")
+    public static void barrelDeflection(GameTestHelper test) {
+        var level = test.getLevel();
+        var base = test.absolutePos(new BlockPos(6, 2, 6));
+        for (int z=-4; z<=5; z++) for (int x=-2; x<=2; x++) {
+            level.setBlockAndUpdate(base.offset(x,-1,z),Blocks.STONE.defaultBlockState());
+        }
+        var wall = base.offset(0,2,5);
+        level.setBlockAndUpdate(wall,Blocks.STONE.defaultBlockState());
+        var sky = test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 6, 2, 6);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0.22,0,0));
+        sky.setYRot(0);
+        var driver = test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true), "Cannot seat driver");
+        var buckle = new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,true);
+        sky.controls(driver,buckle);
+        sky.controls(driver,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
+        test.assertTrue(sky.belted(1) && sky.seat(driver)==1, "Buckled driver changed seat");
+        sky.controls(driver,buckle);
+        test.assertTrue(!sky.belted(1), "Seat belt did not release");
+        var forward = new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1; i<=18; i++) {
+            test.runAtTickTime(i, () -> {
+                sky.controls(driver,forward);
+                test.assertTrue(!sky.armor().overlaps(new AABB(wall)), "Barrel inside wall at tick "+sky.tickCount);
+            });
+        }
+        test.runAtTickTime(23, () -> {
+            driver.stopRiding();
+            test.assertTrue(sky.traverse(1)>1, "Barrel should turn away from wall");
+            test.assertTrue(sky.getZ()<wall.getZ()-4, "Vehicle passed through wall");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "flight")
+    public static void blastWindows(GameTestHelper test) {
+        var level = test.getLevel();
+        var sky = test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 3, 2, 3);
+        var p = test.absolutePos(new BlockPos(7,4,7));
+        level.setBlockAndUpdate(p.east(2),Blocks.GLASS_PANE.defaultBlockState());
+        level.setBlockAndUpdate(p.north(2),Blocks.BLUE_STAINED_GLASS.defaultBlockState());
+        level.setBlockAndUpdate(p.west(),Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(p.west(2),Blocks.GLASS.defaultBlockState());
+        level.setBlockAndUpdate(p.south(4),Blocks.GLASS.defaultBlockState());
+        level.explode(sky,p.getX()+0.5,p.getY()+0.5,p.getZ()+0.5,1.2f,Level.ExplosionInteraction.TNT);
+        test.assertTrue(level.isEmptyBlock(p.east(2)), "Exposed pane survived");
+        test.assertTrue(level.isEmptyBlock(p.north(2)), "Exposed stained glass survived");
+        test.assertTrue(level.getBlockState(p.west(2)).is(Blocks.GLASS), "Shattered through stone");
+        test.assertTrue(level.getBlockState(p.south(4)).is(Blocks.GLASS), "Shattered beyond radius");
+        test.succeed();
+    }
+
     @GameTest(template = "flight")
     public static void aircraft(GameTestHelper test) {
         var drone = test.spawn(KvnMod.FLYING_DRONE.get(), 2, 4, 2);
