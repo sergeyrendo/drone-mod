@@ -58,6 +58,23 @@ public final class SkyArmorTest {
         }
         check(open.access(new Vec3(3,1,0),Vec3.ZERO,3).seat()==0,"Side armour cannot board");
         var target = new SkyArmor.Target(flat);
+        var visitor = new AABB(0.75,2.48,-3.25,1.35,4.28,-2.65);
+        check(flat.bounds().intersects(visitor) && !target.intersects(visitor),"Pass alongside barrel inside broad bounds");
+        check(target.intersects(visitor.move(-1,0,0)),"Barrel remains solid");
+        check(!target.move(10,3,8).intersects(visitor.move(10,3,8)),"Translated gap still clear");
+        check(target.move(10,3,8).intersects(visitor.move(9,3,8)),"Translated barrel remains solid");
+        var aboveTower = new AABB(-0.4,3.65,0.16,0.2,5.45,0.76);
+        check(flat.bounds().intersects(aboveTower) && !target.intersects(aboveTower),"Can fly above turret, below radar top");
+        var vertical = new SkyArmor(Vec3.ZERO,new Quaternionf(),45,SkyRanger.MAX_ELEVATION,(side,z)->0);
+        var raisedTarget = new SkyArmor.Target(vertical);
+        check(vertical.bounds().maxY>7 && !raisedTarget.intersects(new AABB(1,4.9,1,1.6,6.7,1.6)),
+                "Steep elevation does not extend a wall above hull");
+        var motor = new SkyDrive();
+        float angle=0;
+        for (int i=0;i<100;i++) angle=motor.elevate(angle,95);
+        check(angle==SkyRanger.MAX_ELEVATION,"Upper motor stop");
+        for (int i=0;i<115;i++) angle=motor.elevate(angle,-20);
+        check(angle==SkyRanger.MIN_ELEVATION,"Lower motor stop");
         check(flat.boxes().size() <= 19,"Compact hitbox count");
         var corner = new Vec3(0.70,4.46,2.75);
         check(radar.bounds.contains(corner) && !flat.overlaps(new AABB(corner,corner).inflate(0.015)),

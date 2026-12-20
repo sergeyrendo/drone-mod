@@ -39,6 +39,15 @@ final class SkyScope {
         vertices = gui.bufferSource().getBuffer(RenderType.gui());
     }
 
+    static void boreRing(GuiGraphics gui,int x,int y,int color) {
+        var ring = new SkyScope(gui,x,y,8);
+        for (int from=0;from<360;from+=90) {
+            ring.arc(6.6,9.4,from+4,from+86,0xb80b1715);
+            ring.arc(7.35,8.65,from+6,from+84,color);
+        }
+        gui.flush();
+    }
+
     static void plan(GuiGraphics gui,int cx,int cy,int radius,SkyRanger sky,float partial) {
         var scope = new SkyScope(gui,cx,cy,radius);
         double barrel = sky.heading(partial)+180-sky.traverse(partial);

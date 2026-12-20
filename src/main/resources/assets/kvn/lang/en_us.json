@@ -1,4 +1,11 @@
 {
+  "subtitles.kvn.sky_gun": "SkyRanger 35 fires",
+  "subtitles.kvn.sky_blast": "Shell explodes",
+  "subtitles.kvn.sky_strike": "Shell hits",
+  "subtitles.kvn.sky_metal": "Shell hits metal",
+  "subtitles.kvn.sky_start": "SkyRanger 35 engine starts",
+  "subtitles.kvn.sky_motor": "SkyRanger 35 engine rumbles",
+  "subtitles.kvn.sky_tracks": "Tracks clatter",
   "item.kvn.skyranger_35": "SkyRanger 35 Air Defence",
   "entity.kvn.skyranger_35": "SkyRanger 35",
   "key.kvn.sky.reload": "SkyRanger 35 — reload cannon",

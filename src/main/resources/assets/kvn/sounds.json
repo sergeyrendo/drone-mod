@@ -1,4 +1,58 @@
 {
+  "sky_start": {
+    "subtitle": "subtitles.kvn.sky_start",
+    "sounds": [{ "name": "kvn:sky/start", "attenuation_distance": 66 }]
+  },
+  "sky_idle": {
+    "subtitle": "subtitles.kvn.sky_motor",
+    "sounds": [{ "name": "kvn:sky/idle", "attenuation_distance": 56 }]
+  },
+  "sky_load": {
+    "subtitle": "subtitles.kvn.sky_motor",
+    "sounds": [{ "name": "kvn:sky/load", "attenuation_distance": 96 }]
+  },
+  "sky_tracks": {
+    "subtitle": "subtitles.kvn.sky_tracks",
+    "sounds": [{ "name": "kvn:sky/tracks", "attenuation_distance": 62 }]
+  },
+  "sky_gun": {
+    "subtitle": "subtitles.kvn.sky_gun",
+    "sounds": [
+      { "name": "kvn:sky/gun0", "attenuation_distance": 112 },
+      { "name": "kvn:sky/gun1", "attenuation_distance": 112 }
+    ]
+  },
+  "sky_gun_far": {
+    "subtitle": "subtitles.kvn.sky_gun",
+    "sounds": [
+      { "name": "kvn:sky/gun_far", "attenuation_distance": 222 }
+    ]
+  },
+  "sky_blast": {
+    "subtitle": "subtitles.kvn.sky_blast",
+    "sounds": [
+      { "name": "kvn:sky/blast0", "attenuation_distance": 112 },
+      { "name": "kvn:sky/blast1", "attenuation_distance": 112 }
+    ]
+  },
+  "sky_blast_far": {
+    "subtitle": "subtitles.kvn.sky_blast",
+    "sounds": [
+      { "name": "kvn:sky/blast_far", "attenuation_distance": 222 }
+    ]
+  },
+  "sky_strike": {
+    "subtitle": "subtitles.kvn.sky_strike",
+    "sounds": [
+      { "name": "kvn:sky/strike", "attenuation_distance": 60 }
+    ]
+  },
+  "sky_metal": {
+    "subtitle": "subtitles.kvn.sky_metal",
+    "sounds": [
+      { "name": "kvn:sky/metal", "attenuation_distance": 60 }
+    ]
+  },
   "igla_search": {
     "subtitle": "subtitles.kvn.igla_search",
     "sounds": ["kvn:igla_search"]

@@ -26,6 +26,16 @@ public final class KvnMod {
     public static final RegistryObject<SoundEvent> IGLA_SEARCH = sound("igla_search");
     public static final RegistryObject<SoundEvent> IGLA_LOCKED = sound("igla_locked");
     public static final RegistryObject<SoundEvent> IGLA_FIRE = sound("igla_fire");
+    public static final RegistryObject<SoundEvent> SKY_GUN = sound("sky_gun");
+    public static final RegistryObject<SoundEvent> SKY_GUN_FAR = sound("sky_gun_far");
+    public static final RegistryObject<SoundEvent> SKY_BLAST = sound("sky_blast");
+    public static final RegistryObject<SoundEvent> SKY_BLAST_FAR = sound("sky_blast_far");
+    public static final RegistryObject<SoundEvent> SKY_STRIKE = sound("sky_strike");
+    public static final RegistryObject<SoundEvent> SKY_METAL = sound("sky_metal");
+    public static final RegistryObject<SoundEvent> SKY_START = sound("sky_start");
+    public static final RegistryObject<SoundEvent> SKY_IDLE = sound("sky_idle");
+    public static final RegistryObject<SoundEvent> SKY_LOAD = sound("sky_load");
+    public static final RegistryObject<SoundEvent> SKY_TRACKS = sound("sky_tracks");
     private static final DeferredRegister<ParticleType<?>> PARTICLES = DeferredRegister.create(ForgeRegistries.PARTICLE_TYPES, ID);
     public static final RegistryObject<SimpleParticleType> FLASH = PARTICLES.register("blast_flash", () -> new SimpleParticleType(true));
     public static final RegistryObject<SimpleParticleType> FLAME = PARTICLES.register("blast_flame", () -> new SimpleParticleType(false));

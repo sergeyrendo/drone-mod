@@ -147,9 +147,6 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     @Override public ResourceLocation getTextureLocation(SkyRanger sky) { return TEXTURE; }
 
     @Override public void render(SkyRanger sky, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
-        var mc = Minecraft.getInstance();
-        if (mc.player != null && mc.player.getVehicle() == sky && mc.options.getCameraType().isFirstPerson()
-                && sky.seat(mc.player) == SkyRanger.GUNNER) return;
         pose.pushPose();
         pose.mulPose(sky.orientation(partial));
         pose.scale(1/16f,1/16f,1/16f);

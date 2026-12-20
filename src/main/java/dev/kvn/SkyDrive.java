@@ -65,12 +65,17 @@ final class SkyDrive {
 
     float elevate(float current, float target) {
         elevationRate = trackingServo(elevationRate,target-current,pitchFeed,1.3,0.115);
-        return (float)Math.max(-6,Math.min(80,current+elevationRate));
+        return (float)Math.max(SkyRanger.MIN_ELEVATION,Math.min(SkyRanger.MAX_ELEVATION,current+elevationRate));
     }
 
     void parkTurret() {
         traverseRate = elevationRate = 0;
         follow(false,0,0);
+    }
+
+    void stopAtContact(boolean yaw,boolean pitch) {
+        if (yaw) traverseRate=0;
+        if (pitch) elevationRate=0;
     }
 
     private static double trackingServo(double rate,double error,double feed,double max,double acceleration) {

@@ -3,11 +3,10 @@ package dev.kvn;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -15,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class SkySight {
+    private static final float SHELL_POWER = 0.3f * 4.0f; // 30% of vanilla TNT
     record Hit(Vec3 point, Entity entity, BlockHitResult block) {}
     private final List<Round> rounds = new ArrayList<>();
 
@@ -70,8 +70,6 @@ final class SkySight {
         Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
         var obstruction = segment(sky,pivot,muzzle,false);
         if (obstruction != null) muzzle = obstruction.point();
-        level.playSound(null, muzzle.x, muzzle.y, muzzle.z, SoundEvents.GENERIC_EXPLODE,
-                SoundSource.PLAYERS, 1.5f, 1.75f);
         var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
         long id = SkyBurst.key(sky,sky.tickCount);
         FlightControl.broadcast(level,sky,new SkyBurst(id,SkyBurst.Kind.SHOT,muzzle,velocity));
@@ -101,12 +99,18 @@ final class SkySight {
     }
 
     private static void impact(ServerLevel level,SkyRanger sky,Player gunner,long id,Hit hit,Vec3 flight) {
+        // Sample the surface before the explosion removes it. One packet drives
+        // the SnAssets effect instead of also sending the vanilla smoke cloud.
         FlightControl.broadcast(level,sky,SkyBurst.impact(level,id,hit,flight));
+        Vec3 p=hit.point();
+        var blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
+                p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false);
+        blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
+        // Drone.hurt ignores explosion damage. Keep the direct intercept,
+        // without triggering the drone's own secondary warhead.
         if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();
-        } else if (hit.entity() != null) {
-            hit.entity().hurt(level.damageSources().playerAttack(gunner),18);
         }
     }
 }

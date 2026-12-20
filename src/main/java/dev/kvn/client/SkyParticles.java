@@ -93,6 +93,7 @@ public final class SkyParticles {
         int step = setting==ParticleStatus.MINIMAL ? 4 : setting==ParticleStatus.DECREASED ? 2 : 1;
         Vec3 p = burst.point(), n = burst.vector().normalize();
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceToSqr(p);
+        SkyAudio.play(mc,burst,Math.sqrt(distance));
         if (distance>72*72) step=4;
         else if (distance>32*32) step=Math.max(2,step);
         // Share a per-tick detail allowance across vehicles. Never drop
@@ -138,18 +139,28 @@ public final class SkyParticles {
 
         boolean air = burst.kind()==AIRBURST, metal = burst.kind()==METAL;
         boolean hot = air || metal || burst.kind()==STONE;
-        Vec3 at = p.add(n.scale(0.035));
+        Vec3 at = p.add(n.scale(0.065));
+        // Every confirmed impact has one visible detonation. Reuse the SnAssets
+        // bang/fire animation from grenades without spawning grenade fragments.
+        Vec3 blast=at.add(n.scale(air ? 0 : 0.13));
+        mc.particleEngine.createParticle(FLASH.get(),blast.x,blast.y,blast.z,air ? 1.55 : 0.98,0,0);
+        if (distance<128*128 && detailBudget>0) {
+            detailBudget--;
+            emit(SKY_PUFF,blast,n.scale(0.06).add(0,0.085,0),air ? 1.9f : 1.15f,19,0x554e47,0.67f);
+            int flames=step==4 ? 0 : air ? 4/step : 1;
+            for (int i=0;i<flames;i++) {
+                var v = air ? Vec3.ZERO.offsetRandom(rand,0.4f) : n.scale(0.09).add(0,0.055,0);
+                var fire=mc.particleEngine.createParticle(FLAME.get(),blast.x,blast.y,blast.z,v.x,v.y,v.z);
+                if (!air && fire!=null) {
+                    fire.scale(0.54f);
+                    fire.setLifetime(6);
+                }
+            }
+        }
         if (hot) {
-            emit(SKY_GLOW,at,Vec3.ZERO,air ? 3.9f : metal ? 1.85f : 1.1f,3,0xffbb5d,0.92f);
+            if (air || metal) emit(SKY_GLOW,at,Vec3.ZERO,air ? 3.9f : 1.45f,3,0xffbb5d,0.72f);
             emit(SKY_HIT,at,n.scale(0.06),air ? 1.55f : 0.74f,4,0xffffff,1);
             if (step<4) emit(SKY_FRAGMENTS,at,n.scale(0.15),air ? 2.3f : 1.06f,6,0xffdf9a,1);
-        }
-        if (air) {
-            mc.particleEngine.createParticle(FLASH.get(),p.x,p.y,p.z,1.55,0,0);
-            for (int i=0;i<4;i+=step) {
-                var v = Vec3.ZERO.offsetRandom(rand,0.4f);
-                mc.particleEngine.createParticle(FLAME.get(),p.x,p.y,p.z,v.x,v.y,v.z);
-            }
         }
         var chips = switch (burst.kind()) {
             case WOOD -> SKY_SPLINTER;
@@ -165,10 +176,7 @@ public final class SkyParticles {
             default -> 0xb4b1a9;
         };
         int count = air ? 10 : metal ? 7 : burst.kind()==SOFT ? 2 : 5;
-        if (detailBudget<=0 || distance>128*128) {
-            if (!hot) emit(SKY_PUFF,at,n.scale(0.08),0.78f,9,tint,0.52f);
-            return;
-        }
+        if (detailBudget<=0 || distance>128*128) return;
         for (int i=0;i<count && detailBudget>0;i+=step) {
             detailBudget--;
             Vec3 spray = Vec3.ZERO.offsetRandom(rand,air ? 1.2f : 0.88f);

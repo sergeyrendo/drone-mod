@@ -111,6 +111,12 @@ public final class SkyArmor {
                 sky.hatchTime(1,partial),sky.hatchTime(2,partial),sky.hatchTime(3,partial),sky.radarAngle(partial));
     }
 
+    SkyArmor(SkyRanger sky,float traverse,float elevation) {
+        this(sky.position(),sky.orientation(1),traverse,elevation,
+                (side,z) -> sky.beltLift(side,z,1),
+                sky.hatchTime(1,1),sky.hatchTime(2,1),sky.hatchTime(3,1),sky.radarAngle(1));
+    }
+
     interface Belt { float lift(int side, float z); }
 
     SkyArmor(Vec3 position, Quaternionf orientation, float traverse, float elevation, Belt belt) {
@@ -241,8 +247,23 @@ public final class SkyArmor {
     }
 
     boolean enters(AABB obstacle,SkyArmor before) {
+        return enters(obstacle,before,false);
+    }
+
+    private static boolean onTower(OrientedBox b) {
+        return b.part==BARREL || b.part==TURRET || b.part==CAMERA || b.part==HATCH && b.index!=24;
+    }
+
+    AABB towerBounds() {
+        AABB total=null;
+        for (var b:boxes) if (onTower(b)) total=total==null?b.bounds:total.minmax(b.bounds);
+        return total;
+    }
+
+    boolean enters(AABB obstacle,SkyArmor before,boolean towerOnly) {
         for (int i=0;i<boxes.size();i++) {
             var box = boxes.get(i);
+            if (towerOnly && !onTower(box)) continue;
             if (!box.intersects(obstacle)) continue;
             var old = before.boxes.get(i);
             if (!old.intersects(obstacle)) return true;
@@ -285,6 +306,14 @@ public final class SkyArmor {
 
         @Override public AABB move(double x,double y,double z) {
             return new Target(armor,super.move(x,y,z),offset.add(x,y,z));
+        }
+
+        // EntitySection tests this before EntityGetter turns a candidate into a
+        // VoxelShape. Server movement validation and noCollision also use the
+        // mere presence of that shape, without calling Collision.collide().
+        @Override public boolean intersects(AABB query) {
+            if (!super.intersects(query)) return false;
+            return armor.overlaps(offset==Vec3.ZERO ? query : query.move(offset.reverse()));
         }
 
         @Override public boolean contains(double x,double y,double z) {

@@ -11,6 +11,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.InputEvent;
@@ -45,6 +47,7 @@ public final class SkyRangerClient {
     private static boolean clicked, held;
     private static int requested;
     private static float projection = 1.4f;
+    private static float chase=9, oldChase=9, desiredChase=9;
     static final org.joml.Quaternionf view = new org.joml.Quaternionf();
     static float viewYaw;
 
@@ -68,7 +71,7 @@ public final class SkyRangerClient {
 
     @SubscribeEvent public static void zoom(ViewportEvent.ComputeFov event) {
         if (!event.usedConfiguredFov()) return;
-        double zoom = 1+1.5*SkyOptics.amount((float)event.getPartialTick());
+        double zoom = SkyOptics.zoom((float)event.getPartialTick());
         if (zoom>1) event.setFOV(Math.toDegrees(2*Math.atan(Math.tan(Math.toRadians(event.getFOV())/2)/zoom)));
     }
 
@@ -77,7 +80,7 @@ public final class SkyRangerClient {
             event.setCanceled(true);
             return;
         }
-        if (SkyOptics.amount(1)<=0) return;
+        if (!SkyOptics.active()) return;
         var id = event.getOverlay().id();
         if (id.equals(VanillaGuiOverlay.CROSSHAIR.id()) || id.equals(VanillaGuiOverlay.HOTBAR.id())) event.setCanceled(true);
     }
@@ -103,12 +106,31 @@ public final class SkyRangerClient {
         event.setCanceled(true);
     }
 
+    @SubscribeEvent public static void joined(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide() && event.getEntity() instanceof SkyRanger sky) SkyEngine.watch(sky);
+    }
+
     @SubscribeEvent public static void unload(net.minecraftforge.event.level.LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
+            SkyEngine.clear();
             SkyParticles.clear();
             SkyCases.clear();
+            chase=oldChase=desiredChase=9;
             contacts = List.of();
         }
+    }
+
+    @SubscribeEvent public static void wheel(InputEvent.MouseScrollingEvent event) {
+        var mc=Minecraft.getInstance();
+        var sky=vehicle();
+        if (sky==null || mc.screen!=null || mc.getCameraEntity()!=mc.player) return;
+        float steps=(float)event.getScrollDelta();
+        if (!mc.options.getCameraType().isFirstPerson()) {
+            desiredChase=Mth.clamp(desiredChase-steps*1.5f,5,27);
+        } else if (sky.seat(mc.player)==SkyRanger.GUNNER && sky.lockId()<=0) {
+            SkyOptics.adjust(steps);
+        } else return;
+        event.setCanceled(true);
     }
 
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
@@ -116,7 +138,11 @@ public final class SkyRangerClient {
         var mc = Minecraft.getInstance();
         var sky = vehicle();
         if (!mc.isPaused()) {
+            oldChase=chase;
+            chase=Mth.lerp(0.36f,chase,desiredChase);
+            if (Math.abs(chase-desiredChase)<0.01f) chase=desiredChase;
             SkyOptics.tick(sky);
+            SkyEngine.tick(mc);
             SkyCases.tick(mc);
         }
         boolean reload = false, radar = false, lock = false;
@@ -189,15 +215,36 @@ public final class SkyRangerClient {
         if (camera.isDetached()) {
             Vec3 origin = sky.camera(0,partial);
             camera.setPosition(origin);
-            camera.setPosition(origin.subtract(new Vec3(camera.getLookVector()).scale(camera.getMaxZoom(9))));
+            double distance=Mth.lerp(partial,oldChase,chase);
+            var look=new Vec3(camera.getLookVector());
+            if (look.y<=0) {
+                camera.setPosition(origin.subtract(look.scale(camera.getMaxZoom(distance))));
+            } else {
+                // Looking nearly straight up would put the chase camera under
+                // the tracks. Swing behind the vehicle, preserving the aim.
+                Vec3 back=Vec3.directionFromRotation(0,event.getYaw()).reverse();
+                Vec3 offset=back.scale(distance).add(0,Math.min(2.1,look.y*7),0).normalize().scale(distance);
+                camera.setPosition(chasePosition(sky,origin,offset));
+            }
         } else {
             int role = sky.seat(mc.player);
-            camera.setPosition(sky.camera(role,partial));
+            camera.setPosition(role==SkyRanger.GUNNER ? sky.gunnerEye(partial) : sky.camera(role,partial));
             if (role == SkyRanger.GUNNER) {
-                event.setPitch(Mth.clamp(event.getPitch(),-80,6));
+                event.setPitch(Mth.clamp(event.getPitch(),-SkyRanger.MAX_ELEVATION,-SkyRanger.MIN_ELEVATION));
                 SkyOptics.stabilize(event,sky,tracked(sky,partial),partial);
             }
         }
+    }
+
+    private static Vec3 chasePosition(SkyRanger sky,Vec3 origin,Vec3 offset) {
+        double length=offset.length(), allowed=length;
+        for (int i=0;i<8;i++) {
+            Vec3 start=origin.add((i&1)==0?-0.12:0.12,(i&2)==0?-0.12:0.12,(i&4)==0?-0.12:0.12);
+            var hit=sky.level().clip(new ClipContext(start,start.add(offset),ClipContext.Block.VISUAL,
+                    ClipContext.Fluid.NONE,sky));
+            if (hit.getType()!=HitResult.Type.MISS) allowed=Math.min(allowed,start.distanceTo(hit.getLocation()));
+        }
+        return origin.add(offset.scale(allowed/length));
     }
 
     // Forge applies camera event angles to the render matrix without
@@ -244,7 +291,9 @@ public final class SkyRangerClient {
         if (role == 0) return;
         boolean scanning = (role == SkyRanger.GUNNER || role == SkyRanger.COMMANDER) && sky.radarOn();
         Vec3 target = scanning ? tracked(sky,event.getPartialTick()) : null;
-        if (role == SkyRanger.GUNNER && target==null) {
+        if (role == SkyRanger.GUNNER && target==null && mc.options.getCameraType().isFirstPerson()) {
+            SkyOptics.manual(g,sky,event.getPartialTick(),projection);
+        } else if (role == SkyRanger.GUNNER && target==null) {
             // The mouse requests a direction. Project the actual barrel so
             // the gunner can see when the traverse motor has caught up.
             var bore = view.transformInverse(sky.barrelDirection(event.getPartialTick()).toVector3f());

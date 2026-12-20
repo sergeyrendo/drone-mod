@@ -9,6 +9,7 @@ import org.joml.Quaternionf;
 public final class SkyContour extends OrientedBox {
     record Profile(int id,double[][] planes,double[][] edges) {}
     private final Profile profile;
+    private Vec3[] worldEdges;
 
     SkyContour(Part part,Profile profile,Vec3 center,Vec3 half,Quaternionf rotation) {
         super(part,profile.id,center,half,rotation);
@@ -24,6 +25,47 @@ public final class SkyContour extends OrientedBox {
     @Override boolean contains(Vec3 p) {
         Vec3 v = local(p);
         for (var plane : profile.planes) if (dot(plane,v)>plane[3]+1e-7) return false;
+        return true;
+    }
+
+    // For a rotated bevel, the enclosing OBB can extend past the last
+    // visible vertex. Complete the static convex-vs-block SAT with the
+    // block normals and edge cross products, only on possible contacts.
+    @Override boolean intersects(AABB block) {
+        if (!super.intersects(block)) return false;
+        if (worldEdges==null) {
+            var points=new Vec3[profile.edges.length*2];
+            int i=0;
+            for (var e:profile.edges) {
+                points[i++]=rotate(rotation,new Vec3(e[0],e[1],e[2]));
+                points[i++]=rotate(rotation,new Vec3(e[3],e[4],e[5]));
+            }
+            worldEdges=points;
+        }
+        Vec3 d=block.getCenter().subtract(center);
+        Vec3 h=new Vec3(block.getXsize()/2,block.getYsize()/2,block.getZsize()/2);
+        if (separated(1,0,0,d,h) || separated(0,1,0,d,h) || separated(0,0,1,d,h)) return false;
+        for (int i=0;i<worldEdges.length;i+=2) {
+            var a=worldEdges[i];
+            var b=worldEdges[i+1];
+            double x=b.x-a.x,y=b.y-a.y,z=b.z-a.z;
+            if (separated(0,z,-y,d,h) || separated(-z,0,x,d,h) || separated(y,-x,0,d,h)) return false;
+        }
+        return true;
+    }
+
+    private boolean separated(double x,double y,double z,Vec3 d,Vec3 h) {
+        if (x*x+y*y+z*z<1e-12) return false;
+        double middle=x*d.x+y*d.y+z*d.z;
+        double half=Math.abs(x)*h.x+Math.abs(y)*h.y+Math.abs(z)*h.z;
+        double lo=middle-half,hi=middle+half;
+        boolean above=false,below=false;
+        for (var point:worldEdges) {
+            double value=point.x*x+point.y*y+point.z*z;
+            above|=value>lo;
+            below|=value<hi;
+            if (above && below) return false;
+        }
         return true;
     }
 
