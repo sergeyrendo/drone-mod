@@ -3,6 +3,7 @@ package dev.kvn.client;
 import com.google.gson.Gson;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import dev.kvn.AnimationTrack;
 import dev.kvn.IglaMissile;
 import dev.kvn.KvnMod;
 import net.minecraft.client.Minecraft;
@@ -12,19 +13,16 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
-import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
@@ -36,7 +34,6 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
-import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.io.IOException;
@@ -84,35 +81,10 @@ public final class IglaModel implements IClientItemExtensions {
     }
 
     private enum Part { BODY, TRIGGER, ROUND, COVER, SLING, TAIL }
-    private record Clips(Track prepare, Track fire, Track sling_jiggle) {}
-    private record Track(float[][] position, float[][] rotation) {
-        // Each channel contains [seconds, x, y, z] keys. All source curves are linear.
-        private static float value(float[][] keys, float time, int axis) {
-            int lo = 0, hi = keys.length - 1;
-            if (time <= keys[lo][0]) return keys[lo][axis];
-            if (time >= keys[hi][0]) return keys[hi][axis];
-            while (hi - lo > 1) {
-                int mid = (lo + hi) / 2;
-                if (keys[mid][0] <= time) lo = mid;
-                else hi = mid;
-            }
-            float t = (time - keys[lo][0]) / (keys[hi][0] - keys[lo][0]);
-            return Mth.lerp(t, keys[lo][axis], keys[hi][axis]);
-        }
-
-        void apply(Matrix4f pose, float time) {
-            if (position != null) {
-                pose.translate(value(position, time, 1) / 16, value(position, time, 2) / 16, value(position, time, 3) / 16);
-            }
-            if (rotation != null) {
-                pose.rotate(new Quaternionf().rotationZYX(value(rotation, time, 3) * Mth.DEG_TO_RAD,
-                        value(rotation, time, 2) * Mth.DEG_TO_RAD, value(rotation, time, 1) * Mth.DEG_TO_RAD));
-            }
-        }
-    }
+    private record Clips(AnimationTrack prepare, AnimationTrack fire, AnimationTrack sling_jiggle) {}
 
     private record Bone(Part part, int link, int parent, float[] pivot, Clips clips) {
-        void animate(Matrix4f pose, Track track, float time) {
+        void animate(Matrix4f pose, AnimationTrack track, float time) {
             pose.translate(pivot[0], pivot[1], pivot[2]);
             track.apply(pose, time);
             pose.translate(-pivot[0], -pivot[1], -pivot[2]);
@@ -190,28 +162,8 @@ public final class IglaModel implements IClientItemExtensions {
         draw(player, pose, buffers, light, partial, frame, true);
         pose.popPose();
         float side = right ? 1 : -1;
-        arm(pose, buffers, light, right, frame.trigger.mul(side, 1, 1));
-        arm(pose, buffers, light, !right, frame.support.mul(side, 1, 1));
-    }
-
-    private static void arm(PoseStack pose, MultiBufferSource buffers, int light, boolean right, Vector3f hand) {
-        var mc = Minecraft.getInstance();
-        var player = mc.player;
-        if (player.isInvisible() || !(mc.getEntityRenderDispatcher().getRenderer(player) instanceof PlayerRenderer renderer)) return;
-        var model = renderer.getModel();
-        float side = right ? 1 : -1;
-        var direction = new Vector3f(hand).sub(side * 0.38f, -0.48f, 0.08f);
-        pose.pushPose();
-        pose.translate(hand.x, hand.y, hand.z);
-        pose.mulPose(new Quaternionf().rotationTo(new Vector3f(0, 1, 0), direction));
-        pose.scale(0.73f, Math.max(0.83f, direction.length() / 0.63f), 0.73f);
-        pose.translate(side * ("slim".equals(player.getModelName()) ? 0.03125 : 0.0625), -0.565, 0);
-        var skin = player.getSkinTextureLocation();
-        Grip.part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(skin), light);
-        if (player.isModelPartShown(right ? PlayerModelPart.RIGHT_SLEEVE : PlayerModelPart.LEFT_SLEEVE)) {
-            Grip.part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(skin), light);
-        }
-        pose.popPose();
+        Grip.arm(pose, buffers, light, right, frame.trigger.mul(side, 1, 1));
+        Grip.arm(pose, buffers, light, !right, frame.support.mul(side, 1, 1));
     }
 
     static void shoulder(Player player, PoseStack pose, MultiBufferSource buffers, int light, float partial,

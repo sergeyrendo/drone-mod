@@ -133,6 +133,10 @@ public final class Launcher extends Entity {
         return best;
     }
 
+    boolean readyFor(ServerPlayer player) {
+        return loaded() && accessible(player) && (owner == null || owner.equals(player.getUUID()));
+    }
+
     void launch(ServerPlayer player, ItemStack laptop) {
         if (!accessible(player) || !loaded()) {
             player.displayClientMessage(Component.translatable("kvn.hornet.unavailable"), true);

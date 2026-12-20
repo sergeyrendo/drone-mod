@@ -23,7 +23,7 @@ import java.util.function.Consumer;
 
 public final class Handheld {
     public static boolean supported(ItemStack stack) {
-        return isRadio(stack) || stack.getItem() instanceof DroneItem;
+        return isRadio(stack) || stack.getItem() instanceof DroneItem || stack.getItem() instanceof Chuyka;
     }
 
     public static boolean isRadio(ItemStack stack) {
@@ -83,6 +83,12 @@ public final class Handheld {
     static final class Radio extends Item {
         Radio() {
             super(new Properties().stacksTo(1));
+        }
+
+        @Override public InteractionResult useOn(UseOnContext context) {
+            if (this == KvnMod.LAPTOP.get() && context.isSecondaryUseActive()
+                    && !FlightControl.powered(context.getItemInHand())) return VideoDevice.place(context);
+            return InteractionResult.PASS;
         }
 
         @Override

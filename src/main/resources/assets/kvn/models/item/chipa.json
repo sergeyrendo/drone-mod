@@ -1,0 +1,50 @@
+{
+  "loader": "forge:separate_transforms",
+  "gui_light": "front",
+  "textures": {
+    "particle": "kvn:block/chipa"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "forge:item_layers",
+      "textures": {
+        "layer0": "kvn:item/chipa"
+      }
+    }
+  },
+  "base": {
+    "loader": "forge:obj",
+    "model": "kvn:models/chipa/chipa.obj",
+    "automatic_culling": false,
+    "flip_v": true,
+    "ambientocclusion": false,
+    "textures": {
+      "particle": "kvn:block/chipa"
+    },
+    "display": {
+      "thirdperson_righthand": {
+        "rotation": [0, -90, 0],
+        "scale": [0.66, 0.66, 0.66]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [0, -90, 0],
+        "scale": [0.66, 0.66, 0.66]
+      },
+      "firstperson_righthand": {
+        "rotation": [0, -90, 0],
+        "scale": [0.66, 0.66, 0.66]
+      },
+      "firstperson_lefthand": {
+        "rotation": [0, -90, 0],
+        "scale": [0.66, 0.66, 0.66]
+      },
+      "ground": {
+        "scale": [0.528, 0.528, 0.528]
+      },
+      "fixed": {
+        "rotation": [0, 0, -35],
+        "scale": [0.66, 0.66, 0.66]
+      }
+    }
+  }
+}

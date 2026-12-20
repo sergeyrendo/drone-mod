@@ -2,11 +2,14 @@ package dev.kvn.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.kvn.Drone;
+import dev.kvn.Chuyka;
+import dev.kvn.ChuykaScan;
 import dev.kvn.Drum;
 import dev.kvn.Grenade;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
+import dev.kvn.VideoDevice;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -41,20 +44,43 @@ public final class FpvHud {
 
     private static ItemStack held() {
         var player = Minecraft.getInstance().player;
-        return player == null ? ItemStack.EMPTY : player.getMainHandItem();
+        return player == null ? ItemStack.EMPTY : VideoDevice.controls(player);
     }
 
     @SubscribeEvent
     public static void tooltip(ItemTooltipEvent event) {
         var stack = event.getItemStack();
-        if (stack.is(KvnMod.IGLA.get())) {
+        if (stack.getItem() instanceof Chuyka) {
+            var use = Minecraft.getInstance().options.keyUse.getTranslatedKeyMessage();
+            event.getToolTip().add(Component.translatable("hint.kvn.chuyka", ChuykaScan.RANGE,
+                    ChuykaScan.BAND_TICKS * ChuykaScan.BANDS / 20).withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.chuyka.excluded").withStyle(ChatFormatting.GRAY));
+            event.getToolTip().add(Component.translatable("hint.kvn.chuyka.mode", use,
+                    Minecraft.getInstance().options.keyShift.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+            event.getToolTip().add(Component.translatable("hint.kvn.chuyka.tune").withStyle(ChatFormatting.GRAY));
+            return;
+        }
+        if (stack.is(KvnMod.CHIPA.get())) {
+            var use = Minecraft.getInstance().options.keyUse.getTranslatedKeyMessage();
+            event.getToolTip().add(Component.translatable("hint.kvn.chipa",
+                    Minecraft.getInstance().options.keyAttack.getTranslatedKeyMessage(), use,
+                    SkyRangerClient.RELOAD.getTranslatedKeyMessage()).withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable(dev.kvn.Chipa.loaded(stack)
+                    ? "kvn.chipa.loaded" : "hint.kvn.chipa_ammo").withStyle(ChatFormatting.GRAY));
+        } else if (stack.is(KvnMod.IGLA.get())) {
             var keys = Minecraft.getInstance().options;
             event.getToolTip().add(Component.translatable("hint.kvn.igla", keys.keyUse.getTranslatedKeyMessage(),
                     keys.keyAttack.getTranslatedKeyMessage()).withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.igla_ammo").withStyle(ChatFormatting.GRAY));
+        } else if (stack.is(KvnMod.MONITOR.get()) || stack.is(KvnMod.VIDEO_CABLE.get())) {
+            if (stack.is(KvnMod.MONITOR.get()))
+                event.getToolTip().add(Component.translatable("hint.kvn.video.monitor").withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.video.cable").withStyle(ChatFormatting.AQUA));
         } else if (stack.is(KvnMod.HORNET.get()) || stack.is(KvnMod.LAUNCHER.get()) || stack.is(KvnMod.LAPTOP.get())) {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
             if (stack.is(KvnMod.LAPTOP.get())) {
+                event.getToolTip().add(Component.translatable("hint.kvn.video.place").withStyle(ChatFormatting.AQUA));
+                event.getToolTip().add(Component.translatable("hint.kvn.video.launch").withStyle(ChatFormatting.GRAY));
                 event.getToolTip().add(Component.translatable("hint.kvn.hornet.control").withStyle(ChatFormatting.GRAY));
                 event.getToolTip().add(Component.translatable("hint.kvn.hornet.glide").withStyle(ChatFormatting.GRAY));
                 event.getToolTip().add(Component.translatable("hint.kvn.hornet.optics",
@@ -93,7 +119,8 @@ public final class FpvHud {
     @SubscribeEvent
     public static void hideVanilla(RenderGuiOverlayEvent.Pre event) {
         var id = event.getOverlay().id();
-        if ((!Display.receiver(Minecraft.getInstance()).isEmpty() || Display.onRadio(held()))
+        if (held().getItem() instanceof Chuyka && id.equals(VanillaGuiOverlay.CROSSHAIR.id())) event.setCanceled(true);
+        if ((!Display.receiver(Minecraft.getInstance()).isEmpty() || Display.onRadio(held()) || ChuykaModel.raised())
                 && !id.equals(VanillaGuiOverlay.CHAT_PANEL.id()))
             event.setCanceled(true);
     }
@@ -102,6 +129,11 @@ public final class FpvHud {
     public static void hands(RenderHandEvent event) {
         if (!Display.receiver(Minecraft.getInstance()).isEmpty()) {
             event.setCanceled(true);
+            return;
+        }
+        if (held().is(KvnMod.CHIPA.get())) {
+            event.setCanceled(true);
+            if (event.getHand() == InteractionHand.MAIN_HAND) ChipaModel.firstPerson(event);
             return;
         }
         if (held().is(KvnMod.IGLA.get())) {

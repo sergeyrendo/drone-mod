@@ -1,12 +1,18 @@
 {
-  "parent": "builtin/entity",
+  "loader": "forge:separate_transforms",
   "gui_light": "front",
-  "textures": { "particle": "kvn:entity/skyranger_35" },
-  "display": {
-    "gui": { "rotation": [24, 132, 0], "scale": [1.02, 1.02, 1.02] },
-    "ground": { "rotation": [0, 40, 0], "scale": [0.65, 0.65, 0.65] },
-    "fixed": { "rotation": [20, 130, 0] },
-    "firstperson_righthand": { "rotation": [8, 28, 0], "scale": [0.75, 0.75, 0.75] },
-    "thirdperson_righthand": { "rotation": [0, 0, 0], "scale": [0.72, 0.72, 0.72] }
+  "textures": { "particle": "kvn:item/skyranger_35" },
+  "perspectives": {
+    "gui": { "loader": "forge:item_layers", "textures": { "layer0": "kvn:item/skyranger_35" } }
+  },
+  "base": {
+    "parent": "builtin/entity",
+    "textures": { "particle": "kvn:item/skyranger_35" },
+    "display": {
+      "ground": { "rotation": [0, 40, 0], "scale": [0.65, 0.65, 0.65] },
+      "fixed": { "rotation": [20, 130, 0] },
+      "firstperson_righthand": { "rotation": [8, 28, 0], "scale": [0.75, 0.75, 0.75] },
+      "thirdperson_righthand": { "rotation": [0, 0, 0], "scale": [0.72, 0.72, 0.72] }
+    }
   }
 }

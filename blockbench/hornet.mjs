@@ -37,11 +37,20 @@ function exportPart(project, name, elements, transform, display) {
     const {width,height} = project.resolution;
     const verts = [], uvs = new Map(), faces = [];
     for (const element of elements) {
-        assert(!element.rotation?.some(Boolean));
         const e = element.type === 'cube' ? cube(element) : element;
         const ids = {};
         for (const [k,p] of Object.entries(e.vertices)) {
-            const [x,y,z] = transform(p.map((a,i)=>a + e.origin[i]), element);
+            let point = p.map((a,i)=>a + e.origin[i]);
+            if (element.rotation?.some(Boolean)) {
+                // Individual cable segments have their own pivots and X/Y rotations.
+                const [a,b,c] = element.rotation.map(v=>v*Math.PI/180);
+                assert.equal(c,0);
+                const [u,v,w] = point.map((n,i)=>n-element.origin[i]);
+                const z = v*Math.sin(a)+w*Math.cos(a);
+                point = [u*Math.cos(b)+z*Math.sin(b),v*Math.cos(a)-w*Math.sin(a),
+                    z*Math.cos(b)-u*Math.sin(b)].map((n,i)=>n+element.origin[i]);
+            }
+            const [x,y,z] = transform(point, element);
             // The supplied noses point north. Drone's local forward is +Z.
             ids[k] = verts.push('v ' + [0.5-x/16,0.5+y/16,0.5-z/16].map(round).join(' '));
         }
@@ -60,7 +69,12 @@ function exportPart(project, name, elements, transform, display) {
         'o ' + name, 'usemtl shell', ...faces, ''].join('\n'));
     const json = {loader:'forge:obj', model:'kvn:models/' + model + '.obj', automatic_culling:false,
         flip_v:true, ambientocclusion:false, textures:{particle:'kvn:block/' + project.texture}, display};
-    save('models/' + (display ? 'item/' + name : model) + '.json',JSON.stringify(json,null,2)+'\n');
+    const result = display ? {
+        loader:'forge:separate_transforms', gui_light:'front', textures:json.textures,
+        perspectives:{gui:{loader:'forge:item_layers',textures:{layer0:'kvn:item/'+name}}},
+        base:json
+    } : json;
+    save('models/' + (display ? 'item/' + name : model) + '.json',JSON.stringify(result,null,2)+'\n');
 }
 
 function item(rotation, scale) {
@@ -98,3 +112,28 @@ exportPart(laptop,'laptop',laptop.elements, (p,e)=>{
     const a=lid(e) ? hinge.rotation[0]*Math.PI/180 : 0;
     return [x,y*Math.cos(a)-z*Math.sin(a)-3,y*Math.sin(a)+z*Math.cos(a)+4];
 },item([18,-28,0],0.79));
+
+const desk = read('display','Оборудование/Экраны и кабели/Display-USB-C-HDMI-16x');
+function group(name) {
+    const uuid = desk.groups.find(g=>g.name===name).uuid;
+    function find(nodes) {
+        for (const n of nodes) {
+            if (typeof n === 'string') continue;
+            if (n.uuid===uuid) return n;
+            const child = find(n.children);
+            if (child) return child;
+        }
+    }
+    ids.clear();
+    collect(find(desk.outliner));
+    const elements = desk.elements.filter(e=>ids.has(e.uuid));
+    assert(elements.length);
+    return elements;
+}
+const panel = ([x,y,z])=>[x+27,y,z-5.4];
+exportPart(desk,'monitor',group('02  Монитор').filter(e=>e.name!=='Дублирование'),
+    p=>panel(p).map((v,i)=>i===1?v-10.31:v),item([12,-24,0],0.55));
+exportPart(desk,'usb_socket',group('Видеовыход'),p=>p);
+exportPart(desk,'usb_plug',group('Штекер ноутбука'),p=>p);
+exportPart(desk,'hdmi_plug',group('Штекер монитора'),panel);
+exportPart(desk,'video_cable',group('03  USB-C-HDMI'),([x,y,z])=>[x+14,y-2,z-1],item([55,-30,0],1.2));

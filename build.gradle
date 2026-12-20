@@ -236,4 +236,9 @@ tasks.register('testSkyArmor', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.kvn.SkyArmorTest'
 }
-tasks.named('check') { dependsOn 'testSkySuspension', 'testSkyArmor' }
+tasks.register('testChuykaScan', JavaExec) {
+    dependsOn testClasses
+    classpath = files(sourceSets.test.output, sourceSets.main.output)
+    mainClass = 'dev.kvn.ChuykaScanTest'
+}
+tasks.named('check') { dependsOn 'testSkySuspension', 'testSkyArmor', 'testChuykaScan' }

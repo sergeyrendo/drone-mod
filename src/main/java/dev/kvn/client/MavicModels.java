@@ -171,6 +171,12 @@ public final class MavicModels {
             pose.translate(0, 4.9 / 40 + entity.bodyOffset(), 0);
             Quaternionf body = body(entity, yaw, partial);
             pose.mulPose(body);
+            if (entity.netted()) {
+                pose.pushPose();
+                pose.translate(0, -entity.bodyOffset()/2, 0);
+                ChipaModel.wrap(pose, buffers, light, 0.55f, 0.16f + (float) entity.bodyOffset()/2, 0.56f);
+                pose.popPose();
+            }
             part(stack, FRAME, pose, buffers, light);
             Quaternionf view = entity.orientation(partial), pan = pan(view);
             pose.pushPose();

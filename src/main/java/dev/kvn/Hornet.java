@@ -30,7 +30,7 @@ public final class Hornet extends Drone {
     public static final double PIVOT = 6.02 / 16;
     private static final float GLIDE_PITCH = 4;
     private static final double GLIDE_SPEED = 0.35;
-    private static final float MAX_TURN = 2.0f, MAX_PITCH_RATE = 1.8f; // degrees per tick
+    private static final float MAX_TURN = 0.9f, MAX_PITCH_RATE = 0.8f; // degrees per tick
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Vector3f> OFFSET =
@@ -65,6 +65,11 @@ public final class Hornet extends Drone {
     public long flightTicks() {
         return level().getGameTime() - entityData.get(START);
     }
+
+    // Keep an in-flight entity in the tick list across section changes. A chunk can
+    // have all its collision data before its surrounding 5x5 area ticks entities.
+    // The short-lived flight tickets and the swept collision check still apply.
+    @Override public boolean isAlwaysTicking() { return true; }
 
     boolean leaving(Entity other) {
         return flightTicks() < 12 && (other.getUUID().equals(launcher) || controlledBy(other));
@@ -141,8 +146,8 @@ public final class Hornet extends Drone {
 
     private static float slew(float current, float error, float limit) {
         // Ease in on a new click and ease out as the heading converges.
-        float desired = Mth.clamp(error * 0.20f, -limit, limit);
-        return Mth.approach(current, desired, 0.3f);
+        float desired = Mth.clamp(error * 0.11f, -limit, limit);
+        return Mth.approach(current, desired, 0.09f);
     }
 
     private double guide(double cruise) {
@@ -168,7 +173,7 @@ public final class Hornet extends Drone {
         pitchRate = slew(pitchRate, pitch - getXRot(), point == null ? 0.65f : MAX_PITCH_RATE);
         setYRot(getYRot() + turnRate);
         setXRot(Mth.clamp(getXRot() + pitchRate, -89, 89));
-        bank = Mth.lerp(0.14f, bank, turnRate * 7);
+        bank = Mth.lerp(0.10f, bank, turnRate * 12);
         return cruise;
     }
 
@@ -197,7 +202,7 @@ public final class Hornet extends Drone {
             double cruise = GLIDE_SPEED + power() * 0.0185;
             desired = guide(cruise);
             if (power() == 0) response = 0.055;
-            else if (desired < cruise) response = 0.30;
+            else if (desired < cruise) response = 0.14;
         }
         if (getY() > level().getMaxBuildHeight() - 3 && getXRot() < 0) {
             setXRot(0);
@@ -245,6 +250,6 @@ public final class Hornet extends Drone {
             setWaypoint(new Vec3(tag.getDouble("PointX"), tag.getDouble("PointY"), tag.getDouble("PointZ")));
             entityData.set(POWER, Mth.clamp(tag.getInt("Throttle"),0,100));
         }
-        updateRotation();
+        if (!netted()) updateRotation();
     }
 }

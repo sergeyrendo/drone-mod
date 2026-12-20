@@ -1,10 +1,12 @@
 package dev.kvn.client;
 
 import dev.kvn.Drone;
+import dev.kvn.Chuyka;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
 import dev.kvn.Handheld;
 import dev.kvn.Hornet;
+import dev.kvn.VideoDevice;
 import dev.kvn.Mavic;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
@@ -14,6 +16,9 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.core.Direction;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.MovementInputUpdateEvent;
@@ -51,6 +56,11 @@ public final class DroneInput {
 
     @SubscribeEvent
     public static void wheel(InputEvent.MouseScrollingEvent event) {
+        if (ChuykaModel.canTune() && event.getScrollDelta() != 0) {
+            event.setCanceled(true);
+            FlightControl.tune(event.getScrollDelta() > 0 ? Chuyka.Tuning.NEXT : Chuyka.Tuning.PREVIOUS);
+            return;
+        }
         if (active == null || !active.optics() || !active.live(Minecraft.getInstance())) return;
         event.setCanceled(true);
         active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDelta() * 0.5f, 1, 8);
@@ -66,7 +76,32 @@ public final class DroneInput {
     public static void useRadio(InputEvent.InteractionKeyMappingTriggered event) {
         var mc = Minecraft.getInstance();
         if (mc.player == null) return;
-        var hand = mc.player.getMainHandItem();
+        var hand = VideoDevice.controls(mc.player);
+        if (hand.getItem() instanceof Chuyka && event.isUseItem()) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            if (event.getHand() == InteractionHand.MAIN_HAND && !pressed) {
+                pressed = true;
+                ChuykaModel.use(mc.options.keyShift.isDown());
+            }
+            return;
+        }
+        if (event.isUseItem() && !FlightControl.powered(hand)) {
+            boolean placing = (hand.is(KvnMod.MONITOR.get()) || hand.is(KvnMod.LAPTOP.get()) && mc.player.isShiftKeyDown())
+                    && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                    && hit.getDirection() == Direction.UP;
+            boolean usingDesk = (hand.isEmpty() || hand.is(KvnMod.VIDEO_CABLE.get()))
+                    && mc.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof VideoDevice;
+            if (placing || usingDesk) {
+                // Holding use through a placement, plug-in or exit must not immediately undo it.
+                if (pressed) {
+                    event.setSwingHand(false);
+                    event.setCanceled(true);
+                }
+                pressed = true;
+                return;
+            }
+        }
         var goggles = mc.player.getItemBySlot(EquipmentSlot.HEAD);
         boolean preview = FlightControl.previewHand(hand, goggles)
                 && (FlightControl.powered(goggles) || (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.MISS
@@ -92,8 +127,8 @@ public final class DroneInput {
         Drone drone = null;
         boolean radioLink = false;
         if (player != null && player.isAlive() && !player.isSpectator() && !(player.getVehicle() instanceof dev.kvn.SkyRanger)) {
-            if (Handheld.isRadio(player.getMainHandItem())) {
-                var radio = player.getMainHandItem();
+            var radio = VideoDevice.controls(player);
+            if (Handheld.isRadio(radio)) {
                 drone = FlightControl.find(player.level(), radio);
                 radioLink = FlightControl.powered(radio) && !FlightControl.lost(radio);
             } else if (FlightControl.find(player.level(), Display.receiver(mc)) instanceof Mavic preview) {
@@ -136,6 +171,7 @@ public final class DroneInput {
         Minecraft mc = Minecraft.getInstance();
         routeLook(mc);
         if (event.phase != TickEvent.Phase.END) return;
+        ChuykaModel.tick(mc);
         if (!mc.options.keyUse.isDown()) pressed = false;
         while (THERMAL.consumeClick()) {
             if (active != null && active.optics() && active.live(mc)) active.thermal = !active.thermal;
@@ -161,9 +197,10 @@ public final class DroneInput {
     public static void input(MovementInputUpdateEvent event) {
         var player = event.getEntity();
         if (player.getVehicle() instanceof dev.kvn.SkyRanger) return;
-        if (FlightControl.lost(player.getMainHandItem())) return;
+        var radio = VideoDevice.controls(player);
+        if (FlightControl.lost(radio)) return;
         if (Display.receiver(Minecraft.getInstance()).isEmpty()
-                && !FlightControl.powered(player.getMainHandItem())) return;
+                && !FlightControl.powered(radio)) return;
         var input = event.getInput();
         input.leftImpulse = input.forwardImpulse = 0;
         input.up = input.down = input.left = input.right = input.jumping = input.shiftKeyDown = false;

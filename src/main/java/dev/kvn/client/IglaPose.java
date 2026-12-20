@@ -4,7 +4,6 @@ import dev.kvn.Igla;
 import dev.kvn.IglaMissile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
@@ -106,19 +105,7 @@ final class IglaPose {
         float side = arm == HumanoidArm.RIGHT ? 1 : -1;
         var frame = new IglaPose(player, partial, false, model.head.yRot * Mth.RAD_TO_DEG * side,
                 model.head.xRot * Mth.RAD_TO_DEG);
-        reach(model, model.rightArm, side > 0 ? frame.trigger : frame.support, side, 1);
-        reach(model, model.leftArm, side > 0 ? frame.support : frame.trigger, side, -1);
-    }
-
-    private static void reach(HumanoidModel<?> model, ModelPart arm, Vector3f hand, float side, int right) {
-        // Player model axes are reversed in X and Y. Aim the centre of the palm at the target.
-        float x = -side * hand.x + right * 5f / 16;
-        float y = -hand.y - (model.crouching ? 5.2f : 2f) / 16;
-        float z = hand.z;
-        float horizontal = (float)Math.hypot(x, z);
-        float yaw = (float)Math.atan2(-x, -z) - right * (float)Math.atan2(0.05, horizontal);
-        float pitch = (float)Math.atan2(-horizontal, y);
-        arm.setRotation(pitch - (model.crouching ? 0.4f : 0), yaw, 0);
-        arm.yScale = Mth.clamp((float)Math.hypot(horizontal, y) / 0.54f, 0.78f, 1.55f);
+        Grip.reach(model, model.rightArm, side > 0 ? frame.trigger : frame.support, side, 1);
+        Grip.reach(model, model.leftArm, side > 0 ? frame.support : frame.trigger, side, -1);
     }
 }

@@ -22,7 +22,11 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class FlightControl {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+<<<<<<< Updated upstream
             ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "14", "14"::equals, "14"::equals);
+=======
+            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "15", "15"::equals, "15"::equals);
+>>>>>>> Stashed changes
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
@@ -105,7 +109,7 @@ public final class FlightControl {
 
         private void handle(ServerPlayer player) {
             if (player == null || !player.isAlive() || player.isSpectator()) return;
-            ItemStack stack = player.getMainHandItem();
+            ItemStack stack = VideoDevice.controls(player);
             ItemStack goggles = player.getItemBySlot(EquipmentSlot.HEAD);
             if (previewHand(stack, goggles)) {
                 if (toggle) FpvGoggles.togglePreview(player, goggles);
@@ -218,7 +222,7 @@ public final class FlightControl {
     private record Designation(int id, Vec3 point) {
         void handle(ServerPlayer player) {
             if (player != null && player.isAlive() && !player.isSpectator()
-                    && find(player.level(), player.getMainHandItem()) instanceof Hornet hornet && hornet.getId() == id) {
+                    && find(player.level(), VideoDevice.controls(player)) instanceof Hornet hornet && hornet.getId() == id) {
                 hornet.designate(player, point);
             }
         }
@@ -236,6 +240,12 @@ public final class FlightControl {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),report);
     }
 
+    static void reading(ServerPlayer player, Chuyka.Reading reading) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), reading);
+    }
+
+    public static void tune(Chuyka.Tuning action) { CHANNEL.sendToServer(action); }
+
     public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
                        boolean hatch, boolean radar, boolean lock, int selection) {
         public void send() { CHANNEL.sendToServer(this); }
@@ -245,10 +255,24 @@ public final class FlightControl {
         }
     }
 
+    public static void chipa(Chipa.Action action) { CHANNEL.sendToServer(action); }
+
     static void register() {
+<<<<<<< Updated upstream
         CHANNEL.messageBuilder(SkyBurst.class, 7, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(SkyBurst::write).decoder(SkyBurst::read)
                 .consumerMainThread((burst,ctx) -> dev.kvn.client.SkyParticles.play(burst)).add();
+=======
+        CHANNEL.messageBuilder(Chipa.Action.class, 9, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chipa.Action.class))
+                .consumerMainThread((action, ctx) -> Chipa.handle(ctx.get().getSender(), action)).add();
+        CHANNEL.messageBuilder(Chuyka.Reading.class, 7, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(Chuyka.Reading::write).decoder(Chuyka.Reading::read)
+                .consumerMainThread((reading, ctx) -> dev.kvn.client.ChuykaModel.receive(reading)).add();
+        CHANNEL.messageBuilder(Chuyka.Tuning.class, 8, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chuyka.Tuning.class))
+                .consumerMainThread((action, ctx) -> DroneView.tune(ctx.get().getSender(), action)).add();
+>>>>>>> Stashed changes
         CHANNEL.messageBuilder(SkyRadar.Sweep.class, 6, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(SkyRadar.Sweep::write).decoder(SkyRadar.Sweep::read)
                 .consumerMainThread((sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep)).add();

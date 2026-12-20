@@ -1,0 +1,10 @@
+{
+  "loader": "forge:obj",
+  "model": "kvn:models/hornet/hdmi_plug.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/display"
+  }
+}

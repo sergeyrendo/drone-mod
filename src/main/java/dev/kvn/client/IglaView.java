@@ -33,7 +33,8 @@ public final class IglaView {
 
     @SubscribeEvent
     public static void restoreArms(RenderPlayerEvent.Post event) {
-        if (!event.getEntity().getMainHandItem().is(KvnMod.IGLA.get())) return;
+        var held = event.getEntity().getMainHandItem();
+        if (!held.is(KvnMod.IGLA.get()) && !held.is(KvnMod.CHIPA.get())) return;
         var model = event.getRenderer().getModel();
         model.leftArm.yScale = model.rightArm.yScale = model.leftSleeve.yScale = model.rightSleeve.yScale = 1;
     }

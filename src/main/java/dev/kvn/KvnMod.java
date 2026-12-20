@@ -72,6 +72,8 @@ public final class KvnMod {
     public static final RegistryObject<Item> CONTROLLER = ITEMS.register("controller",
             Handheld.Radio::new);
     public static final RegistryObject<Item> FPV_GOGGLES = ITEMS.register("fpv_goggles", FpvGoggles::new);
+    public static final RegistryObject<Item> CHUYKA = ITEMS.register("chuyka", Chuyka::new);
+    public static final RegistryObject<Item> CHUYKA_PINK = ITEMS.register("chuyka_pink", Chuyka::new);
     public static final RegistryObject<EntityType<Mavic>> MAVIC_ENTITY = ENTITIES.register("mavic",
             () -> EntityType.Builder.<Mavic>of(Mavic::new, MobCategory.MISC)
                     .sized(0.71f, 0.26f).clientTrackingRange(10).updateInterval(1).build("kvn:mavic"));
@@ -84,6 +86,14 @@ public final class KvnMod {
     public static final RegistryObject<Item> HORNET = ITEMS.register("hornet", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final RegistryObject<Item> LAUNCHER = ITEMS.register("hornet_launcher", Launcher.Item::new);
     public static final RegistryObject<Item> LAPTOP = ITEMS.register("laptop", Handheld.Radio::new);
+    public static final RegistryObject<Item> MONITOR = ITEMS.register("monitor", VideoDevice.MonitorItem::new);
+    public static final RegistryObject<Item> VIDEO_CABLE = ITEMS.register("video_cable", () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final RegistryObject<EntityType<VideoDevice>> DESK_LAPTOP = ENTITIES.register("laptop",
+            () -> EntityType.Builder.<VideoDevice>of(VideoDevice::new, MobCategory.MISC)
+                    .sized(0.71f, 0.53f).clientTrackingRange(5).build("kvn:laptop"));
+    public static final RegistryObject<EntityType<VideoDevice>> DESK_MONITOR = ENTITIES.register("monitor",
+            () -> EntityType.Builder.<VideoDevice>of(VideoDevice::new, MobCategory.MISC)
+                    .sized(1.22f, 0.92f).clientTrackingRange(5).build("kvn:monitor"));
     public static final RegistryObject<EntityType<Hornet>> HORNET_ENTITY = ENTITIES.register("hornet",
             () -> EntityType.Builder.<Hornet>of(Hornet::new, MobCategory.MISC)
                     .sized(2.6f, 0.8f).clientTrackingRange(12).updateInterval(1).build("kvn:hornet"));
@@ -94,6 +104,11 @@ public final class KvnMod {
     public static final RegistryObject<Item> FINNED = ITEMS.register("grenade_finned", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final RegistryObject<Item> VOG = ITEMS.register("grenade_vog", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final RegistryObject<Item> IGLA = ITEMS.register("igla", Igla::new);
+    public static final RegistryObject<Item> CHIPA = ITEMS.register("chipa", Chipa::new);
+    public static final RegistryObject<Item> NET = ITEMS.register("net", () -> new Item(new Item.Properties().stacksTo(16)));
+    public static final RegistryObject<EntityType<FlyingNet>> FLYING_NET = ENTITIES.register("flying_net",
+            () -> EntityType.Builder.<FlyingNet>of(FlyingNet::new, MobCategory.MISC)
+                    .sized(0.3f, 0.3f).clientTrackingRange(8).updateInterval(1).noSave().build("kvn:flying_net"));
     public static final RegistryObject<Item> IGLA_MISSILE = ITEMS.register("igla_missile", () -> new Item(new Item.Properties().stacksTo(8)));
     public static final RegistryObject<EntityType<IglaMissile>> FLYING_MISSILE = ENTITIES.register("igla_missile",
             () -> EntityType.Builder.<IglaMissile>of(IglaMissile::new, MobCategory.MISC)
@@ -117,17 +132,23 @@ public final class KvnMod {
                     output.accept(DRONE_ITEM.get());
                     output.accept(CONTROLLER.get());
                     output.accept(FPV_GOGGLES.get());
+                    output.accept(CHUYKA.get());
+                    output.accept(CHUYKA_PINK.get());
                     output.accept(MAVIC.get());
                     output.accept(MAVIC_PROMO.get());
                     output.accept(RC_PRO.get());
                     output.accept(HORNET.get());
                     output.accept(LAUNCHER.get());
                     output.accept(LAPTOP.get());
+                    output.accept(MONITOR.get());
+                    output.accept(VIDEO_CABLE.get());
                     output.accept(GRENADE.get());
                     output.accept(FINNED.get());
                     output.accept(VOG.get());
                     output.accept(IGLA.get());
                     output.accept(IGLA_MISSILE.get());
+                    output.accept(CHIPA.get());
+                    output.accept(NET.get());
                     output.accept(SKYRANGER.get());
                 }).build());
         TABS.register(bus);

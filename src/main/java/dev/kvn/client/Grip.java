@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import dev.kvn.Drone;
+import dev.kvn.Chuyka;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
@@ -42,6 +43,9 @@ import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -54,6 +58,11 @@ public final class Grip implements IClientItemExtensions {
                 float press = press(stack, Minecraft.getInstance().getFrameTime());
                 float raise = raise(player, stack, Minecraft.getInstance().getFrameTime());
                 float angle = -1.12f - 0.31f * raise;
+                if (stack.getItem() instanceof Chuyka) {
+                    model.rightArm.setRotation(-1.16f, -0.23f, 0);
+                    model.leftArm.setRotation(-1.16f, 0.23f, 0);
+                    return;
+                }
                 if (stack.is(KvnMod.LAPTOP.get())) {
                     float open = lid(stack, Minecraft.getInstance().getFrameTime());
                     float reach = Mth.sin(open * Mth.PI);
@@ -135,6 +144,10 @@ public final class Grip implements IClientItemExtensions {
         public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player,
                            float walk, float amount, float partial, float age, float yaw, float pitch) {
             ItemStack stack = player.getMainHandItem();
+            if (stack.is(KvnMod.CHIPA.get())) {
+                ChipaModel.thirdPerson(player, pose, buffers, light, partial, yaw, pitch);
+                return;
+            }
             if (stack.is(KvnMod.IGLA.get())) {
                 IglaModel.shoulder(player, pose, buffers, light, partial, yaw, pitch);
                 return;
@@ -147,7 +160,12 @@ public final class Grip implements IClientItemExtensions {
             pose.pushPose();
             pose.translate(0, getParentModel().rightArm.y / 16f + 0.25f - up * 0.18f, -0.59f - up * 0.095f);
             pose.mulPose(Axis.ZP.rotationDegrees(180));
-            if (stack.is(KvnMod.LAPTOP.get())) {
+            if (stack.getItem() instanceof Chuyka) {
+                pose.mulPose(Axis.XP.rotationDegrees(-24));
+                pose.scale(0.82f, 0.82f, 0.82f);
+                pose.translate(0, 0.25, 0);
+                ChuykaModel.render(stack, pose, buffers, light);
+            } else if (stack.is(KvnMod.LAPTOP.get())) {
                 HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, false);
             } else if (stack.is(KvnMod.RC_PRO.get())) {
                 pose.translate(0, -0.13f * up, 0.05f * up);
@@ -174,7 +192,9 @@ public final class Grip implements IClientItemExtensions {
         int light = event.getPackedLight();
         float partial = event.getPartialTick();
         pose.pushPose();
-        if (stack.is(KvnMod.LAPTOP.get())) {
+        if (stack.getItem() instanceof Chuyka) {
+            ChuykaModel.firstPerson(stack, pose, buffers, light, partial);
+        } else if (stack.is(KvnMod.LAPTOP.get())) {
             float up = raise(Minecraft.getInstance().player, stack, partial);
             HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, true);
         } else if (stack.is(KvnMod.RC_PRO.get())) {
@@ -251,6 +271,38 @@ public final class Grip implements IClientItemExtensions {
         part.setRotation(0, 0, 0);
         part.render(pose, buffers.getBuffer(type), light, OverlayTexture.NO_OVERLAY);
         part.loadPose(previous);
+    }
+
+    static void arm(PoseStack pose, MultiBufferSource buffers, int light, boolean right, Vector3f hand) {
+        var mc = Minecraft.getInstance();
+        var player = mc.player;
+        if (player.isInvisible() || !(mc.getEntityRenderDispatcher().getRenderer(player) instanceof PlayerRenderer renderer)) return;
+        var model = renderer.getModel();
+        float side = right ? 1 : -1;
+        var direction = new Vector3f(hand).sub(side * 0.38f, -0.48f, 0.08f);
+        pose.pushPose();
+        pose.translate(hand.x, hand.y, hand.z);
+        pose.mulPose(new Quaternionf().rotationTo(new Vector3f(0, 1, 0), direction));
+        pose.scale(0.73f, Math.max(0.83f, direction.length() / 0.63f), 0.73f);
+        pose.translate(side * ("slim".equals(player.getModelName()) ? 0.03125 : 0.0625), -0.565, 0);
+        var skin = player.getSkinTextureLocation();
+        part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(skin), light);
+        if (player.isModelPartShown(right ? PlayerModelPart.RIGHT_SLEEVE : PlayerModelPart.LEFT_SLEEVE)) {
+            part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(skin), light);
+        }
+        pose.popPose();
+    }
+
+    static void reach(HumanoidModel<?> model, ModelPart arm, Vector3f hand, float side, int right) {
+        // Player model axes are reversed in X and Y. Aim the centre of the palm at the target.
+        float x = -side * hand.x + right * 5f / 16;
+        float y = -hand.y - (model.crouching ? 5.2f : 2f) / 16;
+        float z = hand.z;
+        float horizontal = (float)Math.hypot(x, z);
+        float yaw = (float)Math.atan2(-x, -z) - right * (float)Math.atan2(0.05, horizontal);
+        float pitch = (float)Math.atan2(-horizontal, y);
+        arm.setRotation(pitch - (model.crouching ? 0.4f : 0), yaw, 0);
+        arm.yScale = Mth.clamp((float)Math.hypot(horizontal, y) / 0.54f, 0.78f, 1.55f);
     }
 
     private static BakedModel cached;
@@ -368,6 +420,7 @@ public final class Grip implements IClientItemExtensions {
             pose.pushPose();
             pose.translate(0, 0.5 * Drone.SCALE, 0);
             pose.mulPose(entity.orientation(partial));
+            if (entity.netted()) ChipaModel.wrap(pose, buffers, light, 0.79f, 0.38f, 0.79f);
             pose.scale(Drone.SCALE, Drone.SCALE, Drone.SCALE);
             pose.translate(-0.5, -0.5, -0.5);
             var renderer = Minecraft.getInstance().getItemRenderer();

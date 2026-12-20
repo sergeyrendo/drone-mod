@@ -6,6 +6,9 @@ import com.mojang.math.Axis;
 import dev.kvn.Hornet;
 import dev.kvn.KvnMod;
 import dev.kvn.Launcher;
+import dev.kvn.VideoDevice;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -30,17 +33,23 @@ public final class HornetModels {
 
     private static final ResourceLocation BODY = model("airframe"), PROP = model("propeller");
     private static final ResourceLocation BASE = model("keyboard"), LID = model("lid");
+    private static final ResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
 
     @SubscribeEvent public static void parts(ModelEvent.RegisterAdditional event) {
         event.register(BODY);
         event.register(PROP);
         event.register(BASE);
         event.register(LID);
+        event.register(SOCKET);
+        event.register(USB);
+        event.register(HDMI);
     }
 
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(KvnMod.HORNET_ENTITY.get(), Aircraft::new);
         event.registerEntityRenderer(KvnMod.LAUNCHER_ENTITY.get(), Frame::new);
+        event.registerEntityRenderer(KvnMod.DESK_LAPTOP.get(), Desk::new);
+        event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
     }
 
     private static void part(ItemStack stack, ResourceLocation id, PoseStack pose, MultiBufferSource buffers, int light) {
@@ -63,6 +72,7 @@ public final class HornetModels {
             pose.translate(0,Hornet.PIVOT,0);
             pose.mulPose(entity.orientation(partial));
             part(model, BODY, pose, buffers, light);
+            if (entity.netted()) ChipaModel.wrap(pose, buffers, light, 1.53f, 0.41f, 1.47f);
             if (!entity.brokenRotor(0)) {
                 pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(partial)));
                 part(model, PROP, pose, buffers, light);
@@ -98,6 +108,71 @@ public final class HornetModels {
         }
 
         @Override public ResourceLocation getTextureLocation(Launcher entity) { return TextureAtlas.LOCATION_BLOCKS; }
+    }
+
+    private static class Desk extends EntityRenderer<VideoDevice> {
+        private final ItemStack laptop = new ItemStack(KvnMod.LAPTOP.get());
+        private final ItemStack monitor = new ItemStack(KvnMod.MONITOR.get());
+
+        Desk(EntityRendererProvider.Context context) { super(context); }
+
+        @Override public void render(VideoDevice unit, float yaw, float partial, PoseStack pose,
+                                     MultiBufferSource buffers, int light) {
+            var other = unit.other();
+            float s = VideoDevice.SCALE;
+            pose.pushPose();
+            pose.mulPose(Axis.YP.rotationDegrees(-unit.getYRot()));
+            pose.scale(s,s,s);
+            if (unit.monitor()) {
+                pose.pushPose();
+                pose.translate(0,10.31/16,0);
+                Minecraft.getInstance().getItemRenderer().renderStatic(monitor, ItemDisplayContext.NONE,
+                        light,OverlayTexture.NO_OVERLAY,pose,buffers,unit.level(),unit.getId());
+                pose.popPose();
+                if (other != null) {
+                    part(monitor,HDMI,pose,buffers,light);
+                    if (Display.onRadio(other.video())) Display.drawMonitor(pose,buffers);
+                }
+            } else {
+                part(laptop,SOCKET,pose,buffers,light);
+                if (other != null) part(laptop,USB,pose,buffers,light);
+                pose.translate(0,2.26/16,-4.92/16);
+                part(laptop,BASE,pose,buffers,light);
+                pose.mulPose(Axis.XP.rotationDegrees(-13.5f));
+                part(laptop,LID,pose,buffers,light);
+                if (Display.onRadio(unit.video())) Display.drawRadio(pose,buffers);
+            }
+            pose.popPose();
+            if (!unit.monitor() && other != null) cable(unit,other,pose,buffers,light);
+        }
+
+        private static Vec3 offset(VideoDevice unit, double x, double y, double z) {
+            return new Vec3(x,y,z).scale(VideoDevice.SCALE/16).yRot(-unit.getYRot()*Mth.DEG_TO_RAD);
+        }
+
+        private void cable(VideoDevice laptop, VideoDevice monitor, PoseStack pose, MultiBufferSource buffers, int light) {
+            // Endpoints and exit tangents follow the two plugs, even on rotated or raised blocks.
+            Vec3 a = offset(laptop,10.5,0.695,2.847);
+            Vec3 d = monitor.position().subtract(laptop.position()).add(offset(monitor,-10,1.98,0));
+            Vec3 b = a.add(offset(laptop,5,-0.5,0));
+            Vec3 c = d.add(offset(monitor,0,-2.8,1.5));
+            Vec3 eye = entityRenderDispatcher.camera.getPosition().subtract(laptop.position());
+            var vertices = buffers.getBuffer(RenderType.leash());
+            for (int i=0; i<=24; i++) {
+                double t=i/24.0, u=1-t;
+                Vec3 p = a.scale(u*u*u).add(b.scale(3*t*u*u)).add(c.scale(3*t*t*u)).add(d.scale(t*t*t));
+                Vec3 tangent = b.subtract(a).scale(u*u).add(c.subtract(b).scale(2*t*u)).add(d.subtract(c).scale(t*t));
+                Vec3 edge = tangent.cross(p.subtract(eye)).normalize().scale(0.011);
+                for (int sign=-1; sign<=1; sign+=2) {
+                    Vec3 v = p.add(edge.scale(sign));
+                    int shade = sign<0 ? 22 : 74;
+                    vertices.vertex(pose.last().pose(),(float)v.x,(float)v.y,(float)v.z)
+                            .color(shade,shade+3,shade+7,255).uv2(light).endVertex();
+                }
+            }
+        }
+
+        @Override public ResourceLocation getTextureLocation(VideoDevice unit) { return TextureAtlas.LOCATION_BLOCKS; }
     }
 
     static float ease(float t) {
