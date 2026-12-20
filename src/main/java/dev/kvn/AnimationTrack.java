@@ -1,36 +1,59 @@
 package dev.kvn;
 
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.annotations.JsonAdapter;
 import net.minecraft.util.Mth;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-/** Linear Blockbench channels. Time is in seconds and positions are in model units. */
-public record AnimationTrack(float[][] position, float[][] rotation, float[][] scale) {
-    private static float value(float[][] keys, float time, int axis) {
-        int lo = 0, hi = keys.length - 1;
-        if (time <= keys[lo][0]) return keys[lo][axis];
-        if (time >= keys[hi][0]) return keys[hi][axis];
-        while (hi - lo > 1) {
-            int mid = (lo + hi) / 2;
-            if (keys[mid][0] <= time) lo = mid;
-            else hi = mid;
+import java.lang.reflect.Type;
+
+/** Blockbench channels packed once during resource loading, then sampled in Rust. */
+@JsonAdapter(AnimationTrack.Adapter.class)
+public final class AnimationTrack {
+    private final float[] position, rotation, scale;
+
+    public AnimationTrack(float[][] position, float[][] rotation, float[][] scale) {
+        this.position = pack(position);
+        this.rotation = pack(rotation);
+        this.scale = pack(scale);
+    }
+
+    private static float[] pack(float[][] keys) {
+        if (keys == null) return null;
+        if (keys.length == 0) throw new JsonParseException("Empty animation channel");
+        float[] packed = new float[Math.multiplyExact(keys.length, 4)];
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i] == null || keys[i].length != 4) throw new JsonParseException("Expected time and XYZ");
+            System.arraycopy(keys[i], 0, packed, 4 * i, 4);
         }
-        float t = (time - keys[lo][0]) / (keys[hi][0] - keys[lo][0]);
-        return Mth.lerp(t, keys[lo][axis], keys[hi][axis]);
+        return packed;
     }
 
-    private static Vector3f sample(float[][] keys, float time) {
-        return new Vector3f(value(keys, time, 1), value(keys, time, 2), value(keys, time, 3));
+    static final class Adapter implements JsonDeserializer<AnimationTrack> {
+        private record Channels(float[][] position, float[][] rotation, float[][] scale) {}
+
+        @Override public AnimationTrack deserialize(JsonElement json, Type type, JsonDeserializationContext context) {
+            Channels channels = context.deserialize(json, Channels.class);
+            return new AnimationTrack(channels.position, channels.rotation, channels.scale);
+        }
     }
 
-    public Vector3f size(float time) {
-        return sample(scale, time);
+    private static Vector3f sample(float[] keys, float time) {
+        float[] result = new float[3];
+        NativeCore.sample(keys, time, result);
+        return new Vector3f(result[0], result[1], result[2]);
     }
+
+    public Vector3f size(float time) { return sample(scale, time); }
 
     public Quaternionf orientation(float time) {
-        return new Quaternionf().rotationZYX(value(rotation, time, 3) * Mth.DEG_TO_RAD,
-                value(rotation, time, 2) * Mth.DEG_TO_RAD, value(rotation, time, 1) * Mth.DEG_TO_RAD);
+        Vector3f angles = sample(rotation, time).mul(Mth.DEG_TO_RAD);
+        return new Quaternionf().rotationZYX(angles.z, angles.y, angles.x);
     }
 
     public void apply(Matrix4f pose, float time) {

@@ -1,7 +1,7 @@
 package dev.kvn;
 
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.util.Mth;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 
@@ -12,7 +12,6 @@ public final class Drum extends SimpleContainer {
 
     public static float x(int slot) { return X[slot]; }
     public static float y(int slot) { return Y[slot]; }
-    private static final int[] DEFAULTS = {1, 2, 3, 1, 2};
 
     public Drum() {
         super(SIZE);
@@ -45,44 +44,36 @@ public final class Drum extends SimpleContainer {
     }
 
     public static int count(int layout) {
-        if (layout < 0) return -1;
-        int n = 0;
-        for (int i = 0; i < SIZE; i++) if (slotType(layout, i) != 0) n++;
-        return n;
+        return NativeCommon.drumCount(layout);
     }
 
     public static int slotType(int layout, int slot) {
-        return layout < 0 ? 0 : (layout >> (2*slot)) & 3;
+        return NativeCommon.slotType(layout, slot);
     }
 
     public static int itemLayout(ItemStack stack) {
-        var tag = stack.getTag();
-        if (tag != null && tag.contains("Layout")) return tag.getInt("Layout") & 1023;
-        return legacy(tag != null && tag.contains("Load") ? tag.getInt("Load") : SIZE);
+        var tag = StackData.read(stack);
+        if (tag.contains("Layout")) return tag.getInt("Layout") & 1023;
+        return NativeCommon.legacyLayout(tag.contains("Load") ? tag.getInt("Load") : SIZE);
     }
 
-    private static int legacy(int count) {
-        int result = 0;
-        for (int i = 0; i < Mth.clamp(count, 0, SIZE); i++) result |= DEFAULTS[i] << (2*i);
-        return result;
-    }
-
-    void read(CompoundTag tag) {
+    void read(CompoundTag tag, HolderLookup.Provider registries) {
         // Old saves only stored the count and showed the first N original meshes.
-        int fallback = tag.contains("Layout") ? tag.getInt("Layout") : legacy(tag.contains("Load") ? tag.getInt("Load") : SIZE);
+        int fallback = tag.contains("Layout") ? tag.getInt("Layout")
+                : NativeCommon.legacyLayout(tag.contains("Load") ? tag.getInt("Load") : SIZE);
         CompoundTag contents = tag.getCompound("Drum");
         for (int i = 0; i < SIZE; i++) {
             String key = "Slot" + i;
             ItemStack stack = !tag.contains("Drum") ? round(slotType(fallback, i))
-                    : contents.contains(key) ? ItemStack.of(contents.getCompound(key)) : ItemStack.EMPTY;
+                    : ItemStack.parseOptional(registries, StackData.upgradeNested(contents.getCompound(key)));
             setItem(i, type(stack) == 0 ? ItemStack.EMPTY : stack.copyWithCount(1));
         }
     }
 
-    void write(CompoundTag tag) {
+    void write(CompoundTag tag, HolderLookup.Provider registries) {
         CompoundTag contents = new CompoundTag();
         for (int i = 0; i < SIZE; i++) {
-            if (!getItem(i).isEmpty()) contents.put("Slot" + i, getItem(i).save(new CompoundTag()));
+            if (!getItem(i).isEmpty()) contents.put("Slot" + i, getItem(i).save(registries));
         }
         tag.put("Drum", contents);
         tag.putInt("Layout", layout());

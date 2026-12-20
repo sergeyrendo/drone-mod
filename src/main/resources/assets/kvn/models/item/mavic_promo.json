@@ -1,19 +1,19 @@
 {
-  "loader": "forge:separate_transforms",
+  "loader": "neoforge:separate_transforms",
   "gui_light": "front",
   "textures": {
     "particle": "kvn:block/mavic_promo"
   },
   "perspectives": {
     "gui": {
-      "loader": "forge:item_layers",
+      "loader": "neoforge:item_layers",
       "textures": {
         "layer0": "kvn:item/mavic_promo"
       }
     }
   },
   "base": {
-    "loader": "forge:obj",
+    "loader": "neoforge:obj",
     "model": "kvn:models/mavic/mavic_promo.obj",
     "automatic_culling": false,
     "flip_v": true,

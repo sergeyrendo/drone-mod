@@ -1,6 +1,5 @@
 package dev.kvn;
 
-import dev.kvn.client.ChipaModel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -8,13 +7,12 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-
-import java.util.function.Consumer;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public final class Chipa extends Item {
     public static final int RELOAD_TICKS = 30;
@@ -24,17 +22,14 @@ public final class Chipa extends Item {
         super(new Properties().stacksTo(1));
     }
 
-    @Override public void initializeClient(Consumer<IClientItemExtensions> consumer) {
-        consumer.accept(ChipaModel.INSTANCE);
-    }
-
     public static boolean loaded(ItemStack stack) {
-        return stack.hasTag() && stack.getTag().getBoolean("NetLoaded");
+        return StackData.read(stack).getBoolean("NetLoaded");
     }
 
     public static float shotTicks(ItemStack stack, Level level, float partial) {
-        if (!stack.hasTag() || !stack.getTag().contains("NetFired")) return RECOIL_TICKS;
-        return Math.max(0, level.getGameTime() - stack.getTag().getLong("NetFired") + partial);
+        var tag = StackData.read(stack);
+        if (!tag.contains("NetFired")) return RECOIL_TICKS;
+        return Math.max(0, level.getGameTime() - tag.getLong("NetFired") + partial);
     }
 
     private static ItemStack ammo(Player player) {
@@ -53,17 +48,20 @@ public final class Chipa extends Item {
         return InteractionResultHolder.consume(stack);
     }
 
-    @Override public int getUseDuration(ItemStack stack) { return 72000; }
+    @Override public int getUseDuration(ItemStack stack, LivingEntity user) { return 72000; }
 
     public static boolean reloading(ItemStack stack) {
-        return stack.hasTag() && stack.getTag().contains("NetReload");
+        return StackData.contains(stack, "NetReload");
     }
 
     public static float reloadTicks(ItemStack stack, Level level, float partial) {
-        return level.getGameTime() - stack.getTag().getLong("NetReload") + partial;
+        return level.getGameTime() - StackData.read(stack).getLong("NetReload") + partial;
     }
 
-    public enum Action { FIRE, RELOAD }
+    public enum Action implements CustomPacketPayload {
+        FIRE, RELOAD;
+        @Override public Type<Action> type() { return FlightControl.CHIPA; }
+    }
 
     static void handle(ServerPlayer player, Action action) {
         if (player == null || !player.isAlive() || player.isSpectator() || player.getVehicle() instanceof SkyRanger) return;
@@ -76,7 +74,7 @@ public final class Chipa extends Item {
                 player.displayClientMessage(Component.translatable("kvn.chipa.empty"), true);
                 return;
             }
-            stack.getOrCreateTag().putLong("NetReload", level.getGameTime());
+            StackData.update(stack, tag -> tag.putLong("NetReload", level.getGameTime()));
             return;
         }
         if (!loaded(stack)) {
@@ -87,8 +85,10 @@ public final class Chipa extends Item {
         if (net == null) return;
         net.launch(player);
         if (!level.addFreshEntity(net)) return;
-        stack.removeTagKey("NetLoaded");
-        stack.getOrCreateTag().putLong("NetFired", level.getGameTime());
+        StackData.update(stack, tag -> {
+            tag.remove("NetLoaded");
+            tag.putLong("NetFired", level.getGameTime());
+        });
         player.getCooldowns().addCooldown(stack.getItem(), RECOIL_TICKS);
         player.displayClientMessage(Component.translatable("kvn.chipa.fired"), true);
     }
@@ -98,15 +98,15 @@ public final class Chipa extends Item {
         int ticks = (int) reloadTicks(stack, level, 0);
         if (!(holder instanceof ServerPlayer player) || !selected || player.getMainHandItem() != stack
                 || ticks < 0 || ticks > RELOAD_TICKS || loaded(stack)) {
-            stack.removeTagKey("NetReload");
+            StackData.update(stack, tag -> tag.remove("NetReload"));
             return;
         }
         if (ticks == 4 || ticks == 19) {
-            level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_MIDDLE,
+            level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_MIDDLE.value(),
                     SoundSource.PLAYERS, 0.55f, ticks == 4 ? 1.25f : 1.6f);
         }
         if (ticks != RELOAD_TICKS) return;
-        stack.removeTagKey("NetReload");
+        StackData.update(stack, tag -> tag.remove("NetReload"));
         if (!player.getAbilities().instabuild) {
             var net = ammo(player);
             if (net.isEmpty()) {
@@ -115,9 +115,11 @@ public final class Chipa extends Item {
             }
             net.shrink(1);
         }
-        stack.removeTagKey("NetFired");
-        stack.getOrCreateTag().putBoolean("NetLoaded", true);
-        level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.8f, 1.3f);
+        StackData.update(stack, tag -> {
+            tag.remove("NetFired");
+            tag.putBoolean("NetLoaded", true);
+        });
+        level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END.value(), SoundSource.PLAYERS, 0.8f, 1.3f);
         player.displayClientMessage(Component.translatable("kvn.chipa.loaded"), true);
     }
 

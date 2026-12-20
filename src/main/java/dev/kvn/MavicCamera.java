@@ -1,6 +1,5 @@
 package dev.kvn;
 
-import net.minecraft.util.Mth;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -14,21 +13,23 @@ public final class MavicCamera {
 
     public static Quaternionf body(Mavic entity, float yaw, float partial) {
         if (entity.damaged()) return entity.orientation(partial);
-        var velocity = entity.getDeltaMovement().yRot(yaw * Mth.DEG_TO_RAD);
-        return new Quaternionf().rotationY(-yaw * Mth.DEG_TO_RAD)
-                .rotateX((float) velocity.z * 22 * Mth.DEG_TO_RAD)
-                .rotateZ((float) -velocity.x * 22 * Mth.DEG_TO_RAD);
+        var velocity = entity.getDeltaMovement();
+        var q = new double[4];
+        FlightPhysics.body(new double[]{velocity.x, velocity.z, yaw}, q);
+        return new Quaternionf((float) q[0], (float) q[1], (float) q[2], (float) q[3]);
     }
 
     public static Quaternionf pan(Quaternionf camera) {
-        var right = camera.transform(new Vector3f(1, 0, 0));
-        return new Quaternionf().rotationY((float) Math.atan2(-right.z, right.x));
+        return new Quaternionf().rotationY(FlightPhysics.pan(camera.x, camera.y, camera.z, camera.w));
     }
 
     public static Vector3f lens(Mavic drone, float partial, Quaternionf camera) {
-        var pivot = body(drone, drone.getViewYRot(partial), partial).transform(new Vector3f(0, PAN_Y, PAN_Z));
-        pivot.add(pan(camera).transform(new Vector3f(0, TILT_Y - PAN_Y, TILT_Z - PAN_Z)));
-        pivot.add(camera.transform(new Vector3f(0, 0, (10.85f - 9.014f) / 40)));
-        return pivot.add(0, (float) drone.bodyOffset() + 4.9f / 40, 0);
+        var frame = body(drone, drone.getViewYRot(partial), partial);
+        var origin = new double[3];
+        FlightPhysics.lens(new double[]{
+                frame.x, frame.y, frame.z, frame.w, camera.x, camera.y, camera.z, camera.w,
+                PAN_Y, PAN_Z, TILT_Y, TILT_Z, (10.85 - 9.014) / 40, drone.bodyOffset() + 4.9 / 40
+        }, origin);
+        return new Vector3f((float) origin[0], (float) origin[1], (float) origin[2]);
     }
 }

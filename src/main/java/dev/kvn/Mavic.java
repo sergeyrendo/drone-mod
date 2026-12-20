@@ -42,9 +42,9 @@ public final class Mavic extends Drone {
     }
 
     @Override
-    protected void defineSynchedData() {
-        super.defineSynchedData();
-        entityData.define(LOAD, -1); // -1 without drum, 0 with empty drum
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(LOAD, -1); // -1 without drum, 0 with empty drum
     }
 
     public int load() {
@@ -67,7 +67,7 @@ public final class Mavic extends Drone {
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
-        if (LOAD.equals(key) && getBbHeight() != getDimensions(getPose()).height) {
+        if (LOAD.equals(key) && getBbHeight() != getDimensions(getPose()).height()) {
             // The drum expands the hitbox upward. Do not let vanilla recenter a hovering craft.
             Vec3 base = position();
             refreshDimensions();
@@ -77,7 +77,7 @@ public final class Mavic extends Drone {
 
     void loadItem(ItemStack item) {
         if (item.is(KvnMod.MAVIC_PROMO.get())) {
-            drum.read(item.hasTag() ? item.getTag() : new CompoundTag());
+            drum.read(StackData.read(item), registryAccess());
         }
     }
 
@@ -85,10 +85,12 @@ public final class Mavic extends Drone {
     public ItemStack getPickResult() {
         if (load() < 0) return new ItemStack(KvnMod.MAVIC.get());
         ItemStack stack = new ItemStack(KvnMod.MAVIC_PROMO.get());
-        if (level().isClientSide) {
-            stack.getOrCreateTag().putInt("Layout", layout());
-            stack.getOrCreateTag().putInt("Load", load());
-        } else drum.write(stack.getOrCreateTag());
+        StackData.update(stack, tag -> {
+            if (level().isClientSide) {
+                tag.putInt("Layout", layout());
+                tag.putInt("Load", load());
+            } else drum.write(tag, registryAccess());
+        });
         return stack;
     }
 
@@ -143,11 +145,6 @@ public final class Mavic extends Drone {
             if (!drum.getItem(i).isEmpty()) player.getInventory().placeItemBackInInventory(drum.removeItem(i, 1));
         }
         entityData.set(LOAD, -1);
-    }
-
-    @Override
-    protected float rotorSpeed(float power) {
-        return 2.85f * Mth.sqrt(power / 100f);
     }
 
     @Override
@@ -208,30 +205,25 @@ public final class Mavic extends Drone {
         targetPitch = Mth.clamp(targetPitch - pitch, -30, 90);
     }
 
-    private void updateCamera(boolean powered) {
-        if (!cameraReady) return;
-        // The gimbal leads the airframe. During a stationary preview only the mount turns.
-        if (powered) setYRot(Mth.rotLerp(0.21f, getYRot(), targetYaw));
-        float pan = Mth.clamp(Mth.wrapDegrees(targetYaw - getYRot()), -45, 45);
-        if (!powered) targetYaw = getYRot() + pan;
-        cameraYaw = Mth.rotLerp(0.50f, cameraYaw, getYRot() + pan);
-        setXRot(Mth.lerp(0.45f, getXRot(), targetPitch));
-        entityData.set(ROTATION, new Quaternionf().rotationY(-cameraYaw * Mth.DEG_TO_RAD)
-                .rotateX(getXRot() * Mth.DEG_TO_RAD));
-    }
-
     @Override
     protected Vec3 flightVelocity(Vec3 velocity, boolean powered) {
-        updateCamera(powered);
-        if (!powered && hovering) return Vec3.ZERO;
-        if (!powered) return velocity.multiply(0.8, 1, 0.8).add(0, -0.045, 0).scale(0.91);
-        if (tickCount - lastInput > 5) forward = right = lift = 0;
-        Vec3 horizontal = new Vec3(-right, 0, forward).normalize().scale(load() > 0 ? 0.38 : 0.46)
-                .yRot(-cameraYaw * Mth.DEG_TO_RAD);
-        Vec3 desired = horizontal.add(0, 0.24 * lift, 0);
-        entityData.set(POWER, 48 + lift * 14 + (horizontal.lengthSqr() > 0 ? 8 : 0));
-        Vec3 next = velocity.lerp(desired, 0.24);
-        return next.lengthSqr() < 1e-6 ? Vec3.ZERO : next;
+        if (powered && tickCount - lastInput > 5) forward = right = lift = 0;
+        var step = new double[8];
+        FlightPhysics.mavic(new double[]{
+                velocity.x, velocity.y, velocity.z, forward, right, lift, load() > 0 ? 1 : 0,
+                powered ? 1 : 0, hovering ? 1 : 0, cameraReady ? 1 : 0,
+                getYRot(), getXRot(), targetYaw, targetPitch, cameraYaw
+        }, step);
+        if (cameraReady) {
+            setYRot((float) step[3]);
+            setXRot((float) step[4]);
+            targetYaw = (float) step[5];
+            cameraYaw = (float) step[6];
+            entityData.set(ROTATION, new Quaternionf().rotationY(-cameraYaw * Mth.DEG_TO_RAD)
+                    .rotateX(getXRot() * Mth.DEG_TO_RAD));
+        }
+        if (powered) entityData.set(POWER, (int) step[7]);
+        return FlightPhysics.velocity(step);
     }
 
     @Override
@@ -256,7 +248,7 @@ public final class Mavic extends Drone {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
-        if (tag.contains("Load") && tag.getInt("Load") >= 0) drum.read(tag);
+        if (tag.contains("Load") && tag.getInt("Load") >= 0) drum.read(tag, registryAccess());
         hovering = !damaged() && tag.getBoolean("Hovering");
         if (hovering) entityData.set(POWER, 48);
     }
@@ -264,7 +256,7 @@ public final class Mavic extends Drone {
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
-        if (load() >= 0) drum.write(tag);
+        if (load() >= 0) drum.write(tag, registryAccess());
         tag.putBoolean("Hovering", !damaged() && (hovering || power() > 0 && !onGround()));
     }
 }

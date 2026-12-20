@@ -7,14 +7,14 @@ import dev.kvn.Mavic;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RegisterShadersEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import java.io.IOException;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class MavicHud {
     private static ShaderInstance shader;
 
@@ -31,13 +31,12 @@ public final class MavicHud {
         shader.safeGetUniform("Aspect").set(aspect);
         RenderSystem.setShaderTexture(0, texture);
         RenderSystem.setShaderTexture(1, heatMask);
-        var b = Tesselator.getInstance().getBuilder();
-        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-        b.vertex(-1, -1, 0).uv(0, 0).endVertex();
-        b.vertex(1, -1, 0).uv(1, 0).endVertex();
-        b.vertex(1, 1, 0).uv(1, 1).endVertex();
-        b.vertex(-1, 1, 0).uv(0, 1).endVertex();
-        BufferUploader.drawWithShader(b.end());
+        var b = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        b.addVertex(-1, -1, 0).setUv(0, 0);
+        b.addVertex(1, -1, 0).setUv(1, 0);
+        b.addVertex(1, 1, 0).setUv(1, 1);
+        b.addVertex(-1, 1, 0).setUv(0, 1);
+        BufferUploader.drawWithShader(b.buildOrThrow());
         RenderSystem.setShaderTexture(1, 0);
     }
 

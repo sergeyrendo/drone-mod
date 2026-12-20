@@ -3,8 +3,6 @@ package dev.kvn;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -21,7 +19,6 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.network.NetworkHooks;
 
 import java.util.UUID;
 
@@ -154,12 +151,12 @@ public final class Launcher extends Entity {
         if (!level().addFreshEntity(craft)) return;
         entityData.set(LOADED, false);
         busyUntil = level().getGameTime() + Hornet.START_TICKS + 8;
-        laptop.getOrCreateTag().putUUID("Drone", craft.getUUID());
+        StackData.update(laptop, tag -> tag.putUUID("Drone", craft.getUUID()));
         FlightControl.activate(player, laptop, craft);
         click();
     }
 
-    @Override protected void defineSynchedData() { entityData.define(LOADED, false); }
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(LOADED, false); }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putBoolean("Loaded", loaded());
@@ -172,9 +169,5 @@ public final class Launcher extends Entity {
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
         busyUntil = tag.getLong("BusyUntil");
         setBoundingBox(makeBoundingBox());
-    }
-
-    @Override public Packet<ClientGamePacketListener> getAddEntityPacket() {
-        return NetworkHooks.getEntitySpawningPacket(this);
     }
 }

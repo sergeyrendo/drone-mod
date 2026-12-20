@@ -9,35 +9,36 @@ import dev.kvn.Grenade;
 import dev.kvn.KvnMod;
 import dev.kvn.Mavic;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import org.joml.Quaternionf;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.client.event.ModelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.ModelEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import static dev.kvn.MavicCamera.*;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class MavicModels {
-    private static ResourceLocation model(String name) {
-        return ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "mavic/" + name);
+    private static ModelResourceLocation model(String name) {
+        return ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "mavic/" + name));
     }
 
-    private static final ResourceLocation FRAME = model("frame"), DRUM = model("rack"), RADIO = model("radio");
-    private static final ResourceLocation GIMBAL = model("gimbal"), CAMERA = model("camera");
-    private static final ResourceLocation[] STICKS = {model("stick0"), model("stick1")};
-    private static final ResourceLocation[] SLOTS = new ResourceLocation[Drum.SIZE];
-    private static final ResourceLocation[] ROTORS = {model("rotor0"), model("rotor1"), model("rotor2"), model("rotor3")};
+    private static final ModelResourceLocation FRAME = model("frame"), DRUM = model("rack"), RADIO = model("radio");
+    private static final ModelResourceLocation GIMBAL = model("gimbal"), CAMERA = model("camera");
+    private static final ModelResourceLocation[] STICKS = {model("stick0"), model("stick1")};
+    private static final ModelResourceLocation[] SLOTS = new ModelResourceLocation[Drum.SIZE];
+    private static final ModelResourceLocation[] ROTORS = {model("rotor0"), model("rotor1"), model("rotor2"), model("rotor3")};
 
     @SubscribeEvent
     public static void parts(ModelEvent.RegisterAdditional event) {
@@ -57,7 +58,7 @@ public final class MavicModels {
         event.registerEntityRenderer(KvnMod.FALLING_GRENADE.get(), Falling::new);
     }
 
-    private static void part(ItemStack stack, ResourceLocation id, PoseStack pose, MultiBufferSource buffers, int light) {
+    private static void part(ItemStack stack, ModelResourceLocation id, PoseStack pose, MultiBufferSource buffers, int light) {
         Minecraft mc = Minecraft.getInstance();
         mc.getItemRenderer().render(stack, ItemDisplayContext.NONE, false, pose, buffers, light,
                 OverlayTexture.NO_OVERLAY, mc.getModelManager().getModel(id));

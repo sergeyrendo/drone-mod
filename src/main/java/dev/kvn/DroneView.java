@@ -14,23 +14,27 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /** A second, bounded view around a linked drone. The pilot stays in the normal player view. */
-@Mod.EventBusSubscriber(modid = KvnMod.ID)
+@EventBusSubscriber(modid = KvnMod.ID)
 public final class DroneView {
     public static final int RADIUS = 8;
+    private static final int CHUNKS_PER_TICK = 9;
+    private static final int[] OFFSETS = new int[2 * (2 * RADIUS + 1) * (2 * RADIUS + 1)];
+
+    static { FlightPhysics.viewRings(OFFSETS); }
+
     private static final TicketType<Integer> CAMERA = TicketType.create("kvn_camera", Integer::compare, 80);
     private static final TicketType<Integer> FLIGHT = TicketType.create("kvn_flight", Integer::compare, 35);
     // Keep requests alive until the aircraft reaches them, even without a viewer.
@@ -72,28 +76,15 @@ public final class DroneView {
     static void loadFlightPath(Drone drone, Vec3 velocity) {
         ChunkPos here = drone.chunkPosition();
         var chunks = ((ServerLevel) drone.level()).getChunkSource();
-        if (drone instanceof Hornet) {
-            // A narrow corridor stays active even if the player closes the laptop.
-            // Radius 3 keeps the next chunk entity-ticking even if we cross the
-            // boundary before the next refresh. Radius 2 only ticks the centre.
-            chunks.addRegionTicket(FLIGHT, here, 3, drone.getId());
-            ChunkPos ahead = projected(drone, velocity, LOOKAHEAD);
-            // Equal priority across the flight path. A single moving ticket starves
-            // the neighbouring columns which the client needs to compile terrain.
-            int dx = ahead.x - here.x, dz = ahead.z - here.z;
-            int span = Math.max(Math.abs(dx), Math.abs(dz));
-            if (span > 0) {
-                for (int i = -2; i <= 2; i++) {
-                    ChunkPos column = new ChunkPos(ahead.x + Math.round((float)i*dz/span),
-                            ahead.z - Math.round((float)i*dx/span));
-                    chunks.addRegionTicket(ROUTE, column, 3, drone.getId());
-                }
-            }
-            return;
+        boolean hornet = drone instanceof Hornet;
+        if (hornet) chunks.addRegionTicket(FLIGHT, here, 3, drone.getId());
+        int[] columns = new int[10];
+        int count = FlightPhysics.route(columns, drone.getX(), drone.getZ(), velocity.x, velocity.z,
+                hornet ? LOOKAHEAD : 0);
+        for (int i = 0; i < count * 2; i += 2) {
+            var column = new ChunkPos(columns[i], columns[i + 1]);
+            chunks.addRegionTicket(hornet ? ROUTE : FLIGHT, column, hornet ? 3 : 5, drone.getId());
         }
-        int dx = Mth.clamp((int) Math.round(velocity.x * 3), -3, 3);
-        int dz = Mth.clamp((int) Math.round(velocity.z * 3), -3, 3);
-        chunks.addRegionTicket(FLIGHT, new ChunkPos(here.x + dx, here.z + dz), 5, drone.getId());
     }
 
     private static ChunkPos projected(Drone drone, Vec3 velocity, int ticks) {
@@ -122,10 +113,11 @@ public final class DroneView {
         boolean hornet = radio.is(KvnMod.LAPTOP.get());
         var location = player.getPersistentData().getCompound(locationKey(mavic, hornet));
         var level = player.serverLevel();
-        if (!location.hasUUID("Id") || !radio.hasTag() || !radio.getTag().hasUUID("Drone")
+        var link = StackData.read(radio);
+        if (!location.hasUUID("Id") || !link.hasUUID("Drone")
                 || !location.getString("Level").equals(level.dimension().location().toString())) return false;
         UUID id = location.getUUID("Id");
-        if (!id.equals(radio.getTag().getUUID("Drone")) || level.getEntity(id) != null) return false;
+        if (!id.equals(link.getUUID("Drone")) || level.getEntity(id) != null) return false;
         ChunkPos pos = new ChunkPos(location.getLong("Chunk"));
         if (mavic && pos.getChessboardDistance(player.chunkPosition()) > Mavic.RANGE / 16 + 1) return false;
         if (hornet && pos.getChessboardDistance(player.chunkPosition()) > Hornet.RANGE / 16 + 1) return false;
@@ -156,8 +148,8 @@ public final class DroneView {
     }
 
     @SubscribeEvent
-    public static void tick(TickEvent.PlayerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+    public static void tick(PlayerTickEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
         ItemStack radio = VideoDevice.controls(player);
         Pending pending = WAITING.get(player);
         if (pending != null) reconnect(player, radio, pending);
@@ -188,9 +180,7 @@ public final class DroneView {
     }
 
     private boolean local(ServerPlayer player, ChunkPos pos) {
-        ChunkPos origin = player.chunkPosition();
-        return ChunkMap.isChunkInRange(pos.x, pos.z, origin.x, origin.z,
-                level.getServer().getPlayerList().getViewDistance());
+        return player.getChunkTrackingView().contains(pos);
     }
 
     private void update(ServerPlayer player) {
@@ -212,32 +202,31 @@ public final class DroneView {
         if (moved) {
             if (!RECEIVERS.containsKey(player) && drone.available(player)) remember(player, drone);
             center = next;
-            chunks.move(player);
         }
         // Forget the old edge before telling the client to move the extra cache window.
         sent.removeIf(pos -> {
             if (local(player, pos)) return true;
             if (pos.getChessboardDistance(next) <= radius) return false;
-            player.connection.send(new ClientboundForgetLevelChunkPacket(pos.x, pos.z));
+            player.connection.send(new ClientboundForgetLevelChunkPacket(pos));
             return true;
         });
         if (moved) FlightControl.window(player, center);
 
-        if (!moved && sent.size() == (radius * 2 + 1) * (radius * 2 + 1)) return;
-        // Only send completed chunks, nearest first. Never block the server on terrain generation.
-        int budget = 9;
-        for (int r = 0; r <= radius; r++) {
-            for (int x = -r; x <= r; x++) for (int z = -r; z <= r; z++) {
-                if (Math.max(Math.abs(x), Math.abs(z)) != r) continue;
-                ChunkPos pos = new ChunkPos(center.x + x, center.z + z);
-                if (local(player, pos) || sent.contains(pos)) continue;
-                var chunk = chunks.getChunkNow(pos.x, pos.z);
-                if (chunk == null || !chunk.isLightCorrect()) continue;
-                player.connection.send(new ClientboundLevelChunkWithLightPacket(chunk, chunks.getLightEngine(), null, null));
-                sent.add(pos);
-                if (--budget == 0) return;
-            }
+        int area = (radius * 2 + 1) * (radius * 2 + 1);
+        if (!moved && sent.size() == area) return;
+        // Only send completed chunks, nearest first. Never block on generation.
+        int budget = CHUNKS_PER_TICK;
+        for (int i = 0; i < area * 2; i += 2) {
+            ChunkPos pos = new ChunkPos(center.x + OFFSETS[i], center.z + OFFSETS[i + 1]);
+            if (local(player, pos) || sent.contains(pos)) continue;
+            var chunk = chunks.getChunkNow(pos.x, pos.z);
+            if (chunk == null || !chunk.isLightCorrect()) continue;
+            player.connection.send(new ClientboundLevelChunkWithLightPacket(chunk, chunks.getLightEngine(), null, null));
+            sent.add(pos);
+            if (--budget == 0) break;
         }
+        // Refresh entity pairing only after the client has received the terrain.
+        if (moved || budget < CHUNKS_PER_TICK) chunks.move(player);
     }
 
     // Keep vanilla tracking and its normal visibility checks, using the nearer viewpoint.
@@ -250,13 +239,11 @@ public final class DroneView {
                 ? remote : offset;
     }
 
-    public static void watchers(ChunkMap map, ChunkPos pos, List<ServerPlayer> extra) {
-        LINKS.forEach((player, link) -> {
-            if (link.level.getChunkSource().chunkMap == map && link.sent.contains(pos)) extra.add(player);
-        });
+    public static boolean tracks(ChunkMap map, ServerPlayer player, int x, int z) {
+        DroneView link = LINKS.get(player);
+        return link != null && link.level.getChunkSource().chunkMap == map
+                && link.sent.contains(new ChunkPos(x, z));
     }
-
-    public static boolean active() { return !LINKS.isEmpty(); }
 
     static boolean sees(ServerPlayer player, Vec3 pos) {
         DroneView link = LINKS.get(player);
@@ -277,7 +264,7 @@ public final class DroneView {
         if (ticket != null) chunks.removeRegionTicket(CAMERA, ticket, ticketRadius(), player.getId());
         if (player.level() != level || player.isRemoved()) return;
         for (ChunkPos pos : sent) if (!local(player, pos)) {
-            player.connection.send(new ClientboundForgetLevelChunkPacket(pos.x, pos.z));
+            player.connection.send(new ClientboundForgetLevelChunkPacket(pos));
         }
         FlightControl.window(player, null);
         chunks.move(player);

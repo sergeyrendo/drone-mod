@@ -1,6 +1,7 @@
 package dev.kvn.client;
 
 import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -10,13 +11,14 @@ import dev.kvn.Chuyka;
 import dev.kvn.Hornet;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
+import dev.kvn.StackData;
 import dev.kvn.Mavic;
 import dev.kvn.MavicCamera;
 import dev.kvn.Handheld;
 import dev.kvn.VideoDevice;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -26,22 +28,23 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraftforge.client.ForgeRenderTypes;
-import net.minecraftforge.event.TickEvent;
+import net.neoforged.neoforge.client.NeoForgeRenderTypes;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import org.lwjgl.opengl.GL30;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraftforge.client.event.RenderGuiEvent;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix3f;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class Display {
     private static volatile ChunkPos remoteCenter;
 
@@ -65,13 +68,25 @@ public final class Display {
     private static ClientLevel screenLevel;
     private static Drone screenCamera;
     private static long lastScreenFrame, lastCapture;
+    private static int rendererWidth, rendererHeight;
+    private static volatile Thread captureThread;
+
+    public static boolean capturing() {
+        return Thread.currentThread() == captureThread;
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (screenRenderer != null && screenLevel == mc.level && !mc.isPaused()) screenRenderer.tick();
+    }
 
     public static boolean cameraRenderer(LevelRenderer renderer) {
         return renderer == screenRenderer;
     }
 
-    public static boolean cameraDispatcher(ChunkRenderDispatcher dispatcher) {
-        return screenRenderer != null && screenRenderer.getChunkRenderDispatcher() == dispatcher;
+    public static boolean cameraDispatcher(SectionRenderDispatcher dispatcher) {
+        return screenRenderer != null && screenRenderer.getSectionRenderDispatcher() == dispatcher;
     }
 
     // ClientLevel only notifies the main renderer when terrain or lighting changes.
@@ -87,18 +102,39 @@ public final class Display {
         if (screenRenderer == null) return;
         screenRenderer.setLevel(null);
         screenRenderer.close();
+        // Vanilla only closes the post chains. The sky and cloud buffers
+        // normally live until game exit, but a feed can be opened repeatedly.
+        if (screenRenderer.starBuffer != null) screenRenderer.starBuffer.close();
+        if (screenRenderer.skyBuffer != null) screenRenderer.skyBuffer.close();
+        if (screenRenderer.darkBuffer != null) screenRenderer.darkBuffer.close();
+        if (screenRenderer.cloudBuffer != null) screenRenderer.cloudBuffer.close();
+        restoreDispatchers(Minecraft.getInstance());
         screenRenderer = null;
         screenLevel = null;
     }
 
+    private static void restoreDispatchers(Minecraft mc) {
+        var camera = mc.gameRenderer.getMainCamera();
+        if (mc.level == null || !camera.isInitialized()) return;
+        mc.getEntityRenderDispatcher().prepare(mc.level, camera, mc.crosshairPickEntity);
+        mc.getBlockEntityRenderDispatcher().prepare(mc.level, camera, mc.hitResult);
+    }
+
     private static LevelRenderer screenRenderer(Minecraft mc) {
         lastCapture = mc.level.getGameTime();
+        var main = mc.getMainRenderTarget();
         if (screenRenderer == null) {
+            rendererWidth = main.width;
+            rendererHeight = main.height;
             screenRenderer = new LevelRenderer(mc, mc.getEntityRenderDispatcher(),
                     mc.getBlockEntityRenderDispatcher(), mc.renderBuffers());
             screenRenderer.onResourceManagerReload(mc.getResourceManager());
             screenLevel = mc.level;
             screenRenderer.setLevel(screenLevel);
+        } else if (rendererWidth != main.width || rendererHeight != main.height) {
+            rendererWidth = main.width;
+            rendererHeight = main.height;
+            screenRenderer.resize(rendererWidth, rendererHeight);
         }
         return screenRenderer;
     }
@@ -106,7 +142,9 @@ public final class Display {
     private static long lastSession, lastFrameTime;
 
     private static final class DroneCamera extends Camera {
-        void mount(Drone drone, float partial) {
+        private final float[] angles = new float[4];
+
+        float mount(Drone drone, float partial, float zoom) {
             // Only the FPV model should be visible in its own camera.
             setup(drone.level(), drone, !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
             var attitude = drone.orientation(partial);
@@ -120,16 +158,22 @@ public final class Display {
                 Vector3f offset = attitude.transform(new Vector3f(0.04f, 0.32f, 0.72f)).mul(Drone.SCALE);
                 setPosition(drone.getPosition(partial).add(offset.x, 0.5 * Drone.SCALE + offset.y, offset.z));
             }
-            Vector3f forward = attitude.transform(new Vector3f(0, 0, 1));
-            setRotation((float) Math.toDegrees(Math.atan2(-forward.x, forward.z)),
-                    (float) Math.toDegrees(Math.atan2(-forward.y, Math.hypot(forward.x, forward.z))));
-            rotation().set(attitude).rotateY((float) Math.PI);
+            NativeClient.lens(attitude.x, attitude.y, attitude.z, attitude.w, zoom, angles);
+            // Use the full NeoForge rotation so the look, left and up vectors agree
+            // with the view matrix even while the aircraft is banked.
+            setRotation(angles[0], angles[1], angles[2]);
+            return angles[3];
         }
     }
 
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         releaseScreen();
+        if (target != null) {
+            Minecraft.getInstance().getTextureManager().release(LCD);
+            target.destroyBuffers();
+            target = null;
+        }
         ChuykaModel.reset();
         remoteCenter = null;
         CAMERA.reset();
@@ -149,9 +193,12 @@ public final class Display {
         if (hand.is(KvnMod.LAPTOP.get())) return ItemStack.EMPTY;
         if (FlightControl.powered(goggles) && FlightControl.previewHand(hand, goggles)) return goggles;
         if (Handheld.isRadio(hand)) {
-            if (FlightControl.powered(hand) && hand.is(KvnMod.CONTROLLER.get())
-                    && goggles.hasTag() && goggles.getTag().hasUUID("Drone")
-                    && hand.getTag().hasUUID("Drone") && hand.getTag().getUUID("Drone").equals(goggles.getTag().getUUID("Drone"))) return hand;
+            if (FlightControl.powered(hand) && hand.is(KvnMod.CONTROLLER.get())) {
+                var radioLink = StackData.read(hand);
+                var paired = StackData.read(goggles);
+                if (radioLink.hasUUID("Drone") && paired.hasUUID("Drone")
+                        && radioLink.getUUID("Drone").equals(paired.getUUID("Drone"))) return hand;
+            }
             Drone drone = FlightControl.find(mc.player.level(), hand);
             if (drone != null && FlightControl.paired(goggles, drone)) return hand;
         }
@@ -163,12 +210,11 @@ public final class Display {
         Minecraft mc = Minecraft.getInstance();
         ItemStack source = receiver(mc);
         if (source.isEmpty()) return;
-        renderFeed(mc, source, event.getPartialTick(), event.getGuiGraphics(), false);
+        renderFeed(mc, source, event.getPartialTick().getGameTimeDeltaPartialTick(false), event.getGuiGraphics(), false);
     }
 
     @SubscribeEvent
-    public static void updateRadio(TickEvent.RenderTickEvent event) {
-        if (event.phase != TickEvent.Phase.START) return;
+    public static void updateRadio(RenderFrameEvent.Pre event) {
         var mc = Minecraft.getInstance();
         if (mc.isPaused()) return;
         if (screenLevel != null && (screenLevel != mc.level || mc.getOverlay() != null
@@ -185,7 +231,7 @@ public final class Display {
                 ensureTarget(ChuykaModel.W, ChuykaModel.H);
                 try {
                     screenCamera = ChuykaModel.camera(mc);
-                    renderFeed(mc, stack, event.renderTickTime, new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
+                    renderFeed(mc, stack, event.getPartialTick().getGameTimeDeltaPartialTick(false), new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
                 } finally {
                     screenCamera = null;
                 }
@@ -198,7 +244,7 @@ public final class Display {
             stack = VideoDevice.nearby(mc.player);
             if (stack.isEmpty()) return;
             long tick = mc.level.getGameTime();
-            if (tick == lastScreenFrame && stack.getTag().getUUID("Drone").equals(lastFeed)
+            if (tick == lastScreenFrame && StackData.read(stack).getUUID("Drone").equals(lastFeed)
                     && target != null && target.width == HornetHud.W) {
                 radio = stack;
                 return;
@@ -209,7 +255,7 @@ public final class Display {
         if (stack.is(KvnMod.LAPTOP.get())) ensureTarget(HornetHud.W, HornetHud.H);
         else ensureTarget(MavicInstruments.W, stack.is(KvnMod.RC_PRO.get()) ? MavicInstruments.H : 484);
         // Keep the LCD out of the camera pass, even when the pilot is in view.
-        renderFeed(mc, stack, event.renderTickTime, new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
+        renderFeed(mc, stack, event.getPartialTick().getGameTimeDeltaPartialTick(false), new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
         radio = stack;
     }
 
@@ -236,7 +282,7 @@ public final class Display {
     }
 
     static void drawMonitor(PoseStack pose, MultiBufferSource buffers) {
-        var v = buffers.getBuffer(ForgeRenderTypes.getUnlitTranslucent(LCD));
+        var v = buffers.getBuffer(NeoForgeRenderTypes.getUnlitTranslucent(LCD));
         float x = 13.14f / 16, bottom = 5.34f / 16, top = 20.06f / 16;
         pose.pushPose();
         pose.translate(0,0,0.74 / 16 - 0.599);
@@ -248,7 +294,7 @@ public final class Display {
     }
 
     static void drawRadio(PoseStack pose, MultiBufferSource buffers) {
-        VertexConsumer v = buffers.getBuffer(ForgeRenderTypes.getUnlitTranslucent(LCD));
+        VertexConsumer v = buffers.getBuffer(NeoForgeRenderTypes.getUnlitTranslucent(LCD));
         if (radio.getItem() instanceof Chuyka) {
             // Both Blockbench variants have the same 4:3 window, centred at y = 2.035.
             float x = 1.84f / 16, bottom = (0.655f - 8) / 16, top = (3.415f - 8) / 16;
@@ -292,21 +338,21 @@ public final class Display {
     }
 
     private static void vertex(VertexConsumer v, PoseStack pose, float x, float y, float u, float t) {
-        v.vertex(pose.last().pose(), x, y, 0.599f).color(255, 255, 255, 255).uv(u, t)
-                .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
-                .normal(pose.last().normal(), 0, 0, 1).endVertex();
+        v.addVertex(pose.last().pose(), x, y, 0.599f).setColor(255, 255, 255, 255).setUv(u, t)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT)
+                .setNormal(pose.last(), 0, 0, 1);
     }
 
     private static void renderFeed(Minecraft mc, ItemStack source, float partial, GuiGraphics gui, boolean lcd) {
         boolean scanning = source.getItem() instanceof Chuyka;
         Drone drone = scanning ? screenCamera : FlightControl.find(mc.level, source);
-        int ticks = scanning ? 0 : (int) (mc.level.getGameTime() - source.getTag().getLong("PoweredAt"));
-        int screen = scanning ? 0 : source.getTag().getInt("Screen");
+        var link = StackData.read(source);
+        int ticks = scanning ? 0 : (int) (mc.level.getGameTime() - link.getLong("PoweredAt"));
+        int screen = scanning ? 0 : link.getInt("Screen");
         boolean mavic = drone instanceof Mavic;
         boolean thermal = !scanning && (mavic || drone instanceof Hornet) && screen == 0 && DroneInput.thermal();
         gui.flush();
         var main = mc.getMainRenderTarget();
-        var link = source.getTag();
         boolean lost = FlightControl.lost(source);
         // The entity removal packet can arrive before the item tag reporting the crash.
         // Never paint a placeholder over the last good frame during that gap.
@@ -329,9 +375,14 @@ public final class Display {
         int height = lcd ? target.height : gui.guiHeight();
         var view = RenderSystem.getModelViewStack();
         var previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
-        var previousRotation = new Matrix3f(RenderSystem.getInverseViewRotationMatrix());
-        view.pushPose();
-        view.setIdentity();
+        var previousSorting = RenderSystem.getVertexSorting();
+        var previousShader = RenderSystem.getShader();
+        var previousColor = RenderSystem.getShaderColor().clone();
+        int diffuse = RenderSystem.getShaderTexture(0);
+        int overlay = RenderSystem.getShaderTexture(1);
+        int lightmap = RenderSystem.getShaderTexture(2);
+        view.pushMatrix();
+        view.identity();
         RenderSystem.applyModelViewMatrix();
         try {
             if (!scanning || drone != null) {
@@ -402,39 +453,44 @@ public final class Display {
         } finally {
             RenderSystem.colorMask(true, true, true, true);
             RenderSystem.enableDepthTest();
-            view.popPose();
+            view.popMatrix();
             RenderSystem.applyModelViewMatrix();
-            RenderSystem.setInverseViewRotationMatrix(previousRotation);
-            RenderSystem.setProjectionMatrix(previousProjection, lcd ? VertexSorting.DISTANCE_TO_ORIGIN : VertexSorting.ORTHOGRAPHIC_Z);
-            RenderSystem.setShaderColor(1, 1, 1, 1);
+            RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
+            RenderSystem.setShader(() -> previousShader);
+            RenderSystem.setShaderColor(previousColor[0], previousColor[1], previousColor[2], previousColor[3]);
+            RenderSystem.setShaderTexture(0, diffuse);
+            RenderSystem.setShaderTexture(1, overlay);
+            RenderSystem.setShaderTexture(2, lightmap);
+            RenderSystem.defaultBlendFunc();
+            Lighting.setupFor3DItems();
             main.bindWrite(true);
             RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         }
     }
 
     private static int capture(Minecraft mc, Drone drone, float partial, float aspect, boolean thermal) {
-        CAMERA.mount(drone, partial);
-        PoseStack view = new PoseStack();
-        view.mulPose(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
         boolean optics = drone instanceof Mavic || drone instanceof Hornet;
-        float fov = optics ? (float) (2 * Math.atan(Math.tan(Math.toRadians(35)) / DroneInput.zoom()))
-                : (float) Math.toRadians(64);
+        float fov = CAMERA.mount(drone, partial, optics ? DroneInput.zoom() : 0);
+        Matrix4f view = new Matrix4f().rotation(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
         if (drone instanceof Hornet) HornetHud.setFov(fov);
         Matrix4f projection = new Matrix4f().perspective(fov,
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
                 optics ? 0.04f : 0.29f * Drone.SCALE, Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
-        RenderSystem.setInverseViewRotationMatrix(new Matrix3f(view.last().normal()).invert());
-        LevelRenderer renderer = screenRenderer(mc);
-        renderer.prepareCullFrustum(view, CAMERA.getPosition(), projection);
         mc.getProfiler().push("kvn_camera");
-        if (thermal) ThermalMask.begin();
+        double previousViewScale = Entity.getViewScale();
+        captureThread = Thread.currentThread();
         try {
-            renderer.renderLevel(view, partial, System.nanoTime(), false, CAMERA, mc.gameRenderer,
-                    mc.gameRenderer.lightTexture(), projection);
-            return thermal ? ThermalMask.draw(mc, partial, projection) : 0;
+            LevelRenderer renderer = screenRenderer(mc);
+            renderer.prepareCullFrustum(CAMERA.getPosition(), view, projection);
+            if (thermal) ThermalMask.begin();
+            renderer.renderLevel(mc.getTimer(), false, CAMERA, mc.gameRenderer, mc.gameRenderer.lightTexture(), view, projection);
+            return thermal ? ThermalMask.draw(mc, partial, view, projection) : 0;
         } finally {
+            captureThread = null;
+            Entity.setViewScale(previousViewScale);
+            restoreDispatchers(mc);
             if (thermal) ThermalMask.end();
             mc.getProfiler().pop();
         }

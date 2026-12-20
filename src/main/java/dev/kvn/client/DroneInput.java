@@ -4,6 +4,7 @@ import dev.kvn.Drone;
 import dev.kvn.Chuyka;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
+import dev.kvn.StackData;
 import dev.kvn.Handheld;
 import dev.kvn.Hornet;
 import dev.kvn.VideoDevice;
@@ -19,26 +20,27 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.core.Direction;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.MovementInputUpdateEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class DroneInput {
     private static boolean pressed;
     private static DroneInput active;
 
     private final Drone drone;
     private final float pilotYaw, pilotPitch;
-    private float pitchDelta, rollDelta;
+    private static final int PITCH = 0, ROLL = 1, CURSOR_X = 2, CURSOR_Y = 3;
+    private final float[] look = new float[4];
     private boolean drop, attackHeld;
     private boolean thermal;
     private float zoom = 1;
-    private float cursorX, cursorY;
     static final KeyMapping THERMAL = new KeyMapping("key.kvn.thermal", GLFW.GLFW_KEY_V, "key.categories.kvn");
 
     static boolean thermal() {
@@ -49,21 +51,21 @@ public final class DroneInput {
         return active == null ? 1 : active.zoom;
     }
 
-    static float cursorX() { return active == null ? 0 : active.cursorX; }
-    static float cursorY() { return active == null ? 0 : active.cursorY; }
+    static float cursorX() { return active == null ? 0 : active.look[CURSOR_X]; }
+    static float cursorY() { return active == null ? 0 : active.look[CURSOR_Y]; }
 
     private boolean optics() { return drone instanceof Mavic || drone instanceof Hornet; }
 
     @SubscribeEvent
     public static void wheel(InputEvent.MouseScrollingEvent event) {
-        if (ChuykaModel.canTune() && event.getScrollDelta() != 0) {
+        if (ChuykaModel.canTune() && event.getScrollDeltaY() != 0) {
             event.setCanceled(true);
-            FlightControl.tune(event.getScrollDelta() > 0 ? Chuyka.Tuning.NEXT : Chuyka.Tuning.PREVIOUS);
+            FlightControl.tune(event.getScrollDeltaY() > 0 ? Chuyka.Tuning.NEXT : Chuyka.Tuning.PREVIOUS);
             return;
         }
         if (active == null || !active.optics() || !active.live(Minecraft.getInstance())) return;
         event.setCanceled(true);
-        active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDelta() * 0.5f, 1, 8);
+        active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDeltaY() * 0.5f, 1, 8);
     }
 
     private DroneInput(LocalPlayer player, Drone drone) {
@@ -142,13 +144,9 @@ public final class DroneInput {
         }
         if (active == null || active.drone != drone) {
             active = new DroneInput(player, drone);
-        } else if (active.live(mc) && drone instanceof Hornet) {
-            // Screen coordinates stay independent of the pilot's orientation and optical zoom.
-            active.cursorX = Mth.clamp(active.cursorX + (player.getYRot()-active.pilotYaw) / 58f, -0.97f, 0.97f);
-            active.cursorY = Mth.clamp(active.cursorY + (player.getXRot()-active.pilotPitch) / 35f, -0.95f, 0.93f);
         } else if (active.live(mc)) {
-            active.rollDelta += (player.getYRot() - active.pilotYaw) / active.zoom;
-            active.pitchDelta += (active.pilotPitch - player.getXRot()) / active.zoom;
+            NativeClient.routeLook(active.look, player.getYRot() - active.pilotYaw, player.getXRot() - active.pilotPitch,
+                    active.zoom, drone instanceof Hornet);
         }
         player.setYRot(active.pilotYaw);
         player.yRotO = active.pilotYaw;
@@ -157,20 +155,24 @@ public final class DroneInput {
     }
 
     private boolean live(Minecraft mc) {
-        return mc.screen == null && mc.player != null && (optics() || (mc.player.getMainHandItem().hasTag()
-                && mc.player.getMainHandItem().getTag().getInt("Screen") == 0));
+        return mc.screen == null && mc.player != null && (optics() || (StackData.has(mc.player.getMainHandItem())
+                && StackData.read(mc.player.getMainHandItem()).getInt("Screen") == 0));
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void frame(TickEvent.RenderTickEvent event) {
-        if (event.phase == TickEvent.Phase.START) routeLook(Minecraft.getInstance());
+    public static void frame(RenderFrameEvent.Pre event) {
+        routeLook(Minecraft.getInstance());
     }
 
     @SubscribeEvent
-    public static void tick(TickEvent.ClientTickEvent event) {
+    public static void beforeTick(ClientTickEvent.Pre event) {
+        routeLook(Minecraft.getInstance());
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         routeLook(mc);
-        if (event.phase != TickEvent.Phase.END) return;
         ChuykaModel.tick(mc);
         if (!mc.options.keyUse.isDown()) pressed = false;
         while (THERMAL.consumeClick()) {
@@ -183,10 +185,10 @@ public final class DroneInput {
         new FlightControl.Keys(false, false,
                 live ? axis(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0,
                 live ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0,
-                live ? active.pitchDelta : 0, live ? active.rollDelta : 0,
+                live ? active.look[PITCH] : 0, live ? active.look[ROLL] : 0,
                 live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && active.drop).send();
         active.drop = false;
-        active.pitchDelta = active.rollDelta = 0;
+        active.look[PITCH] = active.look[ROLL] = 0;
     }
 
     private static int axis(boolean positive, boolean negative) {

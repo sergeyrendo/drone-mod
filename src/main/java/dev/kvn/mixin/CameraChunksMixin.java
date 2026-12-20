@@ -24,12 +24,12 @@ abstract class CameraChunksMixin {
         return length + KVN_SIDE * KVN_SIDE;
     }
 
-    @Inject(method = {"inRange", "m_104500_"}, at = @At("RETURN"), cancellable = true)
+    @Inject(method = "inRange", at = @At("RETURN"), cancellable = true)
     private void kvn$inRange(int x, int z, CallbackInfoReturnable<Boolean> result) {
         if (!result.getReturnValueZ() && Display.remoteChunk(x, z)) result.setReturnValue(true);
     }
 
-    @Inject(method = {"getIndex", "m_104481_"}, at = @At("HEAD"), cancellable = true)
+    @Inject(method = "getIndex", at = @At("HEAD"), cancellable = true)
     private void kvn$index(int x, int z, CallbackInfoReturnable<Integer> result) {
         var storage = (ClientChunkCache.Storage) (Object) this;
         if (Math.abs(x - storage.viewCenterX) > storage.chunkRadius || Math.abs(z - storage.viewCenterZ) > storage.chunkRadius) {

@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.util.Mth;
@@ -26,14 +27,14 @@ import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.client.event.ModelEvent;
-import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
-import net.minecraftforge.client.event.RenderHandEvent;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.ModelEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -43,27 +44,27 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ChipaModel implements IClientItemExtensions {
     public static final ChipaModel INSTANCE = new ChipaModel();
     private static final ResourceLocation ANIMATION = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "animations/chipa.json");
-    private static final ResourceLocation WRAP = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "chipa/wrap");
+    private static final ModelResourceLocation WRAP = ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "chipa/wrap"));
     private static final int BODY = 0, CASSETTE = 1;
     private static Bone[] bones;
     private static BakedModel cached;
     private static final List<List<BakedQuad>> parts = new ArrayList<>();
-    private static final HumanoidModel.ArmPose HOLD = HumanoidModel.ArmPose.create("KVN_CHIPA", true,
-            (model, entity, arm) -> {
-                if (!(entity instanceof Player player) || bones == null) return;
-                float side = arm == HumanoidArm.RIGHT ? 1 : -1;
-                var frame = new Frame(player, Minecraft.getInstance().getFrameTime(), false,
-                        model.head.yRot * side, model.head.xRot);
-                Grip.reach(model, model.rightArm, side > 0 ? frame.grip : frame.support, side, 1);
-                Grip.reach(model, model.leftArm, side > 0 ? frame.support : frame.grip, side, -1);
-            });
+
+    static void poseArms(HumanoidModel<?> model, LivingEntity entity, HumanoidArm arm) {
+        if (!(entity instanceof Player player) || bones == null) return;
+        float side = arm == HumanoidArm.RIGHT ? 1 : -1;
+        var frame = new Frame(player, Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false), false,
+                model.head.yRot * side, model.head.xRot);
+        Grip.reach(model, model.rightArm, side > 0 ? frame.grip : frame.support, side, 1);
+        Grip.reach(model, model.leftArm, side > 0 ? frame.support : frame.grip, side, -1);
+    }
 
     @Override public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
-        return hand == InteractionHand.MAIN_HAND ? HOLD : null;
+        return hand == InteractionHand.MAIN_HAND ? ArmPoses.CHIPA.getValue() : null;
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {

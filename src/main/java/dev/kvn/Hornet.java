@@ -28,9 +28,6 @@ public final class Hornet extends Drone {
     public static final int RANGE = 15_000;
     public static final int START_TICKS = 24;
     public static final double PIVOT = 6.02 / 16;
-    private static final float GLIDE_PITCH = 4;
-    private static final double GLIDE_SPEED = 0.35;
-    private static final float MAX_TURN = 0.9f, MAX_PITCH_RATE = 0.8f; // degrees per tick
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Vector3f> OFFSET =
@@ -45,11 +42,11 @@ public final class Hornet extends Drone {
         super(type, level);
     }
 
-    @Override protected void defineSynchedData() {
-        super.defineSynchedData();
-        entityData.define(LOCK, Optional.empty());
-        entityData.define(OFFSET, new Vector3f());
-        entityData.define(START, 0L);
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(LOCK, Optional.empty());
+        builder.define(OFFSET, new Vector3f());
+        builder.define(START, 0L);
     }
 
     void mount(ServerPlayer player, Launcher frame) {
@@ -144,39 +141,6 @@ public final class Hornet extends Drone {
                 .rotateX(getXRot() * Mth.DEG_TO_RAD).rotateZ(bank * Mth.DEG_TO_RAD));
     }
 
-    private static float slew(float current, float error, float limit) {
-        // Ease in on a new click and ease out as the heading converges.
-        float desired = Mth.clamp(error * 0.11f, -limit, limit);
-        return Mth.approach(current, desired, 0.09f);
-    }
-
-    private double guide(double cruise) {
-        Vec3 point = waypoint();
-        float yawError = 0;
-        float pitch = 0;
-        if (point != null) {
-            Vec3 delta = point.subtract(position().add(0, PIVOT, 0));
-            if (delta.lengthSqr() < 0.25 || delta.dot(getLookAngle()) <= 0) {
-                entityData.set(LOCK, Optional.empty());
-            } else {
-                float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
-                yawError = Mth.wrapDegrees(yaw - getYRot());
-                pitch = (float) Math.toDegrees(Math.atan2(-delta.y, delta.horizontalDistance()));
-                // Allow time to turn toward a nearby point without changing the throttle setting.
-                double ticks = Math.max(Math.abs(yawError) / MAX_TURN, Math.abs(pitch-getXRot()) / MAX_PITCH_RATE);
-                if (ticks > 1) cruise = Math.min(cruise, Math.max(GLIDE_SPEED, delta.length() / (2 * ticks)));
-            }
-        }
-        // With the motor off, retain lateral steering but settle into a shallow descent.
-        if (power() == 0) pitch = GLIDE_PITCH;
-        turnRate = slew(turnRate, yawError, MAX_TURN);
-        pitchRate = slew(pitchRate, pitch - getXRot(), point == null ? 0.65f : MAX_PITCH_RATE);
-        setYRot(getYRot() + turnRate);
-        setXRot(Mth.clamp(getXRot() + pitchRate, -89, 89));
-        bank = Mth.lerp(0.10f, bank, turnRate * 12);
-        return cruise;
-    }
-
     @Override public void tick() {
         super.tick();
         // A banking wing or a diving nose can extend above/below the nominal
@@ -196,21 +160,22 @@ public final class Hornet extends Drone {
         if (age < 0) return Vec3.ZERO;
         if (age == 0) level().playSound(null, blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH,
                 SoundSource.NEUTRAL, 1, 0.65f);
-        double desired = 1.05;
-        double response = 0.17;
-        if (age >= 7) {
-            double cruise = GLIDE_SPEED + power() * 0.0185;
-            desired = guide(cruise);
-            if (power() == 0) response = 0.055;
-            else if (desired < cruise) response = 0.14;
-        }
-        if (getY() > level().getMaxBuildHeight() - 3 && getXRot() < 0) {
-            setXRot(0);
-            pitchRate = 0;
-        }
+        var point = waypoint();
+        var delta = point == null ? Vec3.ZERO : point.subtract(position().add(0, PIVOT, 0));
+        var step = new double[7];
+        FlightPhysics.hornet(new double[]{
+                velocity.length(), age, power(), getYRot(), getXRot(), bank, turnRate, pitchRate,
+                point == null ? 0 : 1, delta.x, delta.y, delta.z, delta.dot(getLookAngle()),
+                getY() > level().getMaxBuildHeight() - 3 ? 1 : 0
+        }, step);
+        setYRot((float) step[1]);
+        setXRot((float) step[2]);
+        bank = (float) step[3];
+        turnRate = (float) step[4];
+        pitchRate = (float) step[5];
+        if (step[6] != 0) entityData.set(LOCK, Optional.empty());
         updateRotation();
-        double speed = Mth.lerp(response, velocity.length(), desired);
-        return getLookAngle().scale(speed);
+        return getLookAngle().scale(step[0]);
     }
 
     @Override protected Vec3 spinOut(Vec3 velocity) {

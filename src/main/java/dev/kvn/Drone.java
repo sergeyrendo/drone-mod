@@ -4,8 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -27,7 +25,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.network.NetworkHooks;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -36,9 +33,6 @@ import java.util.UUID;
 
 public class Drone extends Entity {
     private static final double IMPACT_SPEED = 0.50; // blocks per tick
-    private static final double GRAVITY = 0.075;
-    private static final float MASS = 1.5f;
-    private static final float MOTOR_RESPONSE = 0.18f;
     private UUID owner;
     private ServerPlayer pilot;
     public static final float SCALE = 2f / 3f;
@@ -58,7 +52,8 @@ public class Drone extends Entity {
     private static final EntityDataAccessor<Integer> WINDING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     public static final int JAM_DEGREES = 720;
     private float cableYaw, cablePitch, cableRoll;
-    private float rotorAngle, rotorStep, rotorPower;
+    // Phase and interpolation step on the client, phase and motor power on the server.
+    private final float[] rotorState = new float[2];
     private int lastShotId, lastShotTick = -1;
     protected int lastInput;
     private Vec3 target;
@@ -178,20 +173,22 @@ public class Drone extends Entity {
         }
         entityData.set(NETTED, true);
         resetInput();
-        motorPower = rotorPower = 0;
+        motorPower = rotorState[1] = 0;
         entityData.set(POWER, 0);
-        // An off-centre strike twists the frame. The trailing mesh pulls above its centre of mass.
-        var centre = new Airframe(this, 1).bounds().getCenter();
-        Vec3 arm = impact.subtract(centre).add(0, 0.18, 0);
-        Vec3 torque = arm.cross(incoming.subtract(getDeltaMovement()));
-        netSpin = torque.scale(0.32 / Math.max(0.32, torque.length()));
-        Vec3 drift = getDeltaMovement().scale(0.24).add(incoming.scale(0.18));
-        setDeltaMovement(drift.scale(0.42 / Math.max(0.42, drift.length())));
+        Vec3 arm = impact.subtract(new Airframe(this, 1).bounds().getCenter());
+        Vec3 v = getDeltaMovement();
+        var result = new double[6];
+        FlightPhysics.catchNet(new double[]{
+                v.x, v.y, v.z, incoming.x, incoming.y, incoming.z, arm.x, arm.y, arm.z
+        }, result);
+        netSpin = FlightPhysics.spin(result);
+        setDeltaMovement(FlightPhysics.velocity(result));
         hasImpulse = true;
     }
 
     private Vec3 tumble() {
         Vec3 motion = getDeltaMovement();
+        boolean blocked = false;
         if (netSpin.lengthSqr() > 1e-6) {
             Quaternionf old = entityData.get(ROTATION);
             float angle = (float)netSpin.length();
@@ -199,7 +196,6 @@ public class Drone extends Entity {
             entityData.set(ROTATION, rotation);
             // Reject a turn that would drive a rotor or wing through a solid block.
             var hull = new Airframe(this, 1);
-            boolean blocked = false;
             outer: for (var shape : level().getBlockCollisions(this, hull.bounds())) {
                 for (var block : shape.toAabbs()) for (var part : hull.boxes()) {
                     if (part.part != OrientedBox.Part.SOCKET && part.intersects(block)) {
@@ -209,38 +205,38 @@ public class Drone extends Entity {
                 }
             }
             if (blocked) entityData.set(ROTATION, old);
-            netSpin = netSpin.scale(blocked ? -0.32 : onGround() ? 0.48 : 0.965);
         }
-        if (onGround() && motion.horizontalDistanceSqr() < 0.0001) motion = Vec3.ZERO;
-        return motion.multiply(onGround() ? 0.48 : 0.88, 0.955, onGround() ? 0.48 : 0.88)
-                .add(0, -0.065, 0);
+        var result = new double[6];
+        FlightPhysics.tumble(new double[]{
+                motion.x, motion.y, motion.z, netSpin.x, netSpin.y, netSpin.z,
+                onGround() ? 1 : 0, blocked ? 1 : 0
+        }, result);
+        netSpin = FlightPhysics.spin(result);
+        return FlightPhysics.velocity(result);
     }
 
     private void rebound(Vec3 velocity, boolean xHit, boolean zHit) {
-        if (horizontalCollision) netSpin = netSpin.scale(-0.45);
-        if (!onGround() || velocity.y > -0.24) return;
-        double bounce = -velocity.y * 0.25;
-        setDeltaMovement(xHit ? 0 : velocity.x * 0.55, bounce, zHit ? 0 : velocity.z * 0.55);
+        var result = new double[6];
+        FlightPhysics.rebound(new double[]{
+                velocity.x, velocity.y, velocity.z, netSpin.x, netSpin.y, netSpin.z,
+                onGround() ? 1 : 0, xHit ? 1 : 0, zHit ? 1 : 0
+        }, result);
+        netSpin = FlightPhysics.spin(result);
+        if (result[1] == 0) return;
+        setDeltaMovement(FlightPhysics.velocity(result));
         setOnGround(false);
-        netSpin = netSpin.scale(-0.42).add(-velocity.z * 0.3, 0, velocity.x * 0.3);
         level().playSound(null, blockPosition(), SoundEvents.WOOL_FALL, SoundSource.NEUTRAL, 0.8f, 0.7f);
     }
 
-    // Count actual signed frame rotations, including rolls beyond 360 degrees.
-    // Turning back unwinds the same axis. Tilting the camera alone cannot wind the fibre.
-    private void windCable(float yaw, float pitch, float roll) {
+    private void windCable(double[] step) {
         if (cableAnchor().isEmpty()) return;
-        cableYaw += yaw;
-        cablePitch += pitch;
-        cableRoll += roll;
-        float twist = Math.abs(cableYaw) > Math.abs(cablePitch) ? cableYaw : cablePitch;
-        if (Math.abs(cableRoll) > Math.abs(twist)) twist = cableRoll;
-        // Replicate in five-degree steps. Preserve the full precision for the next tick.
-        int angle = Mth.clamp((int)(twist / 5) * 5, -JAM_DEGREES, JAM_DEGREES);
-        entityData.set(WINDING, angle);
+        cableYaw = (float) step[12];
+        cablePitch = (float) step[13];
+        cableRoll = (float) step[14];
+        entityData.set(WINDING, Mth.clamp((int) step[15], -JAM_DEGREES, JAM_DEGREES));
         if (tangled()) {
             stall(cableRotor());
-            rotorPower = 0;
+            rotorState[1] = 0;
             level().playSound(null, blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE, SoundSource.NEUTRAL, 1, 0.55f);
         }
     }
@@ -264,7 +260,7 @@ public class Drone extends Entity {
             lastShotId = shot.getId();
             lastShotTick = tickCount;
         } else if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() instanceof Player player) {
-            Vec3 end = player.pick(player.getEntityReach(), 1, false).getLocation();
+            Vec3 end = player.pick(player.entityInteractionRange(), 1, false).getLocation();
             hit = new Airframe(this, 1).pick(this, player.getEyePosition(), end);
             if (hit == null) return false;
         } else return false;
@@ -302,10 +298,6 @@ public class Drone extends Entity {
     }
 
     protected Vec3 spinOut(Vec3 velocity) {
-        if (onGround() && velocity.y <= 0) {
-            levelFrame();
-            return new Vec3(0, -GRAVITY, 0);
-        }
         // Opposite corners balance the bank. Adjacent losses pull toward their common side.
         int x = 0, z = 0, spin = 0;
         for (int i = 0; i < 4; i++) {
@@ -315,24 +307,20 @@ public class Drone extends Entity {
             z += rotor.z() > 0 ? 1 : -1;
             spin += rotor.sign();
         }
-        boolean mavic = this instanceof Mavic;
-        yawRate = mavic ? Mth.lerp(0.13f, yawRate, 12f * Integer.signum(spin)) : 0;
+        var q = entityData.get(ROTATION);
+        var step = new double[8];
+        FlightPhysics.damaged(new double[]{
+                velocity.x, velocity.y, velocity.z, q.x, q.y, q.z, q.w, getYRot(), yawRate,
+                x, z, spin, this instanceof Mavic ? 1 : 0, onGround() ? 1 : 0
+        }, step);
+        yawRate = (float) step[7];
         setYRot(getYRot() + yawRate);
-        Vec3 side = new Vec3(x, 0, z).normalize();
-        float heading = -getYRot() * Mth.DEG_TO_RAD;
-        Quaternionf bank = new Quaternionf().rotationY(heading);
-        if (x != 0 || z != 0) {
-            bank.rotateAxis(mavic ? 0.76f : 1.12f, (float) side.z, 0, (float) -side.x);
-        }
-        entityData.set(ROTATION, new Quaternionf(entityData.get(ROTATION))
-                .rotateLocalY(-yawRate * Mth.DEG_TO_RAD).slerp(bank, 0.18f).normalize());
-        Vec3 drift = side.yRot(heading).scale(mavic ? 0.053 : 0.029);
-        return velocity.add(drift).add(0, mavic ? -GRAVITY : -GRAVITY * MASS, 0)
-                .multiply(0.965, 0.956, 0.965);
+        entityData.set(ROTATION, FlightPhysics.rotation(step));
+        return FlightPhysics.velocity(step);
     }
 
     public float rotorAngle(float partial) {
-        return level().isClientSide ? rotorAngle + rotorStep * partial : entityData.get(ROTOR);
+        return level().isClientSide ? rotorState[0] + rotorState[1] * partial : entityData.get(ROTOR);
     }
 
     public float noseAngle() {
@@ -340,38 +328,8 @@ public class Drone extends Entity {
         return (float) Math.toDegrees(Math.asin(Mth.clamp(-vertical, -1f, 1f)));
     }
 
-    private Vec3 fly(Vec3 velocity) {
-        if (tickCount - lastInput > 6) resetInput();
-        entityData.set(POWER, Mth.clamp(power() + powerChange, 0, 100));
-        motorPower += (power() - motorPower) * MOTOR_RESPONSE / MASS;
-        yawRate += (turn * 3f - yawRate) * 0.20f / MASS;
-        float heading = yawRate;
-        // Consume part of the pending mouse movement each tick, preserving total travel.
-        float pitchStep = Mth.clamp(pitchDelta * 0.28f / MASS, -14f / MASS, 14f / MASS);
-        float rollStep = Mth.clamp(rollDelta * 0.28f / MASS, -14f / MASS, 14f / MASS);
-        setYRot(getYRot() + heading);
-        // World heading, then body-local pitch and roll. Never decompose into Euler angles.
-        Quaternionf rotation = new Quaternionf(entityData.get(ROTATION))
-                .rotateLocalY(-heading * Mth.DEG_TO_RAD)
-                .rotateX(pitchStep * Mth.DEG_TO_RAD)
-                .rotateZ(rollStep * Mth.DEG_TO_RAD).normalize();
-        pitchDelta -= pitchStep;
-        rollDelta -= rollStep;
-        entityData.set(ROTATION, rotation);
-        windCable(heading, pitchStep, rollStep);
-        if (tangled()) return getDeltaMovement();
-        Vector3f thrust = rotation.transform(new Vector3f(0, 1, 0));
-        // Hover at half throttle. A heavy airframe has less excess lift above hover.
-        double force = GRAVITY * (motorPower <= 50 ? motorPower / 50.0 : 1 + (motorPower - 50) / (85.0 * MASS));
-        return velocity.add(thrust.x * force / MASS, thrust.y * force, thrust.z * force / MASS);
-    }
-
     public boolean atCrashSpeed() {
         return getDeltaMovement().lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED;
-    }
-
-    protected float rotorSpeed(float power) {
-        return 1.65f * Mth.sqrt(power / 100f);
     }
 
     protected void disconnect() {
@@ -382,12 +340,7 @@ public class Drone extends Entity {
     public void tick() {
         super.tick();
         if (level().isClientSide) {
-            rotorAngle = (rotorAngle + rotorStep) % Mth.TWO_PI;
-            rotorStep = (entityData.get(ROTOR) - rotorAngle + Mth.TWO_PI) % Mth.TWO_PI;
-            if (rotorStep > Mth.PI) {
-                rotorAngle = entityData.get(ROTOR);
-                rotorStep = 0;
-            }
+            FlightPhysics.interpolateRotor(rotorState, entityData.get(ROTOR));
             previous = current;
             current = entityData.get(ROTATION);
             yRotO = getYRot() - Mth.wrapDegrees(getYRot() - lastYaw);
@@ -436,8 +389,8 @@ public class Drone extends Entity {
             velocity = new Vec3(0, velocity.y, 0);
         }
         setDeltaMovement(velocity);
-        rotorPower += (power() - rotorPower) * MOTOR_RESPONSE;
-        if (rotorPower > 0.05f) entityData.set(ROTOR, (entityData.get(ROTOR) + rotorSpeed(rotorPower)) % Mth.TWO_PI);
+        FlightPhysics.motor(rotorState, entityData.get(ROTOR), power(), this instanceof Mavic);
+        entityData.set(ROTOR, rotorState[0]);
         if (velocity.lengthSqr() == 0) return;
         Airframe hull = new Airframe(this, 1);
         Vec3 travel = hull.move(this, velocity);
@@ -454,14 +407,28 @@ public class Drone extends Entity {
     }
 
     protected Vec3 flightVelocity(Vec3 velocity, boolean powered) {
-        if (powered) {
-            velocity = fly(velocity);
-        } else if (onGround()) {
-            levelFrame();
-            velocity = velocity.multiply(0.65, 1, 0.65);
+        if (!powered) {
+            if (onGround()) levelFrame();
+            return FlightPhysics.fall(velocity, onGround());
         }
-        velocity = velocity.add(0, -GRAVITY, 0);
-        return velocity.scale(1.0 / (1 + (0.025 + 0.065 * velocity.length()) / MASS));
+        if (tickCount - lastInput > 6) resetInput();
+        Quaternionf q = entityData.get(ROTATION);
+        var step = new double[16];
+        FlightPhysics.fpv(new double[]{
+                velocity.x, velocity.y, velocity.z, q.x, q.y, q.z, q.w,
+                power(), powerChange, motorPower, yawRate, turn, pitchDelta, rollDelta,
+                cableYaw, cablePitch, cableRoll
+        }, step);
+        entityData.set(ROTATION, FlightPhysics.rotation(step));
+        entityData.set(POWER, (int) step[7]);
+        motorPower = (float) step[8];
+        yawRate = (float) step[9];
+        setYRot(getYRot() + yawRate);
+        pitchDelta = (float) step[10];
+        rollDelta = (float) step[11];
+        windCable(step);
+        // A newly jammed rotor applies its own impulse instead of this tick's thrust.
+        return tangled() ? FlightPhysics.fall(getDeltaMovement(), false) : FlightPhysics.velocity(step);
     }
 
     protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
@@ -485,14 +452,19 @@ public class Drone extends Entity {
         return Math.abs(speed) >= IMPACT_SPEED && Math.abs(speed - distance) > 1e-6;
     }
 
+    // Rotation-only packets reuse the current interpolation target in 1.21.1.
+    @Override public double lerpTargetX() { return steps > 0 ? target.x : getX(); }
+    @Override public double lerpTargetY() { return steps > 0 ? target.y : getY(); }
+    @Override public double lerpTargetZ() { return steps > 0 ? target.z : getZ(); }
+
     @Override
-    public void lerpTo(double x, double y, double z, float yaw, float pitch, int count, boolean teleport) {
+    public void lerpTo(double x, double y, double z, float yaw, float pitch, int count) {
         // Position-only packets reuse getYRot/getXRot. Keep the full network angles here
         // and interpolate only when rendering, or the next packet can cut a turn short.
         setRot(yaw, pitch);
-        if (!teleport && steps > 0 && x == getX() && y == getY() && z == getZ()) return;
+        if (steps > 0 && x == target.x && y == target.y && z == target.z) return;
         target = new Vec3(x, y, z);
-        steps = teleport ? 1 : Math.max(1, count);
+        steps = Math.max(1, count);
     }
 
     @Override
@@ -526,14 +498,14 @@ public class Drone extends Entity {
     }
 
     @Override
-    protected void defineSynchedData() {
-        entityData.define(ROTATION, new Quaternionf());
-        entityData.define(POWER, 0);
-        entityData.define(ROTOR, 0f);
-        entityData.define(BROKEN_ROTORS, 0);
-        entityData.define(NETTED, false);
-        entityData.define(ANCHOR, Optional.empty());
-        entityData.define(WINDING, 0);
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(ROTATION, new Quaternionf());
+        builder.define(POWER, 0);
+        builder.define(ROTOR, 0f);
+        builder.define(BROKEN_ROTORS, 0);
+        builder.define(NETTED, false);
+        builder.define(ANCHOR, Optional.empty());
+        builder.define(WINDING, 0);
     }
 
     @Override
@@ -580,8 +552,4 @@ public class Drone extends Entity {
         if (owner != null) tag.putUUID("Owner", owner);
     }
 
-    @Override
-    public Packet<ClientGamePacketListener> getAddEntityPacket() {
-        return NetworkHooks.getEntitySpawningPacket(this);
-    }
 }

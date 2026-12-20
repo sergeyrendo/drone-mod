@@ -12,16 +12,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.event.RenderGuiEvent;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class DroneHitboxes {
     @SubscribeEvent
     public static void socketHint(RenderGuiEvent.Post event) {
@@ -30,7 +30,7 @@ public final class DroneHitboxes {
                 || !Display.receiver(mc).isEmpty()) return;
         var hand = mc.player.getMainHandItem();
         if (!hand.isEmpty() && Drum.type(hand) == 0) return;
-        var hit = Airframe.pick(mc.player,event.getPartialTick());
+        var hit = Airframe.pick(mc.player,event.getPartialTick().getGameTimeDeltaPartialTick(false));
         if (hit == null || !(hit.drone() instanceof Mavic m)
                 || (hit.box().part != OrientedBox.Part.SOCKET && hit.box().part != OrientedBox.Part.POD)) return;
         int i = hit.box().index, type = Drum.slotType(m.layout(),i);
@@ -56,7 +56,7 @@ public final class DroneHitboxes {
             mc.crosshairPickEntity = hit.drone();
         } else if (mc.hitResult instanceof EntityHitResult old && old.getEntity() instanceof Drone) {
             // A gap between the arms should pass through to the block behind it.
-            mc.hitResult = mc.player.pick(mc.player.getBlockReach(),1,false);
+            mc.hitResult = mc.player.pick(mc.player.blockInteractionRange(),1,false);
             mc.crosshairPickEntity = null;
         }
     }
@@ -70,7 +70,7 @@ public final class DroneHitboxes {
         boolean debug = mc.getEntityRenderDispatcher().shouldRenderHitBoxes();
         boolean loading = Drum.type(mc.player.getMainHandItem()) != 0;
         if (!debug && !loading && !mc.player.getMainHandItem().isEmpty()) return;
-        float partial = event.getPartialTick();
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var pick = Airframe.pick(mc.player,partial);
         boolean socket = pick != null && pick.drone() instanceof Mavic &&
                 (pick.box().part == OrientedBox.Part.SOCKET || pick.box().part == OrientedBox.Part.POD);

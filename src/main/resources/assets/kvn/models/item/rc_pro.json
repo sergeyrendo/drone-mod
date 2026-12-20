@@ -1,19 +1,19 @@
 {
-  "loader": "forge:separate_transforms",
+  "loader": "neoforge:separate_transforms",
   "gui_light": "front",
   "textures": {
     "particle": "kvn:block/rc_pro"
   },
   "perspectives": {
     "gui": {
-      "loader": "forge:item_layers",
+      "loader": "neoforge:item_layers",
       "textures": {
         "layer0": "kvn:item/rc_pro"
       }
     }
   },
   "base": {
-    "loader": "forge:obj",
+    "loader": "neoforge:obj",
     "model": "kvn:models/mavic/rc_pro.obj",
     "automatic_culling": false,
     "flip_v": true,

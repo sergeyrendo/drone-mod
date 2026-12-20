@@ -1,27 +1,27 @@
 package dev.kvn;
 
-import dev.kvn.client.Grip;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.function.Consumer;
 
 /** A passive receiver. Neither its item nor its packets carry a controller pairing. */
 public final class Chuyka extends Item {
     Chuyka() { super(new Properties().stacksTo(1)); }
 
-    @Override public void initializeClient(Consumer<IClientItemExtensions> consumer) {
-        consumer.accept(Grip.INSTANCE);
+    public enum Tuning implements CustomPacketPayload {
+        TOGGLE, PREVIOUS, NEXT;
+        @Override public Type<Tuning> type() { return FlightControl.TUNING; }
     }
 
-    public enum Tuning { TOGGLE, PREVIOUS, NEXT }
+    public record Reading(long start, boolean manual, int channel, int target, byte[] levels, int pulses)
+            implements CustomPacketPayload {
+        @Override public Type<Reading> type() { return FlightControl.READING; }
 
-    public record Reading(long start, boolean manual, int channel, int target, byte[] levels, int pulses) {
         void write(FriendlyByteBuf buf) {
             buf.writeLong(start).writeBoolean(manual).writeByte(channel).writeInt(target).writeByte(pulses);
             buf.writeBytes(levels);

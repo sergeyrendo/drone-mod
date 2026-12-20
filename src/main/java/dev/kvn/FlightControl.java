@@ -1,9 +1,11 @@
 package dev.kvn;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,34 +17,51 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.network.NetworkDirection;
-import net.minecraftforge.network.NetworkRegistry;
-import net.minecraftforge.network.PacketDistributor;
-import net.minecraftforge.network.simple.SimpleChannel;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public final class FlightControl {
-    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "16", "16"::equals, "16"::equals);
+    private static final Type<Keys> KEYS = payload("keys");
+    private static final Type<Crew> CREW = payload("crew");
+    private static final Type<Window> WINDOW = payload("window");
+    private static final Type<Designation> DESIGNATION = payload("designation");
+    static final Type<Chipa.Action> CHIPA = payload("chipa");
+    static final Type<Chuyka.Tuning> TUNING = payload("tuning");
+    static final Type<Chuyka.Reading> READING = payload("reading");
+    static final Type<Igla.Fire> IGLA = payload("igla");
+    static final Type<SkyRadar.Sweep> SWEEP = payload("sweep");
+    static final Type<SkyBurst> SKY_BURST = payload("sky_burst");
+    static final Type<GrenadeBurst> GRENADE_BURST = payload("grenade_burst");
+
+    private static <T extends CustomPacketPayload> Type<T> payload(String name) {
+        return new Type<>(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name));
+    }
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
-                && stack.hasTag() && stack.getTag().contains("PoweredAt");
+                && StackData.contains(stack, "PoweredAt");
     }
 
     public static boolean paired(ItemStack stack, Drone drone) {
-        return stack.hasTag() && stack.getTag().hasUUID("Drone") && drone.getUUID().equals(stack.getTag().getUUID("Drone"));
+        var tag = StackData.read(stack);
+        return tag.hasUUID("Drone") && drone.getUUID().equals(tag.getUUID("Drone"));
     }
 
     // Creative mode keeps a copy in hand after equipping the goggles.
     public static boolean previewHand(ItemStack hand, ItemStack goggles) {
-        if (!goggles.is(KvnMod.FPV_GOGGLES.get()) || !goggles.hasTag() || !goggles.getTag().hasUUID("Drone")) return false;
-        return hand.isEmpty() || (hand.is(KvnMod.FPV_GOGGLES.get()) && hand.hasTag() && hand.getTag().hasUUID("Drone")
-                && hand.getTag().getUUID("Drone").equals(goggles.getTag().getUUID("Drone")));
+        if (!goggles.is(KvnMod.FPV_GOGGLES.get())) return false;
+        var worn = StackData.read(goggles);
+        if (!worn.hasUUID("Drone")) return false;
+        if (hand.isEmpty()) return true;
+        if (!hand.is(KvnMod.FPV_GOGGLES.get())) return false;
+        var held = StackData.read(hand);
+        return held.hasUUID("Drone") && held.getUUID("Drone").equals(worn.getUUID("Drone"));
     }
 
     static Drone saved(ServerPlayer player, ItemStack stack) {
-        return stack.hasTag() && stack.getTag().hasUUID("Drone")
-                && player.serverLevel().getEntity(stack.getTag().getUUID("Drone")) instanceof Drone drone
+        var tag = StackData.read(stack);
+        return tag.hasUUID("Drone")
+                && player.serverLevel().getEntity(tag.getUUID("Drone")) instanceof Drone drone
                 && compatible(stack, drone) && drone.available(player) ? drone : null;
     }
 
@@ -58,38 +77,42 @@ public final class FlightControl {
 
     public static Drone find(Level level, ItemStack stack) {
         if (!powered(stack) || lost(stack)) return null;
-        int id = stack.getTag().getInt("DroneId");
+        int id = StackData.read(stack).getInt("DroneId");
         Entity entity = level.getEntity(id);
         if (entity == null && level instanceof ServerLevel server) entity = DroneView.inTransit(server, id);
         return entity instanceof Drone drone && linked(stack, drone) ? drone : null;
     }
 
     public static boolean lost(ItemStack stack) {
-        return stack.hasTag() && stack.getTag().contains("LostAt");
+        return StackData.contains(stack, "LostAt");
     }
 
     static void crashed(ServerLevel level, Drone drone) {
         for (var player : level.players()) {
             for (var receiver : java.util.List.of(player.getMainHandItem(), player.getItemBySlot(EquipmentSlot.HEAD))) {
-                if (linked(receiver, drone)) receiver.getOrCreateTag().putLong("LostAt",level.getGameTime());
+                if (linked(receiver, drone)) StackData.update(receiver, tag -> tag.putLong("LostAt", level.getGameTime()));
             }
         }
     }
 
     static void stop(ItemStack stack, Level level) {
-        CompoundTag tag = stack.getOrCreateTag();
-        if (stack.is(KvnMod.LAPTOP.get()) && powered(stack)) {
-            // Reverse from the current hinge angle if the pilot cancels during opening.
-            tag.putInt("OpenTicks", (int)Math.min(Hornet.START_TICKS, level.getGameTime()-tag.getLong("PoweredAt")));
-        }
-        tag.remove("LostAt");
-        tag.remove("PoweredAt");
-        tag.remove("Screen");
-        tag.remove("DroneId");
-        if (Handheld.isRadio(stack)) tag.putLong("PressedAt", level.getGameTime());
+        StackData.update(stack, tag -> {
+            if (stack.is(KvnMod.LAPTOP.get()) && tag.contains("PoweredAt")) {
+                // Reverse from the current hinge angle if the pilot cancels during opening.
+                tag.putInt("OpenTicks", (int)Math.min(Hornet.START_TICKS, level.getGameTime()-tag.getLong("PoweredAt")));
+            }
+            tag.remove("LostAt");
+            tag.remove("PoweredAt");
+            tag.remove("Screen");
+            tag.remove("DroneId");
+            if (Handheld.isRadio(stack)) tag.putLong("PressedAt", level.getGameTime());
+        });
     }
 
-    public record Keys(boolean toggle, boolean channel, int power, int yaw, float pitch, float roll, int lift, boolean drop) {
+    public record Keys(boolean toggle, boolean channel, int power, int yaw, float pitch, float roll, int lift, boolean drop)
+            implements CustomPacketPayload {
+        @Override public Type<Keys> type() { return KEYS; }
+
         private Keys(FriendlyByteBuf b) {
             this(b.readBoolean(), b.readBoolean(), b.readByte(), b.readByte(), b.readFloat(), b.readFloat(), b.readByte(), b.readBoolean());
         }
@@ -100,7 +123,7 @@ public final class FlightControl {
         }
 
         public void send() {
-            CHANNEL.sendToServer(this);
+            PacketDistributor.sendToServer(this);
         }
 
         private void handle(ServerPlayer player) {
@@ -123,14 +146,14 @@ public final class FlightControl {
                 return;
             }
 
-            CompoundTag tag = stack.getOrCreateTag();
             if (powered(stack)) {
-                if (channel && stack.is(KvnMod.CONTROLLER.get()) && !lost(stack)) tag.putInt("Screen", (tag.getInt("Screen") + 1) % 4);
+                if (channel && stack.is(KvnMod.CONTROLLER.get()) && !lost(stack))
+                    StackData.update(stack, tag -> tag.putInt("Screen", (tag.getInt("Screen") + 1) % 4));
                 else stop(stack, level);
                 return;
             }
 
-            HitResult hit = player.pick(player.getBlockReach(), 1, false);
+            HitResult hit = player.pick(player.blockInteractionRange(), 1, false);
             if (stack.is(KvnMod.LAPTOP.get())) {
                 var frame = Launcher.pick(player, hit.getLocation());
                 if (frame != null && frame.loaded()) {
@@ -164,14 +187,15 @@ public final class FlightControl {
             }
             if (!channel && drone == null) {
                 drone = saved(player, stack);
-                if (!tag.hasUUID("Drone") && goggles.is(KvnMod.FPV_GOGGLES.get())) drone = saved(player, goggles);
+                if (!StackData.read(stack).hasUUID("Drone") && goggles.is(KvnMod.FPV_GOGGLES.get())) drone = saved(player, goggles);
                 if (drone == null && DroneView.wake(player, stack)) return;
             }
             if (drone == null || !compatible(stack, drone)) {
                 player.displayClientMessage(Component.translatable("kvn.link.failed"), true);
                 return;
             }
-            tag.putUUID("Drone", drone.getUUID());
+            var droneId = drone.getUUID();
+            StackData.update(stack, tag -> tag.putUUID("Drone", droneId));
             if (channel) {
                 DroneView.remember(player, drone);
                 player.displayClientMessage(Component.translatable("kvn.link.paired"), true);
@@ -182,24 +206,25 @@ public final class FlightControl {
     }
 
     static void activate(ServerPlayer player, ItemStack stack, Drone drone) {
-        var tag = stack.getOrCreateTag();
-        if (stack.is(KvnMod.LAPTOP.get())) tag.remove("OpenTicks");
         var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
         player.displayClientMessage(Component.translatable("kvn.link.active"), true);
         drone.connect(player);
         if (!(drone instanceof Hornet) && goggles.is(KvnMod.FPV_GOGGLES.get()) && !paired(goggles, drone)) {
             player.displayClientMessage(Component.translatable("kvn.goggles.mismatch"), true);
         }
-        tag.putInt("DroneId", drone.getId());
-        tag.putLong("PoweredAt", player.level().getGameTime());
-        tag.putLong("PressedAt", player.level().getGameTime());
+        StackData.update(stack, tag -> {
+            if (stack.is(KvnMod.LAPTOP.get())) tag.remove("OpenTicks");
+            tag.putInt("DroneId", drone.getId());
+            tag.putLong("PoweredAt", player.level().getGameTime());
+            tag.putLong("PressedAt", player.level().getGameTime());
+        });
     }
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
         for (var player : level.players()) {
             if (player.distanceToSqr(pos) <= 96 * 96 || DroneView.sees(player, pos)) {
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), burst);
+                PacketDistributor.sendToPlayer(player, burst);
             }
         }
     }
@@ -208,14 +233,18 @@ public final class FlightControl {
         for (var player : level.players()) {
             if (player.getVehicle()==sky || player.distanceToSqr(burst.point())<=208*208
                     || DroneView.sees(player,burst.point())) {
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),burst);
+                PacketDistributor.sendToPlayer(player, burst);
             }
         }
     }
 
-    private record Window(ChunkPos center) {}
+    private record Window(ChunkPos center) implements CustomPacketPayload {
+        @Override public Type<Window> type() { return WINDOW; }
+    }
 
-    private record Designation(int id, Vec3 point) {
+    private record Designation(int id, Vec3 point) implements CustomPacketPayload {
+        @Override public Type<Designation> type() { return DESIGNATION; }
+
         void handle(ServerPlayer player) {
             if (player != null && player.isAlive() && !player.isSpectator()
                     && find(player.level(), VideoDevice.controls(player)) instanceof Hornet hornet && hornet.getId() == id) {
@@ -225,78 +254,76 @@ public final class FlightControl {
     }
 
     public static void designate(Hornet hornet, Vec3 point) {
-        CHANNEL.sendToServer(new Designation(hornet.getId(), point));
+        PacketDistributor.sendToServer(new Designation(hornet.getId(), point));
     }
 
     static void window(ServerPlayer player, ChunkPos center) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Window(center));
+        PacketDistributor.sendToPlayer(player, new Window(center));
     }
 
     static void sweep(ServerPlayer player, SkyRadar.Sweep report) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),report);
+        PacketDistributor.sendToPlayer(player, report);
     }
 
     static void reading(ServerPlayer player, Chuyka.Reading reading) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), reading);
+        PacketDistributor.sendToPlayer(player, reading);
     }
 
-    public static void tune(Chuyka.Tuning action) { CHANNEL.sendToServer(action); }
+    public static void tune(Chuyka.Tuning action) { PacketDistributor.sendToServer(action); }
 
     public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
-                       boolean hatch, boolean radar, boolean lock, int selection) {
-        public void send() { CHANNEL.sendToServer(this); }
+                       boolean hatch, boolean radar, boolean lock, int selection) implements CustomPacketPayload {
+        @Override public Type<Crew> type() { return CREW; }
+
+        public void send() { PacketDistributor.sendToServer(this); }
 
         private void handle(ServerPlayer player) {
             if (player != null && player.getVehicle() instanceof SkyRanger sky) sky.controls(player, this);
         }
     }
 
-    public static void chipa(Chipa.Action action) { CHANNEL.sendToServer(action); }
+    public static void chipa(Chipa.Action action) { PacketDistributor.sendToServer(action); }
 
-    static void register() {
-        CHANNEL.messageBuilder(SkyBurst.class, 10, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(SkyBurst::write).decoder(SkyBurst::read)
-                .consumerMainThread((burst,ctx) -> dev.kvn.client.SkyParticles.play(burst)).add();
-        CHANNEL.messageBuilder(Chipa.Action.class, 9, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chipa.Action.class))
-                .consumerMainThread((action, ctx) -> Chipa.handle(ctx.get().getSender(), action)).add();
-        CHANNEL.messageBuilder(Chuyka.Reading.class, 7, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(Chuyka.Reading::write).decoder(Chuyka.Reading::read)
-                .consumerMainThread((reading, ctx) -> dev.kvn.client.ChuykaModel.receive(reading)).add();
-        CHANNEL.messageBuilder(Chuyka.Tuning.class, 8, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chuyka.Tuning.class))
-                .consumerMainThread((action, ctx) -> DroneView.tune(ctx.get().getSender(), action)).add();
-        CHANNEL.messageBuilder(SkyRadar.Sweep.class, 6, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(SkyRadar.Sweep::write).decoder(SkyRadar.Sweep::read)
-                .consumerMainThread((sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep)).add();
-        CHANNEL.messageBuilder(Crew.class, 5, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((c, buf) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
+    static void register(RegisterPayloadHandlersEvent event) {
+        var registrar = event.registrar("17");
+        registrar.playToServer(KEYS, StreamCodec.ofMember(Keys::write, Keys::new),
+                (keys, ctx) -> keys.handle((ServerPlayer) ctx.player()));
+        registrar.playToServer(CREW, StreamCodec.of(
+                (buf, c) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
                         .writeBoolean(c.action).writeBoolean(c.reload).writeBoolean(c.hatch)
-                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection))
-                .decoder(buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
-                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),buf.readInt()))
-                .consumerMainThread((crew, ctx) -> crew.handle(ctx.get().getSender())).add();
-        CHANNEL.messageBuilder(Designation.class, 4, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((d, buf) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z))
-                .decoder(buf -> new Designation(buf.readVarInt(), new Vec3(buf.readDouble(),buf.readDouble(),buf.readDouble())))
-                .consumerMainThread((d, ctx) -> d.handle(ctx.get().getSender())).add();
-        CHANNEL.messageBuilder(Window.class, 3, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((window, buf) -> buf.writeNullable(window.center(), FriendlyByteBuf::writeChunkPos))
-                .decoder(buf -> new Window(buf.readNullable(FriendlyByteBuf::readChunkPos)))
-                .consumerMainThread((window, ctx) -> dev.kvn.client.Display.window(window.center())).add();
-        CHANNEL.messageBuilder(Keys.class, 0, NetworkDirection.PLAY_TO_SERVER)
-                .encoder(Keys::write).decoder(Keys::new)
-                .consumerMainThread((keys, ctx) -> keys.handle(ctx.get().getSender())).add();
-        CHANNEL.messageBuilder(GrenadeBurst.class, 1, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder(GrenadeBurst::write).decoder(GrenadeBurst::read)
-                .consumerMainThread((burst, ctx) -> dev.kvn.client.GrenadeParticles.play(burst)).add();
-        CHANNEL.messageBuilder(Igla.Fire.class, 2, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((fire, buf) -> buf.writeVarInt(fire.targetId()))
-                .decoder(buf -> new Igla.Fire(buf.readVarInt()))
-                .consumerMainThread((fire, ctx) -> fire.handle(ctx.get().getSender())).add();
+                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection),
+                buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt())),
+                (crew, ctx) -> crew.handle((ServerPlayer) ctx.player()));
+        registrar.playToServer(DESIGNATION, StreamCodec.of(
+                (buf, d) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z),
+                buf -> new Designation(buf.readVarInt(), new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()))),
+                (d, ctx) -> d.handle((ServerPlayer) ctx.player()));
+        registrar.playToServer(IGLA, StreamCodec.of(
+                (buf, fire) -> buf.writeVarInt(fire.targetId()), buf -> new Igla.Fire(buf.readVarInt())),
+                (fire, ctx) -> fire.handle((ServerPlayer) ctx.player()));
+        registrar.playToServer(CHIPA, StreamCodec.of(
+                (buf, action) -> buf.writeEnum(action), buf -> buf.readEnum(Chipa.Action.class)),
+                (action, ctx) -> Chipa.handle((ServerPlayer) ctx.player(), action));
+        registrar.playToServer(TUNING, StreamCodec.of(
+                (buf, action) -> buf.writeEnum(action), buf -> buf.readEnum(Chuyka.Tuning.class)),
+                (action, ctx) -> DroneView.tune((ServerPlayer) ctx.player(), action));
+
+        registrar.playToClient(WINDOW, StreamCodec.of(
+                (buf, window) -> buf.writeNullable(window.center(), FriendlyByteBuf::writeChunkPos),
+                buf -> new Window(buf.readNullable(FriendlyByteBuf::readChunkPos))),
+                (window, ctx) -> dev.kvn.client.Display.window(window.center()));
+        registrar.playToClient(READING, StreamCodec.ofMember(Chuyka.Reading::write, Chuyka.Reading::read),
+                (reading, ctx) -> dev.kvn.client.ChuykaModel.receive(reading));
+        registrar.playToClient(SWEEP, StreamCodec.ofMember(SkyRadar.Sweep::write, SkyRadar.Sweep::read),
+                (sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep));
+        registrar.playToClient(SKY_BURST, StreamCodec.ofMember(SkyBurst::write, SkyBurst::read),
+                (burst, ctx) -> dev.kvn.client.SkyParticles.play(burst));
+        registrar.playToClient(GRENADE_BURST, StreamCodec.ofMember(GrenadeBurst::write, GrenadeBurst::read),
+                (burst, ctx) -> dev.kvn.client.GrenadeParticles.play(burst));
     }
 
     public static void fireIgla(int targetId) {
-        CHANNEL.sendToServer(new Igla.Fire(targetId));
+        PacketDistributor.sendToServer(new Igla.Fire(targetId));
     }
 }

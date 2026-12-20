@@ -1,6 +1,7 @@
 package dev.kvn;
 
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
@@ -12,7 +13,9 @@ import java.util.HashSet;
 import java.util.List;
 
 // One server result per explosion. Clients draw the same short paths without spawning extra entities.
-public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths) {
+public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths) implements CustomPacketPayload {
+    @Override public Type<GrenadeBurst> type() { return FlightControl.GRENADE_BURST; }
+
     static void emit(ServerLevel level, Grenade grenade, Vec3 center, Grenade.Kind kind) {
         List<Vec3> paths = new ArrayList<>(kind.shards);
         if (kind.shards > 0) {

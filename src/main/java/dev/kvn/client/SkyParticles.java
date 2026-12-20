@@ -23,11 +23,12 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.registries.RegistryObject;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import java.util.function.Supplier;
 
 import java.util.HashMap;
 import java.util.List;
@@ -36,7 +37,7 @@ import java.util.Map;
 import static dev.kvn.KvnMod.*;
 import static dev.kvn.SkyBurst.Kind.*;
 
-@Mod.EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT,bus=Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class SkyParticles {
     private static final Map<Long,Sprite> tracers = new HashMap<>();
     private static long lastTick;
@@ -45,18 +46,23 @@ public final class SkyParticles {
     // cutting holes in one another when multiple rounds overlap in projection.
     private static final ParticleRenderType LIGHT = new Sheet(true), GAS = new Sheet(false);
 
+    private static boolean customBlend;
+
+    @SubscribeEvent public static void afterParticles(RenderLevelStageEvent event) {
+        if (customBlend && event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+            RenderSystem.defaultBlendFunc();
+            customBlend = false;
+        }
+    }
+
     private record Sheet(boolean additive) implements ParticleRenderType {
-        @Override public void begin(BufferBuilder builder,TextureManager textures) {
-            PARTICLE_SHEET_TRANSLUCENT.begin(builder,textures);
+        @Override public BufferBuilder begin(Tesselator tessellator, TextureManager textures) {
+            var builder = PARTICLE_SHEET_TRANSLUCENT.begin(tessellator, textures);
             RenderSystem.depthMask(false);
+            customBlend = additive;
             if (additive) RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
                     GlStateManager.DestFactor.ONE,GlStateManager.SourceFactor.ZERO,GlStateManager.DestFactor.ONE);
-        }
-
-        @Override public void end(Tesselator tessellator) {
-            PARTICLE_SHEET_TRANSLUCENT.end(tessellator);
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.depthMask(true);
+            return builder;
         }
     }
 
@@ -74,7 +80,7 @@ public final class SkyParticles {
         detailBudget=0;
     }
 
-    private static Sprite emit(RegistryObject<SimpleParticleType> type,Vec3 p,Vec3 v,
+    private static Sprite emit(Supplier<SimpleParticleType> type,Vec3 p,Vec3 v,
                                float size,int life,int color,float opacity) {
         var particle = Minecraft.getInstance().particleEngine.createParticle(type.get(),p.x,p.y,p.z,v.x,v.y,v.z);
         if (particle instanceof Sprite s) {
@@ -315,9 +321,9 @@ public final class SkyParticles {
         }
 
         private void vertex(VertexConsumer out,Vec3 p,double dx,double dy,double dz,int rgb,float opacity) {
-            out.vertex(p.x+dx,p.y+dy,p.z+dz).uv((getU0()+getU1())/2,(getV0()+getV1())/2)
-                    .color((int)((rgb>>16&255)*opacity),(int)((rgb>>8&255)*opacity),(int)((rgb&255)*opacity),255)
-                    .uv2(LightTexture.FULL_BRIGHT).endVertex();
+            out.addVertex((float)(p.x+dx),(float)(p.y+dy),(float)(p.z+dz)).setUv((getU0()+getU1())/2,(getV0()+getV1())/2)
+                    .setColor((int)((rgb>>16&255)*opacity),(int)((rgb>>8&255)*opacity),(int)((rgb&255)*opacity),255)
+                    .setLight(LightTexture.FULL_BRIGHT);
         }
     }
 }

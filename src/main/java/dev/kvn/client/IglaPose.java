@@ -2,6 +2,7 @@ package dev.kvn.client;
 
 import dev.kvn.Igla;
 import dev.kvn.IglaMissile;
+import dev.kvn.StackData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.util.Mth;
@@ -64,7 +65,7 @@ final class IglaPose {
 
         // Aiming continuously through a reload must still let the cover seat before opening again.
         float use = player.isUsingItem() ? player.getTicksUsingItem() + partial : 0;
-        prepare = (stack.hasTag() && stack.getTag().contains("IglaFired")
+        prepare = (StackData.has(stack) && StackData.read(stack).contains("IglaFired")
                 ? Math.min(use, Math.max(0, t - Igla.RELOAD_TICKS)) : use) / 20;
         cover = empty || t < 43 ? 0.6f : t < Igla.RELOAD_TICKS ? 0.6f * (1 - smooth(44, 53, t)) : prepare;
         trigger = launcher.transformPosition(new Vector3f(-0.499f, -0.177f, -0.033f));
@@ -101,7 +102,7 @@ final class IglaPose {
     }
 
     static void arms(HumanoidModel<?> model, Player player, HumanoidArm arm) {
-        float partial = Minecraft.getInstance().getFrameTime();
+        float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
         float side = arm == HumanoidArm.RIGHT ? 1 : -1;
         var frame = new IglaPose(player, partial, false, model.head.yRot * Mth.RAD_TO_DEG * side,
                 model.head.xRot * Mth.RAD_TO_DEG);

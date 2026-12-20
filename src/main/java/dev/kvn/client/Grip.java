@@ -8,6 +8,7 @@ import dev.kvn.Chuyka;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
+import dev.kvn.StackData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
@@ -25,6 +26,7 @@ import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
@@ -36,12 +38,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.client.event.RenderHandEvent;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -49,46 +52,58 @@ import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.List;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class Grip implements IClientItemExtensions {
     public static final Grip INSTANCE = new Grip();
-    private static final HumanoidModel.ArmPose HOLD = HumanoidModel.ArmPose.create("KVN_HOLD", true,
-            (model, player, arm) -> {
-                ItemStack stack = player.getMainHandItem();
-                float press = press(stack, Minecraft.getInstance().getFrameTime());
-                float raise = raise(player, stack, Minecraft.getInstance().getFrameTime());
-                float angle = -1.12f - 0.31f * raise;
-                if (stack.getItem() instanceof Chuyka) {
-                    model.rightArm.setRotation(-1.16f, -0.23f, 0);
-                    model.leftArm.setRotation(-1.16f, 0.23f, 0);
-                    return;
-                }
-                if (stack.is(KvnMod.LAPTOP.get())) {
-                    float open = lid(stack, Minecraft.getInstance().getFrameTime());
-                    float reach = Mth.sin(open * Mth.PI);
-                    model.rightArm.setRotation(angle - reach*0.66f, -0.07f - reach*0.23f, 0);
-                    model.leftArm.setRotation(angle, 0.07f, 0);
-                    model.head.xRot = Mth.lerp(open,model.head.xRot,0.61f - raise*0.29f);
-                    model.head.yRot *= 1-open;
-                    return;
-                }
-                if (stack.is(KvnMod.RC_PRO.get())) angle += 0.20f * raise;
-                model.rightArm.setRotation(angle - press * 0.08f, -0.15f - press * 0.38f, 0);
-                model.leftArm.setRotation(angle, 0.15f, 0);
-                if (Handheld.isRadio(stack) && raise > 0) {
-                    model.head.xRot = Mth.lerp(raise, model.head.xRot, 0.70f);
-                    model.head.yRot *= 1 - raise;
-                }
-            });
+
+    @SubscribeEvent
+    public static void registerItems(RegisterClientExtensionsEvent event) {
+        event.registerItem(INSTANCE, KvnMod.DRONE_ITEM.get(), KvnMod.MAVIC.get(), KvnMod.MAVIC_PROMO.get(),
+                KvnMod.CONTROLLER.get(), KvnMod.RC_PRO.get(), KvnMod.LAPTOP.get(),
+                KvnMod.CHUYKA.get(), KvnMod.CHUYKA_PINK.get());
+        event.registerItem(ChipaModel.INSTANCE, KvnMod.CHIPA.get());
+        event.registerItem(IglaModel.INSTANCE, KvnMod.IGLA.get());
+        event.registerItem(SkyRangerModel.item(), KvnMod.SKYRANGER.get());
+    }
+
+    static void poseArms(HumanoidModel<?> model, LivingEntity player, HumanoidArm arm) {
+        ItemStack stack = player.getMainHandItem();
+        float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        float press = press(stack, partial);
+        float raise = raise(player, stack, partial);
+        float angle = -1.12f - 0.31f * raise;
+        if (stack.getItem() instanceof Chuyka) {
+            model.rightArm.setRotation(-1.16f, -0.23f, 0);
+            model.leftArm.setRotation(-1.16f, 0.23f, 0);
+            return;
+        }
+        if (stack.is(KvnMod.LAPTOP.get())) {
+            float open = lid(stack, partial);
+            float reach = Mth.sin(open * Mth.PI);
+            model.rightArm.setRotation(angle - reach*0.66f, -0.07f - reach*0.23f, 0);
+            model.leftArm.setRotation(angle, 0.07f, 0);
+            model.head.xRot = Mth.lerp(open,model.head.xRot,0.61f - raise*0.29f);
+            model.head.yRot *= 1-open;
+            return;
+        }
+        if (stack.is(KvnMod.RC_PRO.get())) angle += 0.20f * raise;
+        model.rightArm.setRotation(angle - press * 0.08f, -0.15f - press * 0.38f, 0);
+        model.leftArm.setRotation(angle, 0.15f, 0);
+        if (Handheld.isRadio(stack) && raise > 0) {
+            model.head.xRot = Mth.lerp(raise, model.head.xRot, 0.70f);
+            model.head.yRot *= 1 - raise;
+        }
+    }
 
     @Override
     public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
-        return hand == InteractionHand.MAIN_HAND ? HOLD : null;
+        return hand == InteractionHand.MAIN_HAND ? ArmPoses.HOLD.getValue() : null;
     }
 
     private static float elapsed(ItemStack stack, String key, float partial) {
-        if (!stack.hasTag() || !stack.getTag().contains(key)) return 100;
-        return Minecraft.getInstance().level.getGameTime() - stack.getTag().getLong(key) + partial;
+        var data = StackData.read(stack);
+        if (!data.contains(key)) return 100;
+        return Minecraft.getInstance().level.getGameTime() - data.getLong(key) + partial;
     }
 
     private static float press(ItemStack stack, float partial) {
@@ -99,7 +114,7 @@ public final class Grip implements IClientItemExtensions {
     private static float laptopTime(ItemStack stack, float partial) {
         float t = elapsed(stack, "PressedAt", partial);
         if (FlightControl.powered(stack)) return t;
-        return stack.hasTag() ? stack.getTag().getInt("OpenTicks")-t : 0;
+        return StackData.has(stack) ? StackData.read(stack).getInt("OpenTicks")-t : 0;
     }
 
     private static float lid(ItemStack stack, float partial) {
@@ -125,7 +140,7 @@ public final class Grip implements IClientItemExtensions {
 
     @SubscribeEvent
     public static void layers(EntityRenderersEvent.AddLayers event) {
-        for (String skin : event.getSkins()) {
+        for (var skin : event.getSkins()) {
             PlayerRenderer renderer = event.getSkin(skin);
             if (renderer != null) renderer.layers.replaceAll(layer -> layer.getClass() == PlayerItemInHandLayer.class
                     ? new BothHands(renderer, layer) : layer);
@@ -259,9 +274,9 @@ public final class Grip implements IClientItemExtensions {
         pose.mulPose(Axis.XP.rotationDegrees(-49));
         pose.scale(0.78f, 0.78f, 0.78f);
         pose.translate(right ? 0.06 : -0.06, -0.625, 0);
-        part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(player.getSkinTextureLocation()), light);
+        part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(player.getSkin().texture()), light);
         if (player.isModelPartShown(right ? PlayerModelPart.RIGHT_SLEEVE : PlayerModelPart.LEFT_SLEEVE))
-            part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(player.getSkinTextureLocation()), light);
+            part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(player.getSkin().texture()), light);
         pose.popPose();
     }
 
@@ -284,8 +299,8 @@ public final class Grip implements IClientItemExtensions {
         pose.translate(hand.x, hand.y, hand.z);
         pose.mulPose(new Quaternionf().rotationTo(new Vector3f(0, 1, 0), direction));
         pose.scale(0.73f, Math.max(0.83f, direction.length() / 0.63f), 0.73f);
-        pose.translate(side * ("slim".equals(player.getModelName()) ? 0.03125 : 0.0625), -0.565, 0);
-        var skin = player.getSkinTextureLocation();
+        pose.translate(side * (player.getSkin().model() == PlayerSkin.Model.SLIM ? 0.03125 : 0.0625), -0.565, 0);
+        var skin = player.getSkin().texture();
         part(right ? model.rightArm : model.leftArm, pose, buffers, RenderType.entitySolid(skin), light);
         if (player.isModelPartShown(right ? PlayerModelPart.RIGHT_SLEEVE : PlayerModelPart.LEFT_SLEEVE)) {
             part(right ? model.rightSleeve : model.leftSleeve, pose, buffers, RenderType.entityTranslucent(skin), light);

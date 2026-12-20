@@ -1,12 +1,12 @@
 package dev.kvn;
 
+import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.StringRepresentable;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -24,6 +24,10 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 final class DroneBlock extends HorizontalDirectionalBlock {
+    private static final MapCodec<DroneBlock> CODEC = simpleCodec(DroneBlock::new);
+
+    @Override protected MapCodec<DroneBlock> codec() { return CODEC; }
+
     private enum Pod implements StringRepresentable {
         STANDARD, OG7V, TBG7V;
 
@@ -47,7 +51,11 @@ final class DroneBlock extends HorizontalDirectionalBlock {
             Block.box(-1, 12, 3.5, 17, 18, 12.5));
 
     DroneBlock() {
-        super(Properties.of().strength(0.4F).sound(SoundType.METAL).noOcclusion().noCollission());
+        this(Properties.of().strength(0.4F).sound(SoundType.METAL).noOcclusion().noCollission());
+    }
+
+    private DroneBlock(Properties properties) {
+        super(properties);
         registerDefaultState(stateDefinition.any().setValue(FACING, Direction.SOUTH).setValue(POD, Pod.STANDARD));
     }
 
@@ -57,15 +65,14 @@ final class DroneBlock extends HorizontalDirectionalBlock {
     }
 
     @Override
-    public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
-                                 InteractionHand hand, BlockHitResult hit) {
-        if (hand != InteractionHand.MAIN_HAND || !player.getMainHandItem().isEmpty() || !player.mayBuild()) {
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (!player.getMainHandItem().isEmpty() || !player.mayBuild()) {
             return InteractionResult.PASS;
         }
         if (!level.isClientSide) {
             BlockState next = state.cycle(POD);
             if (level.setBlockAndUpdate(pos, next)) {
-                level.playSound(null, pos, SoundEvents.ARMOR_EQUIP_IRON, SoundSource.BLOCKS, 0.5F, 1.2F);
+                level.playSound(null, pos, SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.BLOCKS, 0.5F, 1.2F);
                 player.displayClientMessage(Component.translatable("pod.kvn." + next.getValue(POD).getSerializedName()), true);
             }
         }

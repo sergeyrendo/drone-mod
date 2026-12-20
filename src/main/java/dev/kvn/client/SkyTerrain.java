@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** North-up underlay sampled strictly from chunks already on the client. */
 final class SkyTerrain implements AutoCloseable {
-    private static final int SIZE = 192;
+    private static final int SIZE = NativeClient.MAP_WIDTH;
     private final DynamicTexture texture = new DynamicTexture(SIZE,SIZE,false);
     private final ResourceLocation key = Minecraft.getInstance().getTextureManager().register("kvn_sky_map",texture);
     private Vec3 center = Vec3.ZERO;
@@ -26,28 +26,24 @@ final class SkyTerrain implements AutoCloseable {
             center=origin;
             scale=range;
             var pos=new BlockPos.MutableBlockPos();
-            int[] north=new int[SIZE];
+            // Previous heights, current heights, then RGB samples (replaced with shaded ABGR).
+            int[] scanline = new int[SIZE * 3];
             var pixels=texture.getPixels();
             for (int j=0;j<SIZE;j++) {
-                int west=0;
                 int z=Mth.floor(origin.z+((2*j+1.0)/SIZE-1)*range);
                 for (int i=0;i<SIZE;i++) {
                     int wx=Mth.floor(origin.x+((2*i+1.0)/SIZE-1)*range);
-                    int color=0xff211912;
-                    if (level.hasChunkAt(pos.set(wx,level.getMinBuildHeight(),z))) {
-                        int h=level.getHeight(Heightmap.Types.WORLD_SURFACE,wx,z)-1;
-                        var state=level.getBlockState(pos.set(wx,h,z));
-                        int rgb=state.getMapColor(level,pos).col;
-                        int slope=i*j==0?0:Mth.clamp(2*h-west-north[i],-4,4);
-                        double light=0.34+0.045*slope+(((wx*31^z*117)&7)-3)*0.006;
-                        int red=10+(int)((rgb>>16&255)*light);
-                        int green=12+(int)((rgb>>8&255)*light*0.86);
-                        int blue=13+(int)((rgb&255)*light*0.77);
-                        color=0xff000000|blue<<16|green<<8|red;
-                        north[i]=west=h;
+                    if (level.getChunkSource().hasChunk(wx >> 4, z >> 4)) {
+                        int h = level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, z) - 1;
+                        var state = level.getBlockState(pos.set(wx, h, z));
+                        scanline[SIZE + i] = h;
+                        scanline[2 * SIZE + i] = state.getMapColor(level, pos).col & 0xFFFFFF;
+                    } else {
+                        scanline[2 * SIZE + i] = -1;
                     }
-                    pixels.setPixelRGBA(i,j,color);
                 }
+                NativeClient.shade(scanline, j, z, origin.x, range);
+                for (int i = 0; i < SIZE; i++) pixels.setPixelRGBA(i, j, scanline[2 * SIZE + i]);
             }
             texture.upload();
         }

@@ -2,7 +2,7 @@ package dev.kvn.client;
 
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.kvn.KvnMod;
 import net.minecraft.client.Minecraft;
@@ -11,12 +11,12 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderLivingEvent;
-import net.minecraftforge.client.event.RenderNameTagEvent;
-import net.minecraftforge.eventbus.api.Event;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
+import net.neoforged.neoforge.client.event.RenderNameTagEvent;
+import net.neoforged.neoforge.common.util.TriState;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
@@ -24,13 +24,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Alpha mask used only during the white-hot camera pass. */
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ThermalMask {
     private record Subject(LivingEntity entity, PoseStack pose) {}
 
     private static final List<Subject> subjects = new ArrayList<>();
     private static final MultiBufferSource.BufferSource buffers =
-            MultiBufferSource.immediate(new BufferBuilder(256 * 1024));
+            MultiBufferSource.immediate(new ByteBufferBuilder(256 * 1024));
     private static TextureTarget mask;
     private static boolean collecting, drawing;
 
@@ -54,10 +54,10 @@ public final class ThermalMask {
 
     @SubscribeEvent
     public static void hideName(RenderNameTagEvent event) {
-        if (drawing) event.setResult(Event.Result.DENY);
+        if (drawing) event.setCanRender(TriState.FALSE);
     }
 
-    static int draw(Minecraft mc, float partial, Matrix4f projection) {
+    static int draw(Minecraft mc, float partial, Matrix4f view, Matrix4f projection) {
         collecting = false;
         var scene = mc.getMainRenderTarget();
         if (mask == null || mask.isStencilEnabled() != scene.isStencilEnabled()) {
@@ -78,6 +78,11 @@ public final class ThermalMask {
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         RenderSystem.depthMask(true);
+        // In 1.21 the event's pose only carries the entity transform. The
+        // camera rotation was on LevelRenderer's model-view stack, now popped.
+        var modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix().mul(view);
+        RenderSystem.applyModelViewMatrix();
         drawing = true;
         try {
             var dispatcher = mc.getEntityRenderDispatcher();
@@ -89,6 +94,8 @@ public final class ThermalMask {
             buffers.endBatch();
         } finally {
             drawing = false;
+            modelView.popMatrix();
+            RenderSystem.applyModelViewMatrix();
             scene.bindWrite(true);
         }
         return mask.getColorTextureId();

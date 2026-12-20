@@ -1,46 +1,79 @@
+KVN FPV для Minecraft 1.21.1
+============================
 
-Source installation information for modders
--------------------------------------------
-This code follows the Minecraft Forge installation methodology. It will apply
-some small patches to the vanilla MCP source code, giving you and it access 
-to some of the data and functions you need to build a successful mod.
+Установка
+---------
 
-Note also that the patches are built against "un-renamed" MCP source code (aka
-SRG Names) - this means that you will not be able to read them directly against
-normal code.
+Нужны Java 21 и NeoForge 21.1.268 для Minecraft 1.21.1.
+Для клиента скопируйте все три JAR из build/mods в папку mods игры.
+Для выделенного сервера достаточно KVN и SnAssets Particles.
+Суффикс windows-x86_64 означает Windows x64. Для другой системы
+соберите мод на ней. Клиенту и серверу нужны JAR для своих
+операционных систем.
 
-Setup Process:
-==============================
+Обязательные моды ставятся отдельными файлами.
 
-Step 1: Open your command-line and browse to the folder where you extracted the zip file.
+* Xaero's Minimap 26.6.0 для NeoForge 1.21.1, только на клиенте
+  https://modrinth.com/mod/1bokaNcj/version/irjR7dHk
+* SnAssets Particles 1.0.1 на клиенте и сервере
+  https://modrinth.com/mod/3w6lq0GG/version/LyEE9aSZ
 
-Step 2: You're left with a choice.
-If you prefer to use Eclipse:
-1. Run the following command: `./gradlew genEclipseRuns`
-2. Open Eclipse, Import > Existing Gradle Project > Select Folder 
-   or run `gradlew eclipse` to generate the project.
+TaCZ 1.2.0-hotfix2 используется для проверки совместимости в runClient.
+Для обычной игры он необязателен.
+https://modrinth.com/mod/SzzJttH8/version/ynVt8gti
 
-If you prefer to use IntelliJ:
-1. Open IDEA, and import project.
-2. Select your build.gradle file and have it import.
-3. Run the following command: `./gradlew genIntellijRuns`
-4. Refresh the Gradle Project in IDEA if required.
+Нативная библиотека Rust уже находится внутри JAR KVN. Игроку не нужны
+Cargo, компилятор или ручная установка DLL. Minecraft извлекает библиотеку
+в каталог временных файлов JVM при загрузке мода.
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can 
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-(this does not affect your code) and then start the process again.
+Новая версия сохраняет идентификаторы kvn. Для вложенных предметов в
+барабане и видеоустройствах предусмотрена конвертация данных 1.20.1.
+Перед переносом целого мира сделайте резервную копию. Старые моды Forge
+1.20.1 в папку mods для NeoForge 1.21.1 переносить не нужно.
 
-Mapping Names:
-=============================
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license, if you do not agree with it you can change your mapping names to other crowdsourced names in your 
-build.gradle. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/MinecraftForge/MCPConfig/blob/master/Mojang.md
+Сборка
+------
 
-Additional Resources: 
-=========================
-Community Documentation: https://docs.minecraftforge.net/en/1.20.1/gettingstarted/
-LexManos' Install Video: https://youtu.be/8VEdtQLuLO0
-Forge Forums: https://forums.minecraftforge.net/
-Forge Discord: https://discord.minecraftforge.net/
+Понадобятся JDK 21, стабильная версия Rust с Cargo и системный линковщик
+для целевой платформы. Для Windows можно использовать Rust GNU x64
+с MinGW или стандартный Rust MSVC с инструментами сборки Visual Studio.
+Gradle 9.2.1 загружается через Wrapper. При первой сборке нужен интернет.
+
+В PowerShell из корня проекта выполните
+
+    .\kvn.bat build prepareMods
+    .\kvn.bat runGameTestServer
+    .\kvn.bat runClient
+
+kvn.bat ищет JDK 21 и Rust в .gradle/tools текущего проекта, затем
+использует JAVA_HOME и PATH. При обычной установке инструментов подойдут
+также .\gradlew.bat на Windows и sh gradlew на Linux и macOS.
+
+* build компилирует Rust в режиме release, собирает JAR в build/libs
+  и выполняет тесты Cargo и Java с проверкой JNI на упакованном JAR.
+* prepareMods собирает три отдельных JAR для клиента в build/mods.
+* runGameTestServer проверяет игровые сущности и их сохранение в
+  тестовом мире build/gameTestServer. В релизный JAR тесты не входят.
+* runClient запускает клиент разработчика. Для запуска без TaCZ
+  добавьте параметр -PwithoutTacz. На Windows есть runTestClient.bat.
+* runServer запускает обычный выделенный сервер разработчика.
+
+Структура
+---------
+
+В native/src находятся физика полёта, модель повреждений, геометрия
+корпусов, пересечения, подвеска, приводы, сканирование, сопровождение,
+баллистика, обработка ввода, расчёт анимаций, камеры, звука двигателя
+и затенения карты.
+Единственная зависимость Cargo — jni-sys. Версия закреплена в Cargo.lock.
+
+В src/main/java/dev/kvn остаются регистрация NeoForge, сущности, доступ
+к миру, инвентари, компоненты предметов, сетевые сообщения, миксины,
+вызовы рендерера и связанная с ними игровая логика. Интерфейсы JNI
+объявлены в NativeCore, NativeCommon, FlightPhysics и client/NativeClient.
+Состояние живёт в объектах Java. Rust обрабатывает числовые данные
+во время вызова и не хранит ссылки на объекты Minecraft между тиками.
+
+Версии Minecraft, NeoForge и идентификаторы релизов Modrinth задаются
+в gradle.properties. Метаданные мода находятся в
+src/main/resources/META-INF/neoforge.mods.toml.

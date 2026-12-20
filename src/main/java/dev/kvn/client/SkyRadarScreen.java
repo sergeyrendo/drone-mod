@@ -13,7 +13,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -50,18 +49,6 @@ public final class SkyRadarScreen extends Screen {
 
     private record Track(Contact echo,int number,Vec3 delta,int az,int distance,int height,double speed,double priority) {
         int id() { return echo.id(); }
-        double value(int key) {
-            return switch (key) {
-                case 1 -> az;
-                case 2 -> distance;
-                case 3 -> height;
-                case 4 -> speed;
-                case 5 -> priority;
-                case 6 -> echo.type().ordinal();
-                case 7 -> echo.friendly()?1:0;
-                default -> number;
-            };
-        }
     }
 
     SkyRadarScreen(SkyRanger sky) {
@@ -160,7 +147,7 @@ public final class SkyRadarScreen extends Screen {
         return super.mouseReleased(x,y,button);
     }
 
-    @Override public boolean mouseScrolled(double x,double y,double delta) {
+    @Override public boolean mouseScrolled(double x,double y,double horizontal,double delta) {
         if (x/scale>=right) scroll=Mth.clamp(scroll-(int)Math.signum(delta),0,Math.max(0,rows.size()-capacity()));
         else if (Math.hypot(x/scale-cx,y/scale-cy)<r) range=Mth.clamp(delta>0?range/2:range*2,48,SkyRadar.RANGE);
         else return false;
@@ -198,18 +185,36 @@ public final class SkyRadarScreen extends Screen {
 
     private void collect(float partial) {
         rows.clear();
-        var origin=sky.radarOrigin(partial);
-        if (sky.radarOn()) for (var c:contacts) {
-            if (filter==1 && c.friendly() || filter==2 && !c.friendly()) continue;
-            Vec3 d=c.position(sky.level(),partial).subtract(origin);
-            int az=Math.floorMod((int)Math.round(Math.toDegrees(Math.atan2(d.x,-d.z))),360);
-            double closing=-d.normalize().dot(c.motion().subtract(sky.getDeltaMovement()))*20;
-            double priority=c.friendly()?0:Math.min(9.9,(Math.max(0,closing)+8)*5/Math.max(1,d.length()));
-            rows.add(new Track(c,numbers.get(c.id()),d,az,(int)Math.round(d.length()),(int)Math.round(d.y),
-                    c.motion().length()*20,priority));
+        if (!sky.radarOn() || contacts.isEmpty()) {
+            scroll = 0;
+            return;
         }
-        Comparator<Track> order=Comparator.comparingDouble(t -> t.value(column));
-        rows.sort((reverse?order.reversed():order).thenComparingInt(Track::number));
+        // Resolve interpolated world positions once. Rust filters and sorts the
+        // frame in one call, returning the source index in the last column.
+        var origin = sky.radarOrigin(partial);
+        var velocity = sky.getDeltaMovement();
+        var offsets = new Vec3[contacts.size()];
+        var frame = new double[NativeClient.RADAR_COLUMNS * contacts.size()];
+        for (int i = 0, j = 0; i < contacts.size(); i++) {
+            var c = contacts.get(i);
+            Vec3 d = offsets[i] = c.position(sky.level(), partial).subtract(origin);
+            frame[j++] = d.x;
+            frame[j++] = d.y;
+            frame[j++] = d.z;
+            frame[j++] = c.motion().x;
+            frame[j++] = c.motion().y;
+            frame[j++] = c.motion().z;
+            frame[j++] = numbers.get(c.id());
+            frame[j++] = c.type().ordinal();
+            frame[j++] = c.friendly() ? 1 : 0;
+        }
+        int count = NativeClient.radar(frame, velocity.x, velocity.y, velocity.z, filter, column, reverse);
+        for (int i = 0; i < count; i++) {
+            int j = i * NativeClient.RADAR_COLUMNS;
+            int index = (int) frame[j + 8];
+            rows.add(new Track(contacts.get(index), (int) frame[j], offsets[index],
+                    (int) frame[j+1], (int) frame[j+2], (int) frame[j+3], frame[j+4], frame[j+5]));
+        }
         scroll=Mth.clamp(scroll,0,Math.max(0,rows.size()-capacity()));
     }
 

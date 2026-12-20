@@ -89,7 +89,7 @@ final class SkyScope {
     }
 
     private void point(double dx,double dy,int color) {
-        vertices.vertex(matrix,(float)(x+dx),(float)(y+dy),0).color(color).endVertex();
+        vertices.addVertex(matrix,(float)(x+dx),(float)(y+dy),0).setColor(color);
     }
 
     // A single batch of thin annular sectors avoids an individual draw

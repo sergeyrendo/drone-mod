@@ -13,17 +13,17 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.event.RenderPlayerEvent;
-import net.minecraftforge.client.event.ViewportEvent;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class IglaView {
     private static float lastRaise, raise;
     private static double fov;
@@ -51,18 +51,21 @@ public final class IglaView {
     }
 
     @SubscribeEvent
-    public static void tick(TickEvent.ClientTickEvent event) {
+    public static void beforeTick(ClientTickEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         ItemStack stack = aiming(mc);
-        if (event.phase == TickEvent.Phase.START) {
-            // Vanilla consumes attacks while an item is in use. Read the bound key before that.
-            if (!stack.isEmpty() && mc.options.keyUse.isDown() && mc.options.keyAttack.consumeClick() && Igla.locked(stack)) {
-                // Silence this lock immediately, even before the server clears it on a slow connection.
-                stopTone(mc);
-                FlightControl.fireIgla(Igla.targetId(stack));
-            }
-            return;
+        // Vanilla consumes attacks while an item is in use. Read the bound key before that.
+        if (!stack.isEmpty() && mc.options.keyUse.isDown() && mc.options.keyAttack.consumeClick() && Igla.locked(stack)) {
+            // Silence this lock immediately, even before the server clears it on a slow connection.
+            stopTone(mc);
+            FlightControl.fireIgla(Igla.targetId(stack));
         }
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        ItemStack stack = aiming(mc);
         if (mc.isPaused()) return;
         lastRaise = raise;
         if (mc.player == null || !mc.player.getMainHandItem().is(KvnMod.IGLA.get())) {
@@ -109,15 +112,15 @@ public final class IglaView {
     }
 
     @SubscribeEvent
-    public static void sight(RenderGuiOverlayEvent.Pre event) {
-        if (!event.getOverlay().id().equals(VanillaGuiOverlay.CROSSHAIR.id())) return;
+    public static void sight(RenderGuiLayerEvent.Pre event) {
+        if (!event.getName().equals(VanillaGuiLayers.CROSSHAIR)) return;
         Minecraft mc = Minecraft.getInstance();
         ItemStack stack = aiming(mc);
         if (stack.isEmpty() || !mc.options.getCameraType().isFirstPerson() || mc.options.hideGui) return;
         event.setCanceled(true);
         var g = event.getGuiGraphics();
         int cx = g.guiWidth() / 2, cy = g.guiHeight() / 2;
-        float partial = event.getPartialTick();
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         float shot = Igla.reloadTicks(stack, mc.level, partial);
         boolean locked = Igla.locked(stack);
         boolean hasTarget = Igla.targetId(stack) != 0;

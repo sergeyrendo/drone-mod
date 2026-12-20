@@ -4,8 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -23,7 +21,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
-import net.minecraftforge.network.NetworkHooks;
 
 import java.util.Comparator;
 import java.util.UUID;
@@ -180,16 +177,16 @@ public final class VideoDevice extends Entity {
     }
 
     private void wire(ServerPlayer player, ItemStack cable) {
-        var tag = cable.getOrCreateTag();
         if (peer != null) {
             player.displayClientMessage(Component.translatable("kvn.video.busy"),true);
             return;
         }
         if (!monitor()) {
-            tag.putUUID("Laptop", getUUID());
+            StackData.update(cable, tag -> tag.putUUID("Laptop", getUUID()));
             player.displayClientMessage(Component.translatable("kvn.video.selected"),true);
             return;
         }
+        var tag = StackData.read(cable);
         if (!tag.hasUUID("Laptop") || !(player.serverLevel().getEntity(tag.getUUID("Laptop")) instanceof VideoDevice laptop)
                 || laptop.monitor() || !laptop.accessible(player) || laptop.peer != null
                 || laptop.distanceToSqr(this)>CABLE_LENGTH*CABLE_LENGTH) {
@@ -198,7 +195,7 @@ public final class VideoDevice extends Entity {
         }
         link(laptop);
         laptop.link(this);
-        tag.remove("Laptop");
+        StackData.update(cable, data -> data.remove("Laptop"));
         if (!player.getAbilities().instabuild) cable.shrink(1);
         player.displayClientMessage(Component.translatable("kvn.video.connected"),true);
     }
@@ -241,12 +238,13 @@ public final class VideoDevice extends Entity {
         }
         if (!(drone instanceof Hornet)) {
             if (!video().isEmpty()) entityData.set(VIDEO,ItemStack.EMPTY);
-        } else if (!FlightControl.linked(video(),drone) || video().getTag().getInt("DroneId") != drone.getId()) {
+        } else if (!FlightControl.linked(video(),drone) || StackData.read(video()).getInt("DroneId") != drone.getId()) {
             var signal = new ItemStack(KvnMod.LAPTOP.get());
-            var tag = signal.getOrCreateTag();
-            tag.putUUID("Drone",drone.getUUID());
-            tag.putInt("DroneId",drone.getId());
-            tag.putLong("PoweredAt",level().getGameTime());
+            StackData.update(signal, tag -> {
+                tag.putUUID("Drone",drone.getUUID());
+                tag.putInt("DroneId",drone.getId());
+                tag.putLong("PoweredAt",level().getGameTime());
+            });
             entityData.set(VIDEO,signal);
         }
     }
@@ -268,15 +266,15 @@ public final class VideoDevice extends Entity {
         if (!monitor()) updateVideo(server.getPlayerByUUID(owner) instanceof ServerPlayer player ? player : null);
     }
 
-    @Override protected void defineSynchedData() {
-        entityData.define(OTHER,-1);
-        entityData.define(PILOT,-1);
-        entityData.define(VIDEO,ItemStack.EMPTY);
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(OTHER,-1);
+        builder.define(PILOT,-1);
+        builder.define(VIDEO,ItemStack.EMPTY);
     }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putUUID("Owner",owner);
-        tag.put("Device",device.save(new CompoundTag()));
+        tag.put("Device",device.saveOptional(registryAccess()));
         if (peer != null) {
             tag.putUUID("Peer",peer);
             tag.putLong("PeerPos",peerPos.asLong());
@@ -285,7 +283,7 @@ public final class VideoDevice extends Entity {
 
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : getUUID();
-        device = ItemStack.of(tag.getCompound("Device"));
+        device = ItemStack.parseOptional(registryAccess(), StackData.upgradeNested(tag.getCompound("Device")));
         if (!device.is(getPickResult().getItem())) device = getPickResult();
         if (FlightControl.powered(device)) FlightControl.stop(device,level());
         if (tag.hasUUID("Peer")) {
@@ -293,9 +291,5 @@ public final class VideoDevice extends Entity {
             peerPos = BlockPos.of(tag.getLong("PeerPos"));
         }
         setBoundingBox(makeBoundingBox());
-    }
-
-    @Override public Packet<ClientGamePacketListener> getAddEntityPacket() {
-        return NetworkHooks.getEntitySpawningPacket(this);
     }
 }

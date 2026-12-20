@@ -15,7 +15,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Vector3f;
 
 import java.util.ArrayDeque;
@@ -96,7 +96,7 @@ final class SkyCases {
         var buffers=mc.renderBuffers().bufferSource();
         var type=RenderType.entityCutoutNoCull(SkyRangerModel.CASE_TEXTURE);
         var out=buffers.getBuffer(type);
-        float t=event.getPartialTick();
+        float t=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var eye=event.getCamera().getPosition();
         for (var c:casings) {
             double distance=c.pos.distanceToSqr(eye);

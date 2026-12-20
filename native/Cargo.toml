@@ -1,0 +1,12 @@
+[package]
+name = "kvn_native"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.82"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni-sys = "=0.3.0"

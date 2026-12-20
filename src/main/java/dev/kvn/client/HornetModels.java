@@ -15,25 +15,26 @@ import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.client.event.ModelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.ModelEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class HornetModels {
-    private static ResourceLocation model(String name) {
-        return ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "hornet/" + name);
+    private static ModelResourceLocation model(String name) {
+        return ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "hornet/" + name));
     }
 
-    private static final ResourceLocation BODY = model("airframe"), PROP = model("propeller");
-    private static final ResourceLocation BASE = model("keyboard"), LID = model("lid");
-    private static final ResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
+    private static final ModelResourceLocation BODY = model("airframe"), PROP = model("propeller");
+    private static final ModelResourceLocation BASE = model("keyboard"), LID = model("lid");
+    private static final ModelResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
 
     @SubscribeEvent public static void parts(ModelEvent.RegisterAdditional event) {
         event.register(BODY);
@@ -52,7 +53,7 @@ public final class HornetModels {
         event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
     }
 
-    private static void part(ItemStack stack, ResourceLocation id, PoseStack pose, MultiBufferSource buffers, int light) {
+    private static void part(ItemStack stack, ModelResourceLocation id, PoseStack pose, MultiBufferSource buffers, int light) {
         var mc = Minecraft.getInstance();
         mc.getItemRenderer().render(stack, ItemDisplayContext.NONE, false, pose, buffers, light,
                 OverlayTexture.NO_OVERLAY, mc.getModelManager().getModel(id));
@@ -166,8 +167,8 @@ public final class HornetModels {
                 for (int sign=-1; sign<=1; sign+=2) {
                     Vec3 v = p.add(edge.scale(sign));
                     int shade = sign<0 ? 22 : 74;
-                    vertices.vertex(pose.last().pose(),(float)v.x,(float)v.y,(float)v.z)
-                            .color(shade,shade+3,shade+7,255).uv2(light).endVertex();
+                    vertices.addVertex(pose.last().pose(),(float)v.x,(float)v.y,(float)v.z)
+                            .setColor(shade,shade+3,shade+7,255).setLight(light);
                 }
             }
         }

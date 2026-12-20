@@ -16,8 +16,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = EntityRenderDispatcher.class, remap = false)
 abstract class SkyDebugMixin {
-    @Inject(method = {"renderHitbox","m_114441_"}, at = @At("HEAD"), cancellable = true)
-    private static void kvn$drawArmor(PoseStack pose, VertexConsumer lines, Entity e, float partial, CallbackInfo ci) {
+    @Inject(method = "renderHitbox", at = @At("HEAD"), cancellable = true)
+    private static void kvn$drawArmor(PoseStack pose, VertexConsumer lines, Entity e, float partial,
+                                      float red, float green, float blue, CallbackInfo ci) {
         if (!(e instanceof SkyRanger sky)) return;
         ci.cancel();
         var mc = Minecraft.getInstance();
@@ -47,9 +48,9 @@ abstract class SkyDebugMixin {
                     var n = new org.joml.Vector3f((float)(edge[3]-edge[0]),(float)(edge[4]-edge[1]),
                             (float)(edge[5]-edge[2])).normalize();
                     for (int i=0;i<=3;i+=3) {
-                        lines.vertex(pose.last().pose(),(float)edge[i],(float)edge[i+1],(float)edge[i+2])
-                                .color(color>>16,color>>8&255,color&255,selected ? 255 : 180)
-                                .normal(pose.last().normal(),n.x,n.y,n.z).endVertex();
+                        lines.addVertex(pose.last().pose(),(float)edge[i],(float)edge[i+1],(float)edge[i+2])
+                                .setColor(color>>16,color>>8&255,color&255,selected ? 255 : 180)
+                                .setNormal(pose.last(),n.x,n.y,n.z);
                     }
                 }
             } else LevelRenderer.renderLineBox(pose,lines,-s.x,-s.y,-s.z,s.x,s.y,s.z,

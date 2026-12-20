@@ -4,8 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -26,7 +24,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.network.NetworkHooks;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -51,7 +48,7 @@ public final class SkyRanger extends Entity {
     public static final int ACQUIRING = 0, TRACKING = 1, READY = 2, LIMIT = 3, BLOCKED = 4;
     private final SkySight cannon = new SkySight();
     private int trackedId, samples;
-    private Vec3 lastContact, motion = Vec3.ZERO;
+    private final double[] contactHistory = new double[6]; // XYZ, filtered velocity
     private Vector3f correction = new Vector3f(), oldCorrection = correction;
     private int nextRadarInput;
     private float scanRate;
@@ -91,20 +88,20 @@ public final class SkyRanger extends Entity {
         blocksBuilding = true;
     }
 
-    @Override protected void defineSynchedData() {
-        for (var seat : SEATS) entityData.define(seat, -1);
-        for (var side : WHEELS) entityData.define(side, 0L);
-        entityData.define(HULL, new Vector3f());
-        entityData.define(GUN, new Vector3f());
-        entityData.define(AMMO, CAPACITY);
-        entityData.define(RELOAD, 0);
-        entityData.define(HATCHES, 0);
-        entityData.define(RADAR, 0);
-        entityData.define(SIGHT,ACQUIRING);
-        entityData.define(ENGINE_LOAD,(byte)0);
-        entityData.define(LEAD,new Vector3f());
-        entityData.define(MARK, Optional.empty());
-        entityData.define(MARK_ENTITY, -1);
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        for (var seat : SEATS) builder.define(seat, -1);
+        for (var side : WHEELS) builder.define(side, 0L);
+        builder.define(HULL, new Vector3f());
+        builder.define(GUN, new Vector3f());
+        builder.define(AMMO, CAPACITY);
+        builder.define(RELOAD, 0);
+        builder.define(HATCHES, 0);
+        builder.define(RADAR, 0);
+        builder.define(SIGHT,ACQUIRING);
+        builder.define(ENGINE_LOAD,(byte)0);
+        builder.define(LEAD,new Vector3f());
+        builder.define(MARK, Optional.empty());
+        builder.define(MARK_ENTITY, -1);
     }
 
     public static final class Deploy extends Item {
@@ -134,9 +131,6 @@ public final class SkyRanger extends Entity {
             return InteractionResult.CONSUME;
         }
 
-        @Override public void initializeClient(java.util.function.Consumer<net.minecraftforge.client.extensions.common.IClientItemExtensions> consumer) {
-            consumer.accept(dev.kvn.client.SkyRangerModel.item());
-        }
     }
 
     @Override protected AABB makeBoundingBox() {
@@ -190,14 +184,12 @@ public final class SkyRanger extends Entity {
         lastLids = currentLids;
         int state = entityData.get(HATCHES);
         if (!level().isClientSide) {
-            for (int role=1; role<=3; role++) {
-                int cursor = frame(state,role);
-                int goal = (state & openFlag(role)) != 0 ? SkyArmor.duration(role) : 0;
-                if (cursor != goal) {
-                    state += Integer.compare(goal,cursor) << (8*(role-1));
-                    if (frame(state,role) == goal) playSound(SoundEvents.IRON_TRAPDOOR_CLOSE,0.5f,1.15f);
-                }
-            }
+            int step = NativeCommon.advanceHatches(state, SkyArmor.duration(DRIVER),
+                    SkyArmor.duration(GUNNER), SkyArmor.duration(COMMANDER));
+            // Only the three cursors and open flags belong in the synchronized state.
+            state = step & 0x07ff_ffff;
+            for (int stops = step >>> 27; stops > 0; stops--)
+                playSound(SoundEvents.IRON_TRAPDOOR_CLOSE, 0.5f, 1.15f);
             entityData.set(HATCHES,state);
         }
         currentLids = state;
@@ -206,7 +198,7 @@ public final class SkyRanger extends Entity {
 
     public SkyArmor.Access access(Player player) {
         Vec3 start = player.getEyePosition();
-        double reach = player.getEntityReach();
+        double reach = player.entityInteractionRange();
         Vec3 end = start.add(player.getLookAngle().scale(reach+2));
         var block = level().clip(new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player));
         return armor().access(start,block.getLocation(),reach);
@@ -481,15 +473,11 @@ public final class SkyRanger extends Entity {
 
     private SkyBallistics.Solution track(Entity contact) {
         Vec3 center = SkyRadar.center(contact,1);
-        if (trackedId!=contact.getId() || center.distanceToSqr(lastContact)>25) {
-            trackedId = contact.getId();
-            samples = 0;
-            motion = contact.getDeltaMovement();
-        } else {
-            motion = motion.lerp(center.subtract(lastContact),samples==1 ? 1 : 0.68);
-        }
-        lastContact = center;
-        samples = Math.min(samples+1,6);
+        Vec3 velocity = contact.getDeltaMovement();
+        samples = NativeCommon.trackContact(contactHistory, trackedId == contact.getId() ? samples : 0,
+                center.x, center.y, center.z, velocity.x, velocity.y, velocity.z);
+        trackedId = contact.getId();
+        Vec3 motion = new Vec3(contactHistory[3], contactHistory[4], contactHistory[5]);
         var solution = SkyBallistics.solve(camera(GUNNER,1),getDeltaMovement(),center,motion);
         entityData.set(LEAD,solution.aim().subtract(center).toVector3f());
         return solution;
@@ -509,14 +497,11 @@ public final class SkyRanger extends Entity {
         if (solution!=null) {
             Vec3 pivot = camera(GUNNER,1);
             Vec3 ray = solution.aim().subtract(pivot);
-            double miss = ray.cross(barrelDirection(1)).length();
-            int state;
-            if (samples<6) state = ACQUIRING;
-            else if (!solution.inRange() || elevation < MIN_ELEVATION || elevation > MAX_ELEVATION) state = LIMIT;
-            else if (obstructed) state = BLOCKED;
-            else if (miss>0.115 || ray.dot(barrelDirection(1))<=0) state = TRACKING;
-            else if (!SkySight.clear(this,pivot,barrelDirection(1),solution.ticks())) state = BLOCKED;
-            else state = READY;
+            Vec3 barrel = barrelDirection(1);
+            boolean inRange = solution.inRange() && elevation >= MIN_ELEVATION && elevation <= MAX_ELEVATION;
+            int state = NativeCommon.sightState(samples, inRange, obstructed,
+                    ray.x, ray.y, ray.z, barrel.x, barrel.y, barrel.z);
+            if (state == READY && !SkySight.clear(this, pivot, barrel, solution.ticks())) state = BLOCKED;
             entityData.set(SIGHT,state);
         }
         if (fireUntil <= tickCount || tickCount < nextShot || reload() > 0 || ammo() <= 0) return;
@@ -618,38 +603,37 @@ public final class SkyRanger extends Entity {
     public double trackDistance(int side, float partial) { return Mth.lerp(partial, previous[side], distance[side]); }
     public float engineLoad() { return entityData.get(ENGINE_LOAD)/100f; }
     public Vec3 enginePosition() { return worldPoint(new Vec3(-9,20,-32),1); }
+    public long previousWheels(int side) { return oldWheels[side]; }
+    public long currentWheels(int side) { return wheels[side]; }
     public float wheelHeight(int side, int index, float partial) {
-        int shift = (index-1)*8;
-        return Mth.lerp(partial, (byte)(oldWheels[side] >> shift), (byte)(wheels[side] >> shift)) / 24f;
+        return NativeCommon.wheelHeight(oldWheels[side], wheels[side], index, partial);
     }
 
     public float beltLift(int side, float z, float partial) {
-        float wheel = Mth.clamp(4+z/12.4f,0,8);
-        int low = Math.min(7,(int)wheel);
-        return Mth.lerp(wheel-low,low == 0 ? 0 : wheelHeight(side,low,partial),
-                low == 7 ? 0 : wheelHeight(side,low+1,partial));
+        return NativeCommon.beltLift(oldWheels[side], wheels[side], z, partial);
     }
 
     private void syncHull() {
         hull = new Vector3f((float)suspension.pitch, (float)suspension.roll, getYRot()*Mth.DEG_TO_RAD);
         entityData.set(HULL, hull);
         for (int side=0; side<2; side++) {
-            long packed = 0;
-            for (int i=1; i<=7; i++) {
-                long h = Math.round(suspension.compression[side*9+i] * 16 * 24);
-                packed |= (h & 255L) << (8*(i-1));
-            }
+            long packed = NativeCommon.packWheels(suspension.compression, side);
             wheels[side] = packed;
             entityData.set(WHEELS.get(side), packed);
         }
     }
 
-    @Override public void lerpTo(double x, double y, double z, float yaw, float pitch, int count, boolean teleport) {
+    @Override public void lerpTo(double x, double y, double z, float yaw, float pitch, int count) {
         setRot(yaw, pitch);
-        if (steps > 0 && !teleport && x == getX() && y == getY() && z == getZ()) return;
+        if (steps > 0 && x == destination.x && y == destination.y && z == destination.z) return;
         destination = new Vec3(x,y,z);
-        steps = teleport ? 1 : 2;
+        steps = Math.clamp(count, 1, 2);
     }
+
+    // Rotation-only packets reuse the current interpolation target.
+    @Override public double lerpTargetX() { return steps > 0 ? destination.x : getX(); }
+    @Override public double lerpTargetY() { return steps > 0 ? destination.y : getY(); }
+    @Override public double lerpTargetZ() { return steps > 0 ? destination.z : getZ(); }
 
     private void interpolate() {
         Vec3 start = position();
@@ -693,8 +677,7 @@ public final class SkyRanger extends Entity {
         if (tickCount >= driveUntil || occupant(DRIVER) == null) throttle = steer = 0;
         // Only replicate demand changes. Wheel travel alone cannot distinguish
         // braking, coasting and a driver pushing against an obstacle.
-        int demand=throttle*drive.speed<0 ? 0 : throttle>0 ? 100 : throttle<0 ? 82 : 0;
-        entityData.set(ENGINE_LOAD,(byte)(steer==0 ? demand : Math.max(62,demand)));
+        entityData.set(ENGINE_LOAD, NativeCommon.engineLoad(drive.speed, throttle, steer));
         double oldSpeed = drive.speed;
         drive.step(throttle,steer,suspension.pitch,suspension.grounded);
         float yaw = Mth.wrapDegrees(getYRot() + (float)drive.turn);
@@ -827,9 +810,5 @@ public final class SkyRanger extends Entity {
         suspension.roll = tag.getDouble("Roll");
         syncHull();
         setBoundingBox(makeBoundingBox());
-    }
-
-    @Override public Packet<ClientGamePacketListener> getAddEntityPacket() {
-        return NetworkHooks.getEntitySpawningPacket(this);
     }
 }

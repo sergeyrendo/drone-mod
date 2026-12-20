@@ -5,16 +5,16 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-/** A box in model space transformed to the world. The enclosing AABB is only a broad phase. */
+/** Minecraft broad phase and coordinate conversion for the Rust collision tests. */
 public class OrientedBox {
     public enum Part { BODY, ARM, MOTOR, BLADE, LEG, CAMERA, POD, RACK, SOCKET, TRACK, TURRET, BARREL, HATCH, CONTACT }
-    private static final Vec3[] WORLD = {new Vec3(1,0,0), new Vec3(0,1,0), new Vec3(0,0,1)};
     public final Part part;
     public final int index;
     public final Vec3 center, half;
     public final Quaternionf rotation;
     public final AABB bounds;
-    private final Vec3 x, y, z;
+    // Local half extents, three world-space basis vectors, world half extents.
+    final double[] geometry;
 
     OrientedBox(Part part, int index, Vec3 center, Vec3 half, Quaternionf rotation) {
         this.part = part;
@@ -22,10 +22,24 @@ public class OrientedBox {
         this.center = center;
         this.half = half;
         this.rotation = rotation;
-        x = rotate(rotation, WORLD[0]);
-        y = rotate(rotation, WORLD[1]);
-        z = rotate(rotation, WORLD[2]);
-        bounds = new AABB(center, center).inflate(radius(WORLD[0]), radius(WORLD[1]), radius(WORLD[2]));
+        Vector3f x = rotation.transform(new Vector3f(1, 0, 0));
+        Vector3f y = rotation.transform(new Vector3f(0, 1, 0));
+        Vector3f z = rotation.transform(new Vector3f(0, 0, 1));
+        geometry = new double[]{half.x, half.y, half.z, x.x, x.y, x.z,
+                y.x, y.y, y.z, z.x, z.y, z.z, 0, 0, 0};
+        NativeCore.bounds(geometry);
+        bounds = new AABB(center, center).inflate(geometry[12], geometry[13], geometry[14]);
+    }
+
+    // Batched airframe output stores center offset, quaternion, then packed geometry.
+    OrientedBox(Part part, int index, Vec3 base, double[] data, int i) {
+        this.part = part;
+        this.index = index;
+        center = base.add(data[i], data[i + 1], data[i + 2]);
+        rotation = new Quaternionf((float)data[i + 3], (float)data[i + 4], (float)data[i + 5], (float)data[i + 6]);
+        geometry = java.util.Arrays.copyOfRange(data, i + 7, i + 22);
+        half = new Vec3(geometry[0], geometry[1], geometry[2]);
+        bounds = new AABB(center, center).inflate(geometry[12], geometry[13], geometry[14]);
     }
 
     static Vec3 rotate(Quaternionf q, Vec3 v) {
@@ -33,78 +47,34 @@ public class OrientedBox {
         return new Vec3(r.x, r.y, r.z);
     }
 
-    Vec3 local(Vec3 point) {
-        Vec3 v = point.subtract(center);
-        return new Vec3(x.dot(v), y.dot(v), z.dot(v));
-    }
+    double[] planes() { return null; }
 
     public Vec3 pick(Vec3 start, Vec3 end) {
-        Vec3 a = local(start), b = local(end);
-        AABB box = new AABB(half.reverse(), half);
-        if (box.contains(a)) return start;
-        return box.clip(a, b).map(p -> center.add(rotate(rotation, p))).orElse(null);
+        Vec3 a = start.subtract(center), b = end.subtract(center);
+        double t = NativeCore.pick(geometry, planes(), a.x, a.y, a.z, b.x, b.y, b.z);
+        return t < 0 ? null : start.lerp(end, t);
     }
 
     boolean contains(Vec3 point) {
-        Vec3 p = local(point);
-        return Math.abs(p.x) <= half.x && Math.abs(p.y) <= half.y && Math.abs(p.z) <= half.z;
+        Vec3 p = point.subtract(center);
+        return NativeCore.contains(geometry, planes(), p.x, p.y, p.z);
     }
 
     boolean intersects(AABB obstacle) {
         return bounds.intersects(obstacle) && contact(obstacle, Vec3.ZERO, Vec3.ZERO) == 0;
     }
 
-    private Vec3 axis(int i) { return i == 0 ? x : i == 1 ? y : z; }
-
-    double radius(Vec3 axis) {
-        return half.x * Math.abs(x.dot(axis)) + half.y * Math.abs(y.dot(axis)) + half.z * Math.abs(z.dot(axis));
-    }
-
-    // Swept separating-axis test. Intersect the time intervals of the six face normals
-    // and nine edge cross products. A stationary touching face allows tangential motion.
     double contact(AABB obstacle, Vec3 offset, Vec3 travel) {
         if (!bounds.move(offset).expandTowards(travel).inflate(1e-6).intersects(obstacle)) return 1;
-        return sweep(obstacle, null, obstacle.getCenter().subtract(center).subtract(offset), travel);
+        Vec3 d = obstacle.getCenter().subtract(center).subtract(offset);
+        return NativeCore.contact(geometry, null, planes(), d.x, d.y, d.z, travel.x, travel.y, travel.z,
+                obstacle.getXsize() * 0.5, obstacle.getYsize() * 0.5, obstacle.getZsize() * 0.5);
     }
 
     double contact(OrientedBox other, Vec3 travel) {
         if (!bounds.expandTowards(travel).inflate(1e-6).intersects(other.bounds)) return 1;
-        return sweep(other.bounds, other, other.center.subtract(center), travel);
-    }
-
-    private double sweep(AABB obstacle, OrientedBox other, Vec3 gap, Vec3 travel) {
-        double enter = Double.NEGATIVE_INFINITY, leave = Double.POSITIVE_INFINITY;
-        double nearest = Double.POSITIVE_INFINITY;
-        boolean closing = false;
-        for (int i = 0; i < 15; i++) {
-            Vec3 axis;
-            if (i < 3) axis = other == null ? WORLD[i] : other.axis(i);
-            else if (i < 6) axis = axis(i-3);
-            else {
-                Vec3 cross = axis(i/3-2).cross(other == null ? WORLD[i%3] : other.axis(i%3));
-                if (cross.lengthSqr() < 1e-12) continue;
-                axis = cross.normalize();
-            }
-            double limit = radius(axis) + (other != null ? other.radius(axis)
-                    : 0.5 * (obstacle.getXsize() * Math.abs(axis.x)
-                    + obstacle.getYsize() * Math.abs(axis.y) + obstacle.getZsize() * Math.abs(axis.z)));
-            double d = gap.dot(axis), speed = travel.dot(axis);
-            double overlap = limit - Math.abs(d);
-            if (overlap < nearest) {
-                nearest = overlap;
-                closing = speed * d > 1e-10;
-            }
-            if (Math.abs(speed) < 1e-9) {
-                if (overlap <= 1e-7) return 1;
-                continue;
-            }
-            double a = (d - limit) / speed, b = (d + limit) / speed;
-            enter = Math.max(enter, Math.min(a,b));
-            leave = Math.min(leave, Math.max(a,b));
-            if (enter > leave || enter >= 1 || leave <= 0) return 1;
-        }
-        if (travel.lengthSqr() == 0) return 0;
-        // A rotating tip may already touch a face. Let it move away from the face.
-        return enter < 0 ? (closing ? 0 : 1) : enter;
+        Vec3 d = other.center.subtract(center);
+        return NativeCore.contact(geometry, other.geometry, planes(), d.x, d.y, d.z,
+                travel.x, travel.y, travel.z, 0, 0, 0);
     }
 }

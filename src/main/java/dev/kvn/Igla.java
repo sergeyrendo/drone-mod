@@ -1,6 +1,6 @@
 package dev.kvn;
 
-import dev.kvn.client.IglaModel;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -15,29 +15,19 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-
-import java.util.function.Consumer;
 
 public final class Igla extends Item {
     public static final int LOCK_TICKS = 30;
     public static final int RELOAD_TICKS = 60;
     public static final int RELOAD_START = 14;
     private static final double RANGE = 128;
-    private static final double ACQUIRE = Math.cos(Math.toRadians(4));
-    private static final double TRACK = Math.cos(Math.toRadians(6));
 
     Igla() {
         super(new Properties().stacksTo(1));
     }
 
     @Override
-    public void initializeClient(Consumer<IClientItemExtensions> consumer) {
-        consumer.accept(IglaModel.INSTANCE);
-    }
-
-    @Override
-    public int getUseDuration(ItemStack stack) {
+    public int getUseDuration(ItemStack stack, LivingEntity user) {
         return 72000;
     }
 
@@ -64,31 +54,33 @@ public final class Igla extends Item {
     }
 
     public static int targetId(ItemStack stack) {
-        return stack.hasTag() ? stack.getTag().getInt("IglaTarget") : 0;
+        return StackData.read(stack).getInt("IglaTarget");
     }
 
     public static boolean locked(ItemStack stack) {
-        return stack.hasTag() && stack.getTag().getBoolean("IglaLocked");
+        return StackData.read(stack).getBoolean("IglaLocked");
     }
 
     public static float trackingTicks(ItemStack stack, Level level, float partial) {
-        return targetId(stack) == 0 ? 0 : level.getGameTime() - stack.getTag().getLong("IglaSince") + partial;
+        var tag = StackData.read(stack);
+        return tag.getInt("IglaTarget") == 0 ? 0 : level.getGameTime() - tag.getLong("IglaSince") + partial;
     }
 
     public static float shotTicks(ItemStack stack, Level level, float partial) {
-        if (!stack.hasTag() || !stack.getTag().contains("IglaFired")) return RELOAD_TICKS;
-        return Math.max(0, level.getGameTime() - stack.getTag().getLong("IglaFired") + partial);
+        var tag = StackData.read(stack);
+        if (!tag.contains("IglaFired")) return RELOAD_TICKS;
+        return Math.max(0, level.getGameTime() - tag.getLong("IglaFired") + partial);
     }
 
     // Keep the tube empty after the last shot. Only start the insertion once a spare is available.
     public static boolean emptyTube(ItemStack stack) {
-        return stack.hasTag() && stack.getTag().getBoolean("IglaEmpty");
+        return StackData.read(stack).getBoolean("IglaEmpty");
     }
 
     public static float reloadTicks(ItemStack stack, Level level, float partial) {
         if (emptyTube(stack)) return RELOAD_START;
-        if (stack.hasTag() && stack.getTag().contains("IglaReload")) {
-            return RELOAD_START + Math.max(0, level.getGameTime() - stack.getTag().getLong("IglaReload") + partial);
+        if (StackData.contains(stack, "IglaReload")) {
+            return RELOAD_START + Math.max(0, level.getGameTime() - StackData.read(stack).getLong("IglaReload") + partial);
         }
         return shotTicks(stack, level, partial);
     }
@@ -97,15 +89,19 @@ public final class Igla extends Item {
     public void inventoryTick(ItemStack stack, Level level, Entity holder, int slot, boolean selected) {
         if (!selected || !(holder instanceof ServerPlayer player) || !emptyTube(stack)
                 || shotTicks(stack, level, 0) < RELOAD_START || !hasAmmo(player)) return;
-        stack.removeTagKey("IglaEmpty");
-        stack.getOrCreateTag().putLong("IglaReload", level.getGameTime());
+        StackData.update(stack, tag -> {
+            tag.remove("IglaEmpty");
+            tag.putLong("IglaReload", level.getGameTime());
+        });
         player.getCooldowns().addCooldown(this, RELOAD_TICKS - RELOAD_START);
     }
 
     private static void clearTarget(ItemStack stack) {
-        stack.removeTagKey("IglaTarget");
-        stack.removeTagKey("IglaSince");
-        stack.removeTagKey("IglaLocked");
+        StackData.update(stack, tag -> {
+            tag.remove("IglaTarget");
+            tag.remove("IglaSince");
+            tag.remove("IglaLocked");
+        });
     }
 
     @Override
@@ -117,12 +113,13 @@ public final class Igla extends Item {
         return drone.getPosition(partial).add(0, drone instanceof Mavic m ? m.bodyOffset() + 4.9 / 40 : Drone.SCALE / 2, 0);
     }
 
-    private static double alignment(Player player, Drone drone) {
+    private static double alignment(Player player, Drone drone, boolean tracking) {
+        if (!drone.isAlive()) return -1;
         Vec3 eye = player.getEyePosition();
         Vec3 aim = center(drone, 1).subtract(eye);
-        if (!drone.isAlive() || aim.lengthSqr() > RANGE * RANGE) return -1;
-        double dot = player.getLookAngle().dot(aim.normalize());
-        if (dot < TRACK || player.level().clip(new ClipContext(eye, eye.add(aim),
+        Vec3 look = player.getLookAngle();
+        double dot = NativeCommon.lockScore(aim.x, aim.y, aim.z, look.x, look.y, look.z, RANGE, tracking);
+        if (dot < 0 || player.level().clip(new ClipContext(eye, eye.add(aim),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).getType() != HitResult.Type.MISS) return -1;
         return dot;
     }
@@ -132,9 +129,9 @@ public final class Igla extends Item {
         Vec3 eye = player.getEyePosition();
         AABB search = new AABB(eye, eye.add(player.getLookAngle().scale(RANGE))).inflate(10);
         Drone best = null;
-        double score = ACQUIRE;
+        double score = -1;
         for (Drone drone : player.level().getEntitiesOfClass(Drone.class, search)) {
-            double dot = alignment(player, drone);
+            double dot = alignment(player, drone, false);
             if (dot > score) {
                 best = drone;
                 score = dot;
@@ -151,22 +148,25 @@ public final class Igla extends Item {
             clearTarget(stack);
             return;
         }
-        if (targetId(stack) != 0 && level.getEntity(targetId(stack)) instanceof Drone drone && alignment(player, drone) >= TRACK) {
+        if (targetId(stack) != 0 && level.getEntity(targetId(stack)) instanceof Drone drone && alignment(player, drone, true) >= 0) {
             if (!locked(stack) && trackingTicks(stack, level, 0) >= LOCK_TICKS) {
-                stack.getOrCreateTag().putBoolean("IglaLocked", true);
+                StackData.update(stack, tag -> tag.putBoolean("IglaLocked", true));
             }
             return;
         }
         clearTarget(stack);
         Drone drone = acquire(player);
         if (drone == null) return;
-        var tag = stack.getOrCreateTag();
-        tag.putInt("IglaTarget", drone.getId());
-        tag.putLong("IglaSince", level.getGameTime());
+        StackData.update(stack, tag -> {
+            tag.putInt("IglaTarget", drone.getId());
+            tag.putLong("IglaSince", level.getGameTime());
+        });
     }
 
     // The packet identifies the lock shown to the shooter. The server owns the timer, aim and ammo.
-    record Fire(int targetId) {
+    record Fire(int targetId) implements CustomPacketPayload {
+        @Override public Type<Fire> type() { return FlightControl.IGLA; }
+
         void handle(ServerPlayer player) {
             if (player == null || !player.isAlive() || player.isSpectator()) return;
             ItemStack stack = player.getMainHandItem();
@@ -175,7 +175,7 @@ public final class Igla extends Item {
                     || player.getCooldowns().isOnCooldown(stack.getItem()) || reloadTicks(stack, level, 0) < RELOAD_TICKS || !locked(stack)
                     || player.getTicksUsingItem() < LOCK_TICKS || trackingTicks(stack, level, 0) < LOCK_TICKS
                     || targetId != Igla.targetId(stack) || !(level.getEntity(targetId) instanceof Drone drone)
-                    || alignment(player, drone) < TRACK) return;
+                    || alignment(player, drone, true) < 0) return;
             var ammo = missile(player);
             if (!player.getAbilities().instabuild && ammo.isEmpty()) return;
             var shot = KvnMod.FLYING_MISSILE.get().create(level);
@@ -184,9 +184,11 @@ public final class Igla extends Item {
             if (!level.addFreshEntity(shot)) return;
             if (!player.getAbilities().instabuild) ammo.shrink(1);
             clearTarget(stack);
-            stack.removeTagKey("IglaReload");
-            if (!hasAmmo(player)) stack.getOrCreateTag().putBoolean("IglaEmpty", true);
-            stack.getOrCreateTag().putLong("IglaFired", level.getGameTime());
+            StackData.update(stack, tag -> {
+                tag.remove("IglaReload");
+                if (!hasAmmo(player)) tag.putBoolean("IglaEmpty", true);
+                tag.putLong("IglaFired", level.getGameTime());
+            });
             player.getCooldowns().addCooldown(stack.getItem(), RELOAD_TICKS);
             level.playSound(null, player.getX(), player.getY(), player.getZ(),
                     KvnMod.IGLA_FIRE.get(), SoundSource.PLAYERS, 3f, 1f);

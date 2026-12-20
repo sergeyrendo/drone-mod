@@ -1,0 +1,98 @@
+package dev.kvn.client;
+
+import org.joml.Quaternionf;
+
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.zip.GZIPInputStream;
+
+/** JNI checks use the shipped library and mesh without starting a game or an OpenGL context. */
+public final class NativeClientTest {
+    public static void main(String[] args) throws IOException {
+        camera();
+        tracks();
+        meshAndSling();
+        controlsAndRadar();
+        soundAndTerrain();
+    }
+
+    private static void soundAndTerrain() {
+        float[] engine = new float[13];
+        int mode = NativeClient.engine(engine, false, true, false, 0, 0, 0);
+        assert mode == 0;
+        mode = NativeClient.engine(engine, true, true, false, 1, 0.4, -0.4);
+        assert mode == 2;
+        for (int i = 0; i < 50; i++) NativeClient.engine(engine, true, true, false, 1, 0.4, -0.4);
+        assert engine[7] > 0 && engine[9] > 0 && engine[11] > 0;
+        float[] cue = new float[4];
+        NativeClient.cue(17.15, false, false, cue);
+        assert Arrays.equals(cue, new float[]{1, 0, 0.78f, 0.66f});
+        int size = NativeClient.MAP_WIDTH;
+        int[] row = new int[3 * size];
+        row[size] = 35;
+        row[2 * size + 1] = -1;
+        NativeClient.shade(row, 0, 0, 0.5, 192);
+        assert row[0] == 35 && row[2 * size] == 0xff0d0c0a && row[2 * size + 1] == 0xff211912;
+    }
+
+    private static void camera() {
+        float[] lens = new float[4];
+        float rad = (float) Math.PI / 180;
+        for (int yaw = -180; yaw <= 180; yaw += 30) {
+            for (int pitch = -180; pitch <= 180; pitch += 15) {
+                for (int roll = -180; roll <= 180; roll += 30) {
+                    var craft = new Quaternionf().rotationYXZ(yaw * rad, pitch * rad, roll * rad);
+                    NativeClient.lens(craft.x, craft.y, craft.z, craft.w, 1, lens);
+                    // Camera.setRotation in 1.21 looks along -Z. Drone models face +Z.
+                    var actual = new Quaternionf().rotationYXZ((float) Math.PI - lens[0] * rad,
+                            -lens[1] * rad, -lens[2] * rad);
+                    var expected = craft.rotateY((float) Math.PI);
+                    assert Math.abs(actual.dot(expected)) > 0.99999f : Arrays.toString(lens);
+                    assert Math.abs(lens[3] - 70 * rad) < 1e-5f;
+                }
+            }
+        }
+    }
+
+    private static void tracks() throws IOException {
+        try (var stream = NativeClientTest.class.getResourceAsStream("/assets/kvn/models/skyranger_35.mesh.gz");
+             var input = new DataInputStream(new GZIPInputStream(stream))) {
+            var path = new float[input.readInt() * 2];
+            for (int i = 0; i < path.length; i++) path[i] = input.readFloat();
+            var frame = new float[3 + NativeClient.SHOES * 3];
+            NativeClient.belt(path, 0, 0, 0, 0, frame);
+            assert frame[3] == path[0] && frame[4] == path[1];
+            NativeClient.belt(path, 0, 0x050403020100ffL, 0.7f, -84000.75, frame);
+            for (float value : frame) assert Float.isFinite(value);
+        }
+    }
+
+    private static void meshAndSling() {
+        float[] quad = new float[20];
+        quad[5] = quad[11] = 1;
+        assert Arrays.equals(NativeClient.normals(quad), new float[]{0, 0, 1});
+        assert NativeClient.normals(new float[0]).length == 0;
+        float[] rest = new float[42], points = new float[84];
+        for (int i = 0; i < rest.length; i += 3) {
+            rest[i] = i / 90f;
+            rest[i + 1] = -0.1f;
+        }
+        System.arraycopy(rest, 0, points, 0, rest.length);
+        System.arraycopy(rest, 0, points, rest.length, rest.length);
+        NativeClient.sling(points, rest, 0, -0.01f, 0, 0, 0, 0, 1);
+        assert points[1] == rest[1] && points[40] == rest[40];
+        assert points[4] < rest[4];
+    }
+
+    private static void controlsAndRadar() {
+        float[] look = new float[4];
+        NativeClient.routeLook(look, -16, 8, 4, false);
+        NativeClient.routeLook(look, 29, -70, 4, true);
+        assert Arrays.equals(look, new float[]{-2, -4, 0.5f, -0.95f});
+        double[] contacts = {0, 0, 1, 0, 0, 0, 0, 2, 1, 3, 0, -4, 0, 1, 0, 1, 3, 0};
+        int visible = NativeClient.radar(contacts, 0, 0, 0, 1, 5, true);
+        assert visible == 1;
+        assert contacts[1] == 37 && contacts[2] == 5 && contacts[4] == 20 && contacts[8] == 1;
+    }
+}

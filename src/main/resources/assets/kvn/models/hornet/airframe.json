@@ -1,5 +1,5 @@
 {
-  "loader": "forge:obj",
+  "loader": "neoforge:obj",
   "model": "kvn:models/hornet/airframe.obj",
   "automatic_culling": false,
   "flip_v": true,

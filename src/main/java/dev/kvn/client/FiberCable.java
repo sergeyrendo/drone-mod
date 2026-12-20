@@ -11,10 +11,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /** Cosmetic paid-out fibre. Only the server decides when a propeller jams. */
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FiberCable {
     private static final Map<Drone, FiberCable> CABLES = new WeakHashMap<>();
     private static final double STEP = 0.8;
@@ -85,7 +85,7 @@ public final class FiberCable {
         for (var entity : mc.level.entitiesForRendering()) {
             if (!(entity instanceof Drone drone) || drone.cableAnchor().isEmpty()) continue;
             var fiber = CABLES.computeIfAbsent(drone, d -> new FiberCable(d.cableAnchor().orElseThrow()));
-            float t = event.getPartialTick();
+            float t = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             var pivot = drone.getPosition(t).add(0, Drone.SCALE * 0.5, 0);
             Quaternionf rotation = drone.orientation(t);
             Vec3 tail = local(pivot, rotation, 0, 10, -33);
@@ -128,10 +128,10 @@ public final class FiberCable {
         if (normal.lengthSqr() == 0) return;
         for (Vec3 point : new Vec3[]{a, b}) {
             Vec3 edge = normal.scale(Mth.clamp(point.length() * 0.0014, 0.009, 0.035));
-            vertices.vertex(pose, (float)(point.x-edge.x), (float)(point.y-edge.y), (float)(point.z-edge.z))
-                    .color(21, 25, 30, 255).uv2(light).endVertex();
-            vertices.vertex(pose, (float)(point.x+edge.x), (float)(point.y+edge.y), (float)(point.z+edge.z))
-                    .color(142, 159, 166, 255).uv2(light).endVertex();
+            vertices.addVertex(pose, (float)(point.x-edge.x), (float)(point.y-edge.y), (float)(point.z-edge.z))
+                    .setColor(21, 25, 30, 255).setLight(light);
+            vertices.addVertex(pose, (float)(point.x+edge.x), (float)(point.y+edge.y), (float)(point.z+edge.z))
+                    .setColor(142, 159, 166, 255).setLight(light);
         }
     }
 }

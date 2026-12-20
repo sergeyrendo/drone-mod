@@ -12,8 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(value = Shapes.class, remap = false)
 abstract class SkyCollisionMixin {
     // EntityGetter calls Shapes.create on each collidable entity's bounds.
-    @Inject(method = {"create(Lnet/minecraft/world/phys/AABB;)Lnet/minecraft/world/phys/shapes/VoxelShape;",
-            "m_83064_"}, at = @At("HEAD"), cancellable = true)
+    @Inject(method = "create(Lnet/minecraft/world/phys/AABB;)Lnet/minecraft/world/phys/shapes/VoxelShape;", at = @At("HEAD"), cancellable = true)
     private static void kvn$skyShape(AABB bounds, CallbackInfoReturnable<VoxelShape> result) {
         if (bounds instanceof SkyArmor.Target target) result.setReturnValue(target.shape());
     }

@@ -2,6 +2,7 @@ package dev.kvn;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.FlyingMob;
@@ -17,7 +18,6 @@ import java.util.List;
 /** Both the sight and the operator console use server-verified contacts. */
 public final class SkyRadar {
     public static final int RANGE = 192;
-    private static final double CONE = Math.cos(Math.toRadians(9));
 
     public static Vec3 center(Entity e, float partial) {
         if (e instanceof Hornet) return e.getPosition(partial).add(0,Hornet.PIVOT,0);
@@ -74,10 +74,12 @@ public final class SkyRadar {
 
     // Report only visible aircraft to operators. Some mobs and Mavics have
     // a shorter vanilla entity tracking distance than the radar display.
-    public record Sweep(int vehicle, List<Contact> contacts) {
+    public record Sweep(int vehicle, List<Contact> contacts) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<Sweep> type() { return FlightControl.SWEEP; }
+
         static Sweep capture(SkyRanger sky, Player observer, List<Entity> aircraft) {
             return new Sweep(sky.getId(),aircraft.stream().map(e -> new Contact(e.getId(),center(e,1),
-                    e.getDeltaMovement(),e instanceof Drone d ? d.alliedTo(observer) : observer.isAlliedTo(e),Type.of(e))).toList());
+                    e.getDeltaMovement(),e instanceof Drone d ? d.alliedTo(observer) : observer.isAlliedTo(e),SkyRadar.Type.of(e))).toList());
         }
 
         void write(FriendlyByteBuf buf) {
@@ -94,22 +96,21 @@ public final class SkyRadar {
         static Sweep read(FriendlyByteBuf buf) {
             return new Sweep(buf.readVarInt(),buf.readList(b -> new Contact(b.readVarInt(),
                     new Vec3(b.readDouble(),b.readDouble(),b.readDouble()),
-                    new Vec3(b.readFloat(),b.readFloat(),b.readFloat()),b.readBoolean(),b.readEnum(Type.class))));
+                    new Vec3(b.readFloat(),b.readFloat(),b.readFloat()),b.readBoolean(),b.readEnum(SkyRadar.Type.class))));
         }
     }
 
     public static Contact select(List<Contact> contacts, Level level, Vec3 eye, Vec3 look) {
-        Contact best = null;
-        double score = CONE;
-        for (Contact e : contacts) {
-            Vec3 delta = e.position(level,1).subtract(eye);
-            double alignment = look.dot(delta.normalize());
-            if (alignment > score || alignment == score && best != null
-                    && delta.lengthSqr() < best.position(level,1).distanceToSqr(eye)) {
-                score = alignment;
-                best = e;
-            }
+        if (contacts.isEmpty()) return null;
+        double[] positions = new double[contacts.size() * 3];
+        int i = 0;
+        for (Contact contact : contacts) {
+            Vec3 point = contact.position(level, 1);
+            positions[i++] = point.x - eye.x;
+            positions[i++] = point.y - eye.y;
+            positions[i++] = point.z - eye.z;
         }
-        return best;
+        int selected = NativeCommon.selectContact(positions, look.x, look.y, look.z);
+        return selected < 0 ? null : contacts.get(selected);
     }
 }

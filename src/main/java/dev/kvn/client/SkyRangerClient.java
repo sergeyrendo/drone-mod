@@ -6,6 +6,7 @@ import dev.kvn.SkyRanger;
 import dev.kvn.SkyRadar;
 import net.minecraft.client.gui.GuiGraphics;
 import dev.kvn.SkyRadar.Contact;
+import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -14,23 +15,23 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.RenderGuiEvent;
-import net.minecraftforge.client.event.RenderHandEvent;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.event.RenderPlayerEvent;
-import net.minecraftforge.client.event.ViewportEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.lwjgl.glfw.GLFW;
 import java.util.List;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class SkyRangerClient {
     static final KeyMapping RELOAD = new KeyMapping("key.kvn.sky.reload", GLFW.GLFW_KEY_R, "key.categories.kvn");
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
@@ -75,14 +76,14 @@ public final class SkyRangerClient {
         if (zoom>1) event.setFOV(Math.toDegrees(2*Math.atan(Math.tan(Math.toRadians(event.getFOV())/2)/zoom)));
     }
 
-    @SubscribeEvent public static void overlay(RenderGuiOverlayEvent.Pre event) {
+    @SubscribeEvent public static void overlay(RenderGuiLayerEvent.Pre event) {
         if (Minecraft.getInstance().screen instanceof SkyRadarScreen) {
             event.setCanceled(true);
             return;
         }
         if (!SkyOptics.active()) return;
-        var id = event.getOverlay().id();
-        if (id.equals(VanillaGuiOverlay.CROSSHAIR.id()) || id.equals(VanillaGuiOverlay.HOTBAR.id())) event.setCanceled(true);
+        var id = event.getName();
+        if (id.equals(VanillaGuiLayers.CROSSHAIR) || id.equals(VanillaGuiLayers.HOTBAR)) event.setCanceled(true);
     }
 
     @SubscribeEvent public static void seat(InputEvent.Key event) {
@@ -106,11 +107,11 @@ public final class SkyRangerClient {
         event.setCanceled(true);
     }
 
-    @SubscribeEvent public static void joined(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
+    @SubscribeEvent public static void joined(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide() && event.getEntity() instanceof SkyRanger sky) SkyEngine.watch(sky);
     }
 
-    @SubscribeEvent public static void unload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+    @SubscribeEvent public static void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             SkyEngine.clear();
             SkyParticles.clear();
@@ -124,7 +125,7 @@ public final class SkyRangerClient {
         var mc=Minecraft.getInstance();
         var sky=vehicle();
         if (sky==null || mc.screen!=null || mc.getCameraEntity()!=mc.player) return;
-        float steps=(float)event.getScrollDelta();
+        float steps=(float)event.getScrollDeltaY();
         if (!mc.options.getCameraType().isFirstPerson()) {
             desiredChase=Mth.clamp(desiredChase-steps*1.5f,5,27);
         } else if (sky.seat(mc.player)==SkyRanger.GUNNER && sky.lockId()<=0) {
@@ -133,8 +134,7 @@ public final class SkyRangerClient {
         event.setCanceled(true);
     }
 
-    @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         var sky = vehicle();
         if (!mc.isPaused()) {
@@ -214,29 +214,37 @@ public final class SkyRangerClient {
         var mc = Minecraft.getInstance();
         var sky = vehicle();
         var camera = event.getCamera();
-        if (sky == null || camera.getEntity() != mc.player) return;
+        if (sky == null || camera.getEntity() != mc.player || camera.isDetached()
+                || sky.seat(mc.player) != SkyRanger.GUNNER) return;
         float partial = (float)event.getPartialTick();
+        event.setPitch(Mth.clamp(event.getPitch(), -SkyRanger.MAX_ELEVATION, -SkyRanger.MIN_ELEVATION));
+        SkyOptics.stabilize(event, sky, tracked(sky, partial), partial);
+    }
+
+    public static void positionCamera(Camera camera, float partial) {
+        var mc = Minecraft.getInstance();
+        var sky = vehicle();
+        if (sky == null || camera != mc.gameRenderer.getMainCamera() || camera.getEntity() != mc.player) return;
+        viewYaw = camera.getYRot();
+        // HUD projection uses positive Z for forward, the render camera uses negative Z.
+        view.set(camera.rotation()).rotateY(Mth.PI);
         if (camera.isDetached()) {
             Vec3 origin = sky.camera(0,partial);
             camera.setPosition(origin);
-            double distance=Mth.lerp(partial,oldChase,chase);
+            float distance=Mth.lerp(partial,oldChase,chase);
             var look=new Vec3(camera.getLookVector());
             if (look.y<=0) {
                 camera.setPosition(origin.subtract(look.scale(camera.getMaxZoom(distance))));
             } else {
                 // Looking nearly straight up would put the chase camera under
                 // the tracks. Swing behind the vehicle, preserving the aim.
-                Vec3 back=Vec3.directionFromRotation(0,event.getYaw()).reverse();
+                Vec3 back=Vec3.directionFromRotation(0,camera.getYRot()).reverse();
                 Vec3 offset=back.scale(distance).add(0,Math.min(2.1,look.y*7),0).normalize().scale(distance);
                 camera.setPosition(chasePosition(sky,origin,offset));
             }
         } else {
             int role = sky.seat(mc.player);
             camera.setPosition(role==SkyRanger.GUNNER ? sky.gunnerEye(partial) : sky.camera(role,partial));
-            if (role == SkyRanger.GUNNER) {
-                event.setPitch(Mth.clamp(event.getPitch(),-SkyRanger.MAX_ELEVATION,-SkyRanger.MIN_ELEVATION));
-                SkyOptics.stabilize(event,sky,tracked(sky,partial),partial);
-            }
         }
     }
 
@@ -249,15 +257,6 @@ public final class SkyRangerClient {
             if (hit.getType()!=HitResult.Type.MISS) allowed=Math.min(allowed,start.distanceTo(hit.getLocation()));
         }
         return origin.add(offset.scale(allowed/length));
-    }
-
-    // Forge applies camera event angles to the render matrix without
-    // updating Camera.rotation(). Project the overlays in the same frame.
-    @SubscribeEvent(priority=EventPriority.LOWEST)
-    public static void sightFrame(ViewportEvent.ComputeCameraAngles event) {
-        if (vehicle()==null) return;
-        viewYaw = event.getYaw();
-        view.rotationYXZ(-viewYaw*Mth.DEG_TO_RAD,event.getPitch()*Mth.DEG_TO_RAD,0);
     }
 
     @SubscribeEvent public static void projection(RenderLevelStageEvent event) {
@@ -294,13 +293,14 @@ public final class SkyRangerClient {
         int role = sky.seat(mc.player);
         if (role == 0) return;
         boolean scanning = (role == SkyRanger.GUNNER || role == SkyRanger.COMMANDER) && sky.radarOn();
-        Vec3 target = scanning ? tracked(sky,event.getPartialTick()) : null;
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        Vec3 target = scanning ? tracked(sky,partial) : null;
         if (role == SkyRanger.GUNNER && target==null && mc.options.getCameraType().isFirstPerson()) {
-            SkyOptics.manual(g,sky,event.getPartialTick(),projection);
+            SkyOptics.manual(g,sky,partial,projection);
         } else if (role == SkyRanger.GUNNER && target==null) {
             // The mouse requests a direction. Project the actual barrel so
             // the gunner can see when the traverse motor has caught up.
-            var bore = view.transformInverse(sky.barrelDirection(event.getPartialTick()).toVector3f());
+            var bore = view.transformInverse(sky.barrelDirection(partial).toVector3f());
             float focal = cy*projection/Math.max(0.01f,bore.z);
             int bx = Mth.clamp(Math.round(cx-bore.x*focal),22,g.guiWidth()-22);
             int by = Mth.clamp(Math.round(cy-bore.y*focal),18,g.guiHeight()-44);
@@ -312,10 +312,9 @@ public final class SkyRangerClient {
             g.fill(bx,by-16,bx+1,by-7,color);
             g.fill(bx-1,by-1,bx+2,by+2,color);
         }
-        Vec3 mark = sky.marker(event.getPartialTick());
+        Vec3 mark = sky.marker(partial);
         if (mark != null) marker(g,mark,5,0xffffbf47);
         if (scanning) {
-            float partial = event.getPartialTick();
             Contact selected = SkyRadar.select(contacts,sky.level(),sky.camera(role,partial),mc.player.getViewVector(partial));
             SkyScope.draw(g,sky,contacts,selected,partial);
             if (target!=null) {
@@ -330,7 +329,7 @@ public final class SkyRangerClient {
         var camera = mc.gameRenderer.getMainCamera();
         Vec3 delta = mark.subtract(camera.getPosition());
         var local = view.transformInverse(delta.toVector3f());
-        // Camera in 1.20.1 uses +Z forward and +X to the viewer's left.
+        // positionCamera converts the render orientation to HUD axes (+Z forward, +X left).
         float scale = cy * projection / Math.max(0.01f,local.z);
         int x = Mth.clamp(Math.round(cx - local.x*scale),22,g.guiWidth()-22);
         int y = Mth.clamp(Math.round(cy - local.y*scale),14,g.guiHeight()-52);

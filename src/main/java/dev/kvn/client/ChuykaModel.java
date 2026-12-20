@@ -129,10 +129,10 @@ public final class ChuykaModel {
     }
 
     private static void rect(VertexConsumer v, Matrix4f m, float x, float y, float r, float top, float z, int color) {
-        v.vertex(m,x,y,z).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        v.vertex(m,r,y,z).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        v.vertex(m,r,top,z).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
-        v.vertex(m,x,top,z).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        v.addVertex(m,x,y,z).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        v.addVertex(m,r,y,z).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        v.addVertex(m,r,top,z).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        v.addVertex(m,x,top,z).setColor(color).setLight(LightTexture.FULL_BRIGHT);
     }
 
     private static int strength(int i) { return signal == null ? 0 : signal.levels()[i]; }

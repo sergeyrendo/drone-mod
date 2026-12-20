@@ -1,11 +1,8 @@
 package dev.kvn;
 
-import com.google.common.collect.ImmutableMultimap;
-import com.google.common.collect.Multimap;
-import dev.kvn.client.Grip;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.core.Direction;
@@ -13,13 +10,10 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-
-import java.util.UUID;
-import java.util.function.Consumer;
 
 public final class Handheld {
     public static boolean supported(ItemStack stack) {
@@ -31,12 +25,18 @@ public final class Handheld {
     }
 
     static final class DroneItem extends Item {
-        private static final Multimap<Attribute, AttributeModifier> CARRY = ImmutableMultimap.of(
-                Attributes.MOVEMENT_SPEED, new AttributeModifier(UUID.fromString("6abe6b5a-d87d-4044-98bd-b30e24e95016"),
-                "KVN drone weight", -0.25, AttributeModifier.Operation.MULTIPLY_TOTAL));
+        private static final ItemAttributeModifiers CARRY = ItemAttributeModifiers.builder()
+                .add(Attributes.MOVEMENT_SPEED, new AttributeModifier(
+                        ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "drone_weight"),
+                        -0.25, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL), EquipmentSlotGroup.MAINHAND)
+                .build();
 
         DroneItem() {
-            super(new Properties().stacksTo(1));
+            this(false);
+        }
+
+        DroneItem(boolean heavy) {
+            super(new Properties().stacksTo(1).attributes(heavy ? CARRY : ItemAttributeModifiers.EMPTY));
         }
 
         @Override
@@ -69,15 +69,6 @@ public final class Handheld {
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
 
-        @Override
-        public Multimap<Attribute, AttributeModifier> getDefaultAttributeModifiers(EquipmentSlot slot) {
-            return this == KvnMod.DRONE_ITEM.get() && slot == EquipmentSlot.MAINHAND ? CARRY : super.getDefaultAttributeModifiers(slot);
-        }
-
-        @Override
-        public void initializeClient(Consumer<IClientItemExtensions> consumer) {
-            consumer.accept(Grip.INSTANCE);
-        }
     }
 
     static final class Radio extends Item {
@@ -89,11 +80,6 @@ public final class Handheld {
             if (this == KvnMod.LAPTOP.get() && context.isSecondaryUseActive()
                     && !FlightControl.powered(context.getItemInHand())) return VideoDevice.place(context);
             return InteractionResult.PASS;
-        }
-
-        @Override
-        public void initializeClient(Consumer<IClientItemExtensions> consumer) {
-            consumer.accept(Grip.INSTANCE);
         }
 
         @Override

@@ -7,14 +7,14 @@ import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.ViewportEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ChipaInput {
     private static float previous, current;
 
@@ -35,20 +35,23 @@ public final class ChipaInput {
         }
     }
 
-    @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
+    @SubscribeEvent public static void beforeTick(ClientTickEvent.Pre event) {
+        var mc = Minecraft.getInstance();
+        if (!held(mc) || mc.isPaused()) return;
+        // Vanilla consumes attacks while holding use. Read the click before that happens.
+        if (mc.screen == null && mc.options.keyAttack.consumeClick()) {
+            FlightControl.chipa(Chipa.Action.FIRE);
+        }
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (!held(mc)) {
             previous = current = 0;
             return;
         }
         if (mc.isPaused()) return;
-        if (event.phase == TickEvent.Phase.START) {
-            // Vanilla consumes attacks while holding use. Read the click before that happens.
-            if (mc.screen == null && mc.options.keyAttack.consumeClick()) {
-                FlightControl.chipa(Chipa.Action.FIRE);
-            }
-            return;
-        }
         previous = current;
         boolean raised = mc.screen == null && mc.player.getUseItem().is(KvnMod.CHIPA.get())
                 && !Chipa.reloading(mc.player.getMainHandItem());

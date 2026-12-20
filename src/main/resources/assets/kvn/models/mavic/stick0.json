@@ -1,5 +1,5 @@
 {
-  "loader": "forge:obj",
+  "loader": "neoforge:obj",
   "model": "kvn:models/mavic/stick0.obj",
   "automatic_culling": false,
   "flip_v": true,

@@ -34,14 +34,14 @@ public final class SkyArmor {
     public static int duration(int role) { return DATA.hatches[role-1].frames.length-1; }
 
     public static Hatch hatch(int role, float time) {
-        var frames = DATA.hatches[role-1].frames;
-        float t = Mth.clamp(time,0,frames.length-1);
-        int i = Math.min((int)t,frames.length-2);
-        return new Hatch(Mth.lerp(t-i,frames[i][0],frames[i+1][0]),
-                Mth.lerp(t-i,frames[i][1],frames[i+1][1]));
+        float[] sample = new float[3];
+        NativeCore.sample(HATCH_KEYS[role - 1], time, sample);
+        return new Hatch(sample[0], sample[1]);
     }
 
     private static final Data DATA = load();
+    private static final float[][] HATCH_KEYS = hatchKeys();
+    private static final float[][] COVER_KEYS = coverKeys();
     private static final List<Local> MODEL = model();
     private static final Vec3 TURRET_PIVOT = new Vec3(0,35.38,18.32);
     private static final Vec3 BARREL_PIVOT = new Vec3(0,45.1,-1.28);
@@ -79,13 +79,39 @@ public final class SkyArmor {
         return List.copyOf(model);
     }
 
-    public static float coverAngle(float barrel, int leaf) {
+    // Convert the model's tables to the same (time, X, Y, Z) curves used by AnimationTrack.
+    private static float[][] hatchKeys() {
+        float[][] keys = new float[DATA.hatches.length][];
+        for (int i = 0; i < keys.length; i++) {
+            var frames = DATA.hatches[i].frames;
+            keys[i] = new float[4 * frames.length];
+            for (int t = 0; t < frames.length; t++) {
+                keys[i][4*t] = t;
+                keys[i][4*t+1] = frames[t][0];
+                keys[i][4*t+2] = frames[t][1];
+            }
+        }
+        return keys;
+    }
+
+    private static float[][] coverKeys() {
         var angles = DATA.angles;
-        int k = 1;
-        while (k < angles.length-1 && angles[k][0] < barrel) k++;
-        float[] a = angles[k-1], b = angles[k];
-        float t = Mth.clamp((barrel-a[0])/(b[0]-a[0]),0,1);
-        return Mth.lerp(t,a[leaf+1],b[leaf+1]);
+        int leaves = angles[0].length - 1;
+        float[][] keys = new float[(leaves + 2) / 3][4 * angles.length];
+        for (int i = 0; i < angles.length; i++) {
+            for (int leaf = 0; leaf < leaves; leaf++) {
+                float[] curve = keys[leaf / 3];
+                curve[4*i] = angles[i][0];
+                curve[4*i+1+leaf%3] = angles[i][leaf+1];
+            }
+        }
+        return keys;
+    }
+
+    public static float coverAngle(float barrel, int leaf) {
+        float[] sample = new float[3];
+        NativeCore.sample(COVER_KEYS[leaf / 3], barrel, sample);
+        return sample[leaf % 3];
     }
 
     private record Frame(Vec3 origin, Vec3 pivot, Quaternionf rotation) {

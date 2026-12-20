@@ -1,6 +1,7 @@
 package dev.kvn;
 
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.LivingEntity;
@@ -9,7 +10,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** One launch and at most one impact per round. Vector is the initial
  * velocity on launch, or the outward surface normal on impact. */
-public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) {
+public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implements CustomPacketPayload {
+    @Override public Type<SkyBurst> type() { return FlightControl.SKY_BURST; }
+
     public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST }
 
     static long key(SkyRanger sky, int launch) {

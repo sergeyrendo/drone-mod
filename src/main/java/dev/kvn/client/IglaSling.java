@@ -13,20 +13,22 @@ import java.util.WeakHashMap;
 final class IglaSling {
     private static final int LINKS = 13;
     private static final WeakHashMap<Player, IglaSling> states = new WeakHashMap<>();
-    private static final Vector3f[] rest = new Vector3f[LINKS + 1];
-    private static final float[] lengths = new float[LINKS];
+    private static final int POSITIONS = 3 * (LINKS + 1);
+    private static final float[] rest = new float[POSITIONS];
 
     static void bind(int link, float[] pivot) {
         states.clear();
         // The last bone is authored backwards from the rear mounting pin.
-        rest[link == LINKS ? LINKS : link - 1] = new Vector3f(pivot);
+        System.arraycopy(pivot, 0, rest, 3 * (link == LINKS ? LINKS : link - 1), 3);
         if (link == LINKS) {
-            rest[LINKS - 1] = new Vector3f(9.2864f, 3.1072f - 4.8f, 0.96f).div(16);
-            for (int i = 0; i < LINKS; i++) lengths[i] = rest[i].distance(rest[i + 1]);
+            int i = 3 * (LINKS - 1);
+            rest[i] = 9.2864f / 16;
+            rest[i + 1] = (3.1072f - 4.8f) / 16;
+            rest[i + 2] = 0.96f / 16;
         }
     }
 
-    private final Vector3f[] points = new Vector3f[LINKS + 1], previous = new Vector3f[LINKS + 1];
+    private final float[] points = new float[POSITIONS * 2];
     private final Quaternionf lastRotation = new Quaternionf();
     private final Vector3f lastMotion = new Vector3f();
     private int tick = Integer.MIN_VALUE;
@@ -48,41 +50,16 @@ final class IglaSling {
         var motion = new Vector3f((float)(player.getX() - player.xo) * side,
                 (float)(player.getY() - player.yo), (float)(player.getZ() - player.zo));
         if (tick != player.tickCount - 1 || firstPerson != first || motion.lengthSquared() > 2) {
-            for (int i = 0; i <= LINKS; i++) {
-                points[i] = new Vector3f(rest[i]);
-                previous[i] = new Vector3f(rest[i]);
-            }
+            System.arraycopy(rest, 0, points, 0, POSITIONS);
+            System.arraycopy(rest, 0, points, POSITIONS, POSITIONS);
         } else {
             // Integrate in tube coordinates, rotating gravity, movement and angular inertia into that space.
             var inverse = new Quaternionf(rotation).conjugate();
             var impulse = inverse.transform(new Vector3f(lastMotion).sub(motion)).mul(0.16f);
             impulse.x -= (pose.recoil - recoil) * 0.055f;
-            var gravity = inverse.transform(new Vector3f(0, -0.014f, 0));
-            var delta = inverse.mul(lastRotation);
-            for (int i = 1; i < LINKS; i++) {
-                var point = points[i];
-                var velocity = new Vector3f(point).sub(previous[i]).mul(0.83f);
-                var turn = delta.transform(new Vector3f(point)).sub(point).mul(0.28f);
-                velocity.add(impulse).add(gravity).add(turn);
-                if (velocity.lengthSquared() > 0.0036f) velocity.normalize(0.06f);
-                previous[i].set(point);
-                point.add(velocity).lerp(rest[i], 0.055f);
-            }
-            // Alternate sweep direction to avoid favouring one pin. Keep the webbing outside the tube.
-            var correction = new Vector3f();
-            for (int pass = 0; pass < 12; pass++) {
-                for (int k = 0; k < LINKS; k++) {
-                    int i = (pass & 1) == 0 ? k : LINKS - 1 - k;
-                    var a = points[i];
-                    var b = points[i + 1];
-                    correction.set(b).sub(a);
-                    float length = Math.max(0.00001f, correction.length());
-                    correction.mul((1 - lengths[i] / length) * (i == 0 || i == LINKS - 1 ? 1 : 0.5f));
-                    if (i > 0) a.add(correction);
-                    if (i + 1 < LINKS) b.sub(correction);
-                }
-                for (int i = 1; i < LINKS; i++) points[i].y = Math.min(points[i].y, -0.075f);
-            }
+            impulse.add(inverse.transform(new Vector3f(0, -0.014f, 0)));
+            var delta = inverse.mul(lastRotation).normalize();
+            NativeClient.sling(points, rest, impulse.x, impulse.y, impulse.z, delta.x, delta.y, delta.z, delta.w);
         }
         lastMotion.set(motion);
         lastRotation.set(rotation);
@@ -91,14 +68,19 @@ final class IglaSling {
         tick = player.tickCount;
     }
 
+    private Vector3f samplePoint(int offset, float partial) {
+        return new Vector3f(Mth.lerp(partial, points[offset + POSITIONS], points[offset]),
+                Mth.lerp(partial, points[offset + POSITIONS + 1], points[offset + 1]),
+                Mth.lerp(partial, points[offset + POSITIONS + 2], points[offset + 2]));
+    }
+
     void transform(Matrix4f matrix, int link, float partial) {
-        int i = link - 1;
-        var a = previous[i].lerp(points[i], partial, new Vector3f());
-        var b = previous[i + 1].lerp(points[i + 1], partial, new Vector3f());
-        var axis = new Vector3f(rest[i + 1]).sub(rest[i]);
-        var direction = b.sub(a);
+        int i = 3 * (link - 1);
+        var a = samplePoint(i, partial);
+        var direction = samplePoint(i + 3, partial).sub(a);
         if (direction.lengthSquared() < 1e-8f) return;
+        var axis = new Vector3f(rest[i + 3] - rest[i], rest[i + 4] - rest[i + 1], rest[i + 5] - rest[i + 2]);
         matrix.translate(a).rotate(new Quaternionf().rotationTo(axis, direction))
-                .translate(-rest[i].x, -rest[i].y, -rest[i].z);
+                .translate(-rest[i], -rest[i + 1], -rest[i + 2]);
     }
 }

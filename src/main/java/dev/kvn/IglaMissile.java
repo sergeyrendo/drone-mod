@@ -1,6 +1,7 @@
 package dev.kvn;
 
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -19,7 +20,7 @@ public final class IglaMissile extends Projectile {
     // The folded round first moves at 0.4 s in the supplied fire clip.
     public static final int LAUNCH_TICKS = 8;
     public static final int EXIT_TICKS = 12;
-    private static final double SPEED = 1.65;
+    private final double[] nextPosition = new double[3];
     private Drone target;
 
     public IglaMissile(EntityType<? extends IglaMissile> type, Level level) {
@@ -37,7 +38,7 @@ public final class IglaMissile extends Projectile {
     }
 
     @Override
-    protected void defineSynchedData() {}
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {}
 
     @Override
     public void tick() {
@@ -53,9 +54,11 @@ public final class IglaMissile extends Projectile {
         if (tickCount < EXIT_TICKS) return;
         setInvisible(false);
         Vec3 destination = Igla.center(target, 1);
-        Vec3 delta = destination.subtract(position());
-        boolean reaches = delta.lengthSqr() <= SPEED * SPEED;
-        Vec3 next = reaches ? destination : position().add(delta.normalize().scale(SPEED));
+        nextPosition[0] = destination.x;
+        nextPosition[1] = destination.y;
+        nextPosition[2] = destination.z;
+        boolean reaches = NativeCommon.missileStep(nextPosition, getX(), getY(), getZ());
+        Vec3 next = new Vec3(nextPosition[0], nextPosition[1], nextPosition[2]);
         // Sweep every step, including the last one, so even thin cover stops the projectile.
         var block = server.clip(new ClipContext(position(), next, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
         if (block.getType() != HitResult.Type.MISS) {
@@ -85,7 +88,7 @@ public final class IglaMissile extends Projectile {
 
     private void burst(ServerLevel level, Vec3 point) {
         FlightControl.broadcast(level, new GrenadeBurst(point, Grenade.Kind.OFSP_25, List.of()));
-        level.playSound(null, point.x, point.y, point.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 4, 1.1f);
+        level.playSound(null, point.x, point.y, point.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4, 1.1f);
         discard();
     }
 

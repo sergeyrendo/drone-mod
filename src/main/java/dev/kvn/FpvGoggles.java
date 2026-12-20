@@ -28,7 +28,7 @@ final class FpvGoggles extends Item implements Equipable {
             return;
         }
         FlightControl.stop(stack, player.level());
-        stack.getOrCreateTag().putUUID("Drone", drone.getUUID());
+        StackData.update(stack, tag -> tag.putUUID("Drone", drone.getUUID()));
         player.displayClientMessage(Component.translatable("kvn.goggles.paired"), true);
     }
 
@@ -43,8 +43,10 @@ final class FpvGoggles extends Item implements Equipable {
             player.displayClientMessage(Component.translatable("kvn.goggles.failed"), true);
             return;
         }
-        stack.getOrCreateTag().putInt("DroneId", drone.getId());
-        stack.getOrCreateTag().putLong("PoweredAt", player.level().getGameTime());
+        StackData.update(stack, tag -> {
+            tag.putInt("DroneId", drone.getId());
+            tag.putLong("PoweredAt", player.level().getGameTime());
+        });
     }
 
     @Override

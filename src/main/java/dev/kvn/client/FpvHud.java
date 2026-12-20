@@ -18,16 +18,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.event.RenderHandEvent;
-import net.minecraftforge.client.event.RenderHighlightEvent;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.event.entity.player.ItemTooltipEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.event.RenderHighlightEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FpvHud {
     private static final ResourceLocation FPV = texture("fpv");
     private static final ResourceLocation SPEED = texture("slow_down");
@@ -117,11 +117,11 @@ public final class FpvHud {
     }
 
     @SubscribeEvent
-    public static void hideVanilla(RenderGuiOverlayEvent.Pre event) {
-        var id = event.getOverlay().id();
-        if (held().getItem() instanceof Chuyka && id.equals(VanillaGuiOverlay.CROSSHAIR.id())) event.setCanceled(true);
+    public static void hideVanilla(RenderGuiLayerEvent.Pre event) {
+        var id = event.getName();
+        if (held().getItem() instanceof Chuyka && id.equals(VanillaGuiLayers.CROSSHAIR)) event.setCanceled(true);
         if ((!Display.receiver(Minecraft.getInstance()).isEmpty() || Display.onRadio(held()) || ChuykaModel.raised())
-                && !id.equals(VanillaGuiOverlay.CHAT_PANEL.id()))
+                && !id.equals(VanillaGuiLayers.CHAT))
             event.setCanceled(true);
     }
 

@@ -18,13 +18,13 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
-import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
-import net.minecraftforge.client.extensions.common.IClientItemExtensions;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Vector3f;
 
 import java.io.DataInputStream;
@@ -35,18 +35,17 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     private static final ResourceLocation MESH = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/skyranger_35.mesh.gz");
     private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/skyranger_35.png");
     private static final String[] COVERS = {"mantlet_flap","flap_leaf_1","flap_leaf_2","flap_leaf_3","flap_leaf_4"};
     private static final String[] LIDS = {"hatch_driver","hatch_gunner","hatch_commander"};
-    private static final double SHOE_PITCH = 2.906905;
     private static final Map<String,Part> parts = new HashMap<>();
     private static final ResourceLocation CASE_MESH = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/sky_case.mesh.gz");
     static final ResourceLocation CASE_TEXTURE = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/sky_case.png");
     private static Part casing,smallCase;
-    private static float[][] path;
+    private static float[] path;
 
     private SkyRangerModel(EntityRendererProvider.Context context) {
         super(context);
@@ -71,7 +70,7 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
                 casing = readPart(shell,new Vector3f());
                 smallCase = readPart(shell,new Vector3f());
                 parts.clear();
-                path = table(input,2);
+                path = readFloats(input, 2);
                 int count = input.readInt();
                 for (int i=0; i<count; i++) {
                     String name = new String(input.readNBytes(input.readInt()), StandardCharsets.US_ASCII);
@@ -85,35 +84,18 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     }
 
     private static Part readPart(DataInputStream input,Vector3f pivot) throws IOException {
-        float[] vertices = new float[input.readInt()*20];
-        for (int j=0; j<vertices.length; j++) vertices[j] = input.readFloat();
-        return new Part(pivot,vertices,normals(vertices));
+        float[] vertices = readFloats(input, 20);
+        return new Part(pivot, vertices, NativeClient.normals(vertices));
     }
 
     static void drawCase(PoseStack pose,VertexConsumer out,int light,boolean close) {
         if (casing!=null) (close ? casing : smallCase).draw(pose,out,light);
     }
 
-    private static float[][] table(DataInputStream in, int columns) throws IOException {
-        float[][] data = new float[in.readInt()][columns];
-        for (float[] row : data) for (int i=0; i<columns; i++) row[i] = in.readFloat();
+    private static float[] readFloats(DataInputStream input, int columns) throws IOException {
+        float[] data = new float[Math.multiplyExact(input.readInt(), columns)];
+        for (int i = 0; i < data.length; i++) data[i] = input.readFloat();
         return data;
-    }
-
-    private static float[] normals(float[] vertices) {
-        float[] result = new float[vertices.length/20*3];
-        var a = new Vector3f();
-        var b = new Vector3f();
-        for (int i=0,j=0; i<vertices.length; i+=20,j+=3) {
-            a.set(vertices[i+5]-vertices[i],vertices[i+6]-vertices[i+1],vertices[i+7]-vertices[i+2]);
-            b.set(vertices[i+10]-vertices[i],vertices[i+11]-vertices[i+1],vertices[i+12]-vertices[i+2]);
-            a.cross(b).normalize();
-            if (!a.isFinite()) a.set(0,1,0);
-            result[j] = a.x;
-            result[j+1] = a.y;
-            result[j+2] = a.z;
-        }
-        return result;
     }
 
     private record Part(Vector3f pivot, float[] vertices, float[] normals) {
@@ -125,7 +107,7 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
                 normal.set(normals[j],normals[j+1],normals[j+2]).mul(transform.normal()).normalize();
                 for (int k=i; k<i+20; k+=5) {
                     p.set(vertices[k],vertices[k+1],vertices[k+2]).mulPosition(transform.pose());
-                    out.vertex(p.x,p.y,p.z,1,1,1,1,vertices[k+3],vertices[k+4],
+                    out.addVertex(p.x,p.y,p.z,0xffffffff,vertices[k+3],vertices[k+4],
                             OverlayTexture.NO_OVERLAY,light,normal.x,normal.y,normal.z);
                 }
             }
@@ -214,49 +196,24 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     private static void belt(SkyRanger sky, int side, float partial, PoseStack pose, VertexConsumer out, int light) {
         String suffix = side == 0 ? "_l_0" : "_r_0";
         double travel = sky == null ? 0 : sky.trackDistance(side,partial)*16;
-        // The source animation has 7 road-wheel, 6 drive-wheel and 15
-        // return-roller revolutions per 84 shoes of travel.
-        double cycle = -travel * (2*Math.PI / (84*SHOE_PITCH));
+        float[] frame = new float[3 + NativeClient.SHOES * 3];
+        NativeClient.belt(path, sky == null ? 0 : sky.previousWheels(side), sky == null ? 0 : sky.currentWheels(side),
+                partial, travel, frame);
         for (int i=0; i<=8; i++) {
             boolean road = i>0 && i<8;
             Part wheel = parts.get("wheel"+suffix+i), axle = parts.get("axle"+suffix+i);
             float y = wheel.pivot.y + (road && sky != null ? sky.wheelHeight(side,i,partial) : 0);
-            wheel.at(pose,out,light,y,wheel.pivot.z,(float)(cycle * (road ? 7 : 6)));
+            wheel.at(pose,out,light,y,wheel.pivot.z,frame[road ? 0 : 1]);
             axle.at(pose,out,light,y,axle.pivot.z,0);
             if (i < 4) {
                 Part roller = parts.get("roller"+suffix+i);
-                roller.at(pose,out,light,roller.pivot.y,roller.pivot.z,(float)(cycle*15));
+                roller.at(pose,out,light,roller.pivot.y,roller.pivot.z,frame[2]);
             }
         }
 
-        // Re-measure the deformed loop. Equal arc distances keep adjacent
-        // shoes together around the end wheels and across uneven ground.
-        int n = path.length;
-        float[] y = new float[n], arc = new float[n+1];
-        for (int i=0; i<n; i++) {
-            float z = path[i][1];
-            y[i] = path[i][0] + (sky != null && path[i][0]<10 ? sky.beltLift(side,z,partial) : 0);
-        }
-        for (int i=0; i<n; i++) {
-            int next = (i+1)%n;
-            arc[i+1] = arc[i] + (float)Math.hypot(y[next]-y[i],path[next][1]-path[i][1]);
-        }
         Part shoe = parts.get("shoe"+suffix+"0");
-        float spacing = arc[n]/84;
-        int section = 0;
-        // Compression may change the loop length. Keep phase independent
-        // of it, even after travelling thousands of blocks.
-        double links = travel/SHOE_PITCH;
-        double phase = (links - Math.floor(links))*spacing;
-        for (int i=0; i<84; i++) {
-            float d = (float)(phase + spacing*i);
-            while (section<n-1 && arc[section+1]<d) section++;
-            int prev = (section+n-1)%n, next = (section+1)%n, after = (section+2)%n;
-            float f = (d-arc[section])/(arc[section+1]-arc[section]);
-            float dz = Mth.lerp(f,path[next][1]-path[prev][1],path[after][1]-path[section][1]);
-            float dy = Mth.lerp(f,y[next]-y[prev],y[after]-y[section]);
-            shoe.at(pose,out,light,Mth.lerp(f,y[section],y[next]),Mth.lerp(f,path[section][1],path[next][1]),
-                    (float)Math.atan2(-dy,dz));
+        for (int i = 3; i < frame.length; i += 3) {
+            shoe.at(pose, out, light, frame[i], frame[i + 1], frame[i + 2]);
         }
     }
 

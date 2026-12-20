@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 public final class FlyingNet extends Projectile {
     private static final EntityDataAccessor<Long> FIRED = SynchedEntityData.defineId(FlyingNet.class, EntityDataSerializers.LONG);
     private static final AnimationTrack OPEN = load();
+    private final double[] velocity = new double[3];
 
     private static AnimationTrack load() {
         // The visible weave and the swept collision volume must unfold at the same rate.
@@ -41,8 +42,8 @@ public final class FlyingNet extends Projectile {
         super(type, level);
     }
 
-    @Override protected void defineSynchedData() {
-        entityData.define(FIRED, 0L);
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(FIRED, 0L);
     }
 
     void launch(Player player) {
@@ -50,9 +51,12 @@ public final class FlyingNet extends Projectile {
         entityData.set(FIRED, level().getGameTime());
         // Start behind the muzzle so a shot against a wall cannot spawn through it.
         double side = player.getMainArm() == HumanoidArm.RIGHT ? 1 : -1;
-        var offset = Vec3.directionFromRotation(0, player.getYRot()+90).scale(side*0.14).add(0,-0.10,0);
-        setPos(player.getEyePosition().add(offset));
-        setDeltaMovement(player.getLookAngle().scale(1.25).subtract(offset.scale(0.13)).add(0,0.055,0));
+        var right = Vec3.directionFromRotation(0, player.getYRot()+90);
+        var look = player.getLookAngle();
+        double[] launch = new double[6];
+        NativeCommon.launchNet(launch, side, right.x, right.z, look.x, look.y, look.z);
+        setPos(player.getEyePosition().add(launch[0], launch[1], launch[2]));
+        setDeltaMovement(launch[3], launch[4], launch[5]);
     }
 
     public float time(float partial) {
@@ -121,7 +125,8 @@ public final class FlyingNet extends Projectile {
             discard();
             return;
         }
-        setDeltaMovement(step.scale(0.96).add(0,-0.018,0));
+        NativeCommon.advanceNet(velocity, step.x, step.y, step.z);
+        setDeltaMovement(velocity[0], velocity[1], velocity[2]);
     }
 
     @Override public boolean shouldRenderAtSqrDistance(double distance) {

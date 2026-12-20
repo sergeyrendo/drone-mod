@@ -19,21 +19,22 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.ForgeEventFactory;
-import net.minecraftforge.event.level.ExplosionEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-@Mod.EventBusSubscriber(modid = KvnMod.ID)
+@EventBusSubscriber(modid = KvnMod.ID)
 public final class Grenade extends ThrowableItemProjectile {
+    private final double[] motion = new double[3];
     private static final EntityDataAccessor<Float> RELEASE_YAW =
             SynchedEntityData.defineId(Grenade.class, EntityDataSerializers.FLOAT);
 
-    @Override protected void defineSynchedData() {
-        super.defineSynchedData();
-        entityData.define(RELEASE_YAW, 0f);
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(RELEASE_YAW, 0f);
     }
 
     public float releaseYaw() { return entityData.get(RELEASE_YAW); }
@@ -98,14 +99,14 @@ public final class Grenade extends ThrowableItemProjectile {
         BlockHitResult pick = level().clip(new ClipContext(eye, far, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
         if (pick.getType() == HitResult.Type.BLOCK && pick.getLocation().y < getY()) {
             setNoGravity(true);
-            setDeltaMovement(pick.getLocation().subtract(position()).normalize().scale(0.85));
+            adjustVelocity(pick.getLocation().subtract(position()));
         } else {
             setDeltaMovement(0, -0.16, 0);
         }
     }
 
     @Override
-    protected float getGravity() {
+    protected double getDefaultGravity() {
         return Kind.of(getItem()).gravity;
     }
 
@@ -116,9 +117,12 @@ public final class Grenade extends ThrowableItemProjectile {
         // A missed pick (e.g. a block removed in flight) must still fall back to earth.
         if (isNoGravity() && (tickCount >= 80 || isInWater())) setNoGravity(false);
         if (isInWater()) return;
-        var velocity = getDeltaMovement();
-        if (isNoGravity()) setDeltaMovement(velocity.normalize().scale(0.85));
-        else setDeltaMovement(velocity.scale(1.0 / (1.0 + Kind.of(getItem()).drag * velocity.length())));
+        adjustVelocity(getDeltaMovement());
+    }
+
+    private void adjustVelocity(Vec3 velocity) {
+        NativeCommon.grenadeVelocity(motion, velocity.x, velocity.y, velocity.z, Kind.of(getItem()).drag, isNoGravity());
+        setDeltaMovement(motion[0], motion[1], motion[2]);
     }
 
     @Override
@@ -141,14 +145,14 @@ public final class Grenade extends ThrowableItemProjectile {
 
     void detonate(ServerLevel server, Vec3 center) {
         Kind kind = Kind.of(getItem());
-        // Use vanilla damage and Forge hooks, but replace the white explosion packet with SnAssets.
+        // Keep vanilla damage and NeoForge hooks while sending our custom particle packet.
         Explosion blast = new Explosion(server, this, center.x, center.y, center.z, kind.strength,
                 false, Explosion.BlockInteraction.KEEP);
-        if (ForgeEventFactory.onExplosionStart(server, blast)) return;
+        if (EventHooks.onExplosionStart(server, blast)) return;
         blast.explode();
         blast.finalizeExplosion(false);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
-        server.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE,
+        server.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),
                 SoundSource.BLOCKS, 4, 1.1f - 0.1f * kind.strength);
         GrenadeBurst.emit(server, this, center, kind);
     }
@@ -159,7 +163,7 @@ public final class Grenade extends ThrowableItemProjectile {
         if (explosion.getDirectSourceEntity() instanceof Grenade) {
             // Vanilla adds one point of damage even if exposure is zero.
             event.getAffectedEntities().removeIf(e -> e instanceof LivingEntity
-                    && Explosion.getSeenPercent(explosion.getPosition(), e) == 0);
+                    && Explosion.getSeenPercent(explosion.center(), e) == 0);
         }
     }
 }

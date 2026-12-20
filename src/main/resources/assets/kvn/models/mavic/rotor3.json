@@ -1,5 +1,5 @@
 {
-  "loader": "forge:obj",
+  "loader": "neoforge:obj",
   "model": "kvn:models/mavic/rotor3.obj",
   "automatic_culling": false,
   "flip_v": true,

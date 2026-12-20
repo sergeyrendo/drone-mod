@@ -61,12 +61,12 @@ final class SkyOptics {
         return f*f*(3-2*f);
     }
 
-    static void stabilize(net.minecraftforge.client.event.ViewportEvent.ComputeCameraAngles event,
+    static void stabilize(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event,
                           SkyRanger sky,Vec3 target,float partial) {
         float t = amount(partial);
         if (target!=null) lastView = target.add(sky.lead(partial).scale(0.45));
         if (lastView==null || t==0) return;
-        Vec3 d = lastView.subtract(event.getCamera().getPosition());
+        Vec3 d = lastView.subtract(sky.gunnerEye(partial));
         event.setYaw(Mth.rotLerp(t,event.getYaw(),(float)Math.toDegrees(Math.atan2(-d.x,d.z))));
         event.setPitch(Mth.lerp(t,event.getPitch(),(float)-Math.toDegrees(Math.atan2(d.y,d.horizontalDistance()))));
     }

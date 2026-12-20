@@ -1,6 +1,8 @@
 package dev.kvn;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -104,7 +106,8 @@ final class SkySight {
         FlightControl.broadcast(level,sky,SkyBurst.impact(level,id,hit,flight));
         Vec3 p=hit.point();
         var blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
-                p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false);
+                p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
+                ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
         // without triggering the drone's own secondary warhead.
