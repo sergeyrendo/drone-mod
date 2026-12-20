@@ -23,7 +23,7 @@ import org.lwjgl.opengl.GL11;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Alpha mask for the white-hot camera. Only active during the Mavic camera pass. */
+/** Alpha mask used only during the white-hot camera pass. */
 @Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ThermalMask {
     private record Subject(LivingEntity entity, PoseStack pose) {}

@@ -57,7 +57,7 @@ public final class Airframe {
         }
     }
 
-    static Rotor rotor(Drone drone, int index) {
+    public static Rotor rotor(Drone drone, int index) {
         return (drone instanceof Mavic ? MAVIC_ROTORS : KVN_ROTORS).get(index);
     }
     private final List<OrientedBox> boxes = new ArrayList<>();
@@ -70,7 +70,13 @@ public final class Airframe {
         boolean client = drone.level().isClientSide;
         Vec3 base = client ? drone.getPosition(partial) : drone.position();
         float spin = drone.rotorAngle(partial);
-        if (drone instanceof Mavic m) {
+        if (drone instanceof Hornet) {
+            unit = 1.0 / 16;
+            originY = 6.02;
+            pivot = base.add(0, Hornet.PIVOT, 0);
+            attitude = drone.orientation(partial);
+            hornet(drone, spin);
+        } else if (drone instanceof Mavic m) {
             unit = 1.0 / 40;
             originY = 4.9;
             pivot = base.add(0, originY * unit + m.bodyOffset(), 0);
@@ -83,6 +89,28 @@ public final class Airframe {
             attitude = drone.orientation(partial);
             kvn(drone, spin);
         }
+    }
+
+    // Same 180-degree Y rotation as hornet.mjs. Split the taper so the tail and
+    // wing tips don't acquire a fuselage-sized collision volume.
+    private void hornet(Drone drone, float spin) {
+        box(BODY,0,0,6,1, 3.95,3.75,18);
+        box(BODY,1,0,6,13, 3.35,3.1,6);
+        box(POD,0,0,6.12,18, 2.45,2.25,4.6);
+        box(CAMERA,0,0,6.43,21.42, 1.8,1.52,2.36);
+        box(BODY,2,0,6,-11.5, 2.8,2.6,7);
+        box(BODY,3,0,6,-17, 1.65,1.55,4.3);
+        box(RACK,0,0,8.66,0.46, 6.34,1.55,8.41);
+        for (int i=0; i<2; i++) {
+            int side = i == 0 ? -1 : 1;
+            box(ARM,i,side*11.25,7.35,0.48, 19.5,1.02,4.04);
+            box(ARM,i,side*22.4,7.35,0.48, 2.95,0.69,3.14);
+        }
+        box(ARM,2,0,5.75,-17.38, 15.96,0.53,2.95);
+        oriented(BODY,4,0,9,-18, 0.72,5.05,2.8, new Quaternionf().rotationX(-0.4f));
+        box(MOTOR,0,0,6.02,-19.95, 1.46,1.38,1.68);
+        if (!drone.brokenRotor(0)) oriented(BLADE,0,0,6.02,-20.45,
+                7.24,0.57,0.2,new Quaternionf().rotationZ(spin + 0.3927f));
     }
 
     private void mavic(Mavic drone, float spin) {
@@ -242,7 +270,8 @@ public final class Airframe {
     boolean hitsEntity(Drone drone, Vec3 travel) {
         if (travel.lengthSqr() < 1e-12) return false;
         for (var other : drone.level().getEntities(drone,bounds.expandTowards(travel),
-                e -> e.isAlive() && !e.isSpectator() && e.isPickable())) {
+                e -> e.isAlive() && !e.isSpectator() && e.isPickable()
+                        && !(drone instanceof Hornet hornet && hornet.leaving(e)))) {
             for (var box : boxes) {
                 if (box.part != SOCKET && box.contact(other.getBoundingBox(),Vec3.ZERO,travel) < 1) return true;
             }

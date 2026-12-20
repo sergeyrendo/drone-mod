@@ -1,5 +1,6 @@
 package dev.kvn;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -30,6 +31,7 @@ import net.minecraftforge.network.NetworkHooks;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.util.Optional;
 import java.util.UUID;
 
 public class Drone extends Entity {
@@ -50,6 +52,11 @@ public class Drone extends Entity {
     private float yawRate, motorPower;
     private static final EntityDataAccessor<Float> ROTOR = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> BROKEN_ROTORS = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Optional<BlockPos>> ANCHOR =
+            SynchedEntityData.defineId(Drone.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
+    private static final EntityDataAccessor<Integer> WINDING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
+    public static final int JAM_DEGREES = 720;
+    private float cableYaw, cablePitch, cableRoll;
     private float rotorAngle, rotorStep, rotorPower;
     private int lastShotId, lastShotTick = -1;
     protected int lastInput;
@@ -81,6 +88,11 @@ public class Drone extends Entity {
         return pilot == player;
     }
 
+    protected boolean ownerAvailable() {
+        return owner != null && level().getPlayerByUUID(owner) instanceof ServerPlayer player
+                && player.isAlive() && !player.isSpectator() && available(player);
+    }
+
     protected boolean canService(Player player) {
         return pilot == null && (!damaged() || onGround()) && (owner == null || owner.equals(player.getUUID()));
     }
@@ -88,6 +100,7 @@ public class Drone extends Entity {
     void connect(ServerPlayer player) {
         owner = player.getUUID();
         pilot = player;
+        if (getType() == KvnMod.FLYING_DRONE.get() && cableAnchor().isEmpty()) entityData.set(ANCHOR, Optional.of(blockPosition()));
         resetInput();
         entityData.set(POWER, damaged() ? 0 : 50);
         motorPower = power();
@@ -126,8 +139,33 @@ public class Drone extends Entity {
         return (entityData.get(BROKEN_ROTORS) & (1 << index)) != 0;
     }
 
+    public Optional<BlockPos> cableAnchor() { return entityData.get(ANCHOR); }
+    public int winding() { return entityData.get(WINDING); }
+    public boolean tangled() { return Math.abs(winding()) >= JAM_DEGREES; }
+
+    public int cableRotor() { return winding() < 0 ? 0 : 2; }
+
     public boolean damaged() {
-        return entityData.get(BROKEN_ROTORS) != 0;
+        return entityData.get(BROKEN_ROTORS) != 0 || tangled();
+    }
+
+    // Count actual signed frame rotations, including rolls beyond 360 degrees.
+    // Turning back unwinds the same axis. Tilting the camera alone cannot wind the fibre.
+    private void windCable(float yaw, float pitch, float roll) {
+        if (cableAnchor().isEmpty()) return;
+        cableYaw += yaw;
+        cablePitch += pitch;
+        cableRoll += roll;
+        float twist = Math.abs(cableYaw) > Math.abs(cablePitch) ? cableYaw : cablePitch;
+        if (Math.abs(cableRoll) > Math.abs(twist)) twist = cableRoll;
+        // Replicate in five-degree steps. Preserve the full precision for the next tick.
+        int angle = Mth.clamp((int)(twist / 5) * 5, -JAM_DEGREES, JAM_DEGREES);
+        entityData.set(WINDING, angle);
+        if (tangled()) {
+            stall(cableRotor());
+            rotorPower = 0;
+            level().playSound(null, blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE, SoundSource.NEUTRAL, 1, 0.55f);
+        }
     }
 
     @Override
@@ -158,9 +196,7 @@ public class Drone extends Entity {
         if (part.part == OrientedBox.Part.POD) {
             detonate(server, part.index, hit.point(), source.getEntity());
         } else if (part.part == OrientedBox.Part.BLADE) {
-            entityData.set(BROKEN_ROTORS, entityData.get(BROKEN_ROTORS) | (1 << part.index));
-            resetInput();
-            entityData.set(POWER, 0);
+            breakRotor(part.index);
             Vec3 p = hit.point();
             server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
             server.playSound(null, p.x, p.y, p.z, SoundEvents.ITEM_BREAK, SoundSource.NEUTRAL, 1, 0.8f);
@@ -168,20 +204,54 @@ public class Drone extends Entity {
         return true;
     }
 
-    private Vec3 spinOut(Vec3 velocity) {
+    private void breakRotor(int index) {
+        if (brokenRotor(index)) return;
+        // The Mavic gimbal can look straight down while the frame is level.
+        if (this instanceof Mavic m && !damaged()) {
+            entityData.set(ROTATION, MavicCamera.body(m, getYRot(), 1));
+        }
+        entityData.set(BROKEN_ROTORS, entityData.get(BROKEN_ROTORS) | (1 << index));
+        stall(index);
+    }
+
+    private void stall(int index) {
+        resetInput();
+        entityData.set(POWER, 0);
+        if (onGround() || this instanceof Hornet) return;
+        var rotor = Airframe.rotor(this, index);
+        Vec3 side = OrientedBox.rotate(entityData.get(ROTATION), new Vec3(rotor.x(), 0, rotor.z()).normalize());
+        double kick = this instanceof Mavic ? 0.38 : 0.14;
+        setDeltaMovement(getDeltaMovement().add(side.x * kick, 0, side.z * kick));
+    }
+
+    protected Vec3 spinOut(Vec3 velocity) {
         if (onGround() && velocity.y <= 0) {
             levelFrame();
             return new Vec3(0, -GRAVITY, 0);
         }
-        var rotor = Airframe.rotor(this, Integer.numberOfTrailingZeros(entityData.get(BROKEN_ROTORS)));
-        yawRate = Mth.lerp(0.13f, yawRate, 27f * rotor.sign());
+        // Opposite corners balance the bank. Adjacent losses pull toward their common side.
+        int x = 0, z = 0, spin = 0;
+        for (int i = 0; i < 4; i++) {
+            if (!brokenRotor(i) && !(tangled() && i == cableRotor())) continue;
+            var rotor = Airframe.rotor(this, i);
+            x += rotor.x() > 0 ? 1 : -1;
+            z += rotor.z() > 0 ? 1 : -1;
+            spin += rotor.sign();
+        }
+        boolean mavic = this instanceof Mavic;
+        yawRate = mavic ? Mth.lerp(0.13f, yawRate, 12f * Integer.signum(spin)) : 0;
         setYRot(getYRot() + yawRate);
-        // Bank toward the missing propeller while retaining the incoming flight direction.
-        Quaternionf bank = new Quaternionf().rotationY(-getYRot() * Mth.DEG_TO_RAD)
-                .rotateX(Math.copySign(0.30f, rotor.z())).rotateZ(-Math.copySign(0.30f, rotor.x()));
+        Vec3 side = new Vec3(x, 0, z).normalize();
+        float heading = -getYRot() * Mth.DEG_TO_RAD;
+        Quaternionf bank = new Quaternionf().rotationY(heading);
+        if (x != 0 || z != 0) {
+            bank.rotateAxis(mavic ? 0.76f : 1.12f, (float) side.z, 0, (float) -side.x);
+        }
         entityData.set(ROTATION, new Quaternionf(entityData.get(ROTATION))
-                .rotateLocalY(-yawRate * Mth.DEG_TO_RAD).slerp(bank, 0.14f));
-        return velocity.add(0, -GRAVITY, 0).multiply(0.965, 0.956, 0.965);
+                .rotateLocalY(-yawRate * Mth.DEG_TO_RAD).slerp(bank, 0.18f).normalize());
+        Vec3 drift = side.yRot(heading).scale(mavic ? 0.053 : 0.029);
+        return velocity.add(drift).add(0, mavic ? -GRAVITY : -GRAVITY * MASS, 0)
+                .multiply(0.965, 0.956, 0.965);
     }
 
     public float rotorAngle(float partial) {
@@ -211,6 +281,8 @@ public class Drone extends Entity {
         pitchDelta -= pitchStep;
         rollDelta -= rollStep;
         entityData.set(ROTATION, rotation);
+        windCable(heading, pitchStep, rollStep);
+        if (tangled()) return getDeltaMovement();
         Vector3f thrust = rotation.transform(new Vector3f(0, 1, 0));
         // Hover at half throttle. A heavy airframe has less excess lift above hover.
         double force = GRAVITY * (motorPower <= 50 ? motorPower / 50.0 : 1 + (motorPower - 50) / (85.0 * MASS));
@@ -260,8 +332,12 @@ public class Drone extends Entity {
             }
             pilot = null;
             disconnect();
+            if (isRemoved()) return;
         }
         Vec3 velocity = damaged() ? spinOut(getDeltaMovement()) : flightVelocity(getDeltaMovement(), pilot != null);
+        if (!(this instanceof Mavic) && (!onGround() || velocity.y > 0) && tickCount % 10 == 1) {
+            DroneView.loadFlightPath(this, velocity);
+        }
         if (getY() + velocity.y > level().getMaxBuildHeight() - 1) {
             velocity = velocity.with(Direction.Axis.Y, Math.min(0, velocity.y));
         }
@@ -310,7 +386,7 @@ public class Drone extends Entity {
         FlightControl.crashed(server, this);
         FlightControl.broadcast(server, new GrenadeBurst(point, Grenade.Kind.OFSP_25, java.util.List.of()));
         discard();
-        server.explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.NONE);
+        server.explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.BLOCK);
     }
 
     private static boolean hardHit(double speed, double distance) {
@@ -356,18 +432,34 @@ public class Drone extends Entity {
         entityData.define(POWER, 0);
         entityData.define(ROTOR, 0f);
         entityData.define(BROKEN_ROTORS, 0);
+        entityData.define(ANCHOR, Optional.empty());
+        entityData.define(WINDING, 0);
     }
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         levelFrame();
         entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
+        if (getType() == KvnMod.FLYING_DRONE.get() && tag.contains("FiberAnchor")) {
+            entityData.set(ANCHOR, Optional.of(BlockPos.of(tag.getLong("FiberAnchor"))));
+            cableYaw = tag.getFloat("FiberYaw");
+            cablePitch = tag.getFloat("FiberPitch");
+            cableRoll = tag.getFloat("FiberRoll");
+            entityData.set(WINDING, Mth.clamp(tag.getInt("FiberAngle"), -JAM_DEGREES, JAM_DEGREES));
+        }
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
     }
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         if (damaged()) tag.putInt("BrokenRotors", entityData.get(BROKEN_ROTORS));
+        cableAnchor().ifPresent(pos -> {
+            tag.putLong("FiberAnchor", pos.asLong());
+            tag.putFloat("FiberYaw", cableYaw);
+            tag.putFloat("FiberPitch", cablePitch);
+            tag.putFloat("FiberRoll", cableRoll);
+            tag.putInt("FiberAngle", winding());
+        });
         if (owner != null) tag.putUUID("Owner", owner);
     }
 

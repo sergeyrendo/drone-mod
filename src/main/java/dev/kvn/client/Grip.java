@@ -54,6 +54,15 @@ public final class Grip implements IClientItemExtensions {
                 float press = press(stack, Minecraft.getInstance().getFrameTime());
                 float raise = raise(player, stack, Minecraft.getInstance().getFrameTime());
                 float angle = -1.12f - 0.31f * raise;
+                if (stack.is(KvnMod.LAPTOP.get())) {
+                    float open = lid(stack, Minecraft.getInstance().getFrameTime());
+                    float reach = Mth.sin(open * Mth.PI);
+                    model.rightArm.setRotation(angle - reach*0.66f, -0.07f - reach*0.23f, 0);
+                    model.leftArm.setRotation(angle, 0.07f, 0);
+                    model.head.xRot = Mth.lerp(open,model.head.xRot,0.61f - raise*0.29f);
+                    model.head.yRot *= 1-open;
+                    return;
+                }
                 if (stack.is(KvnMod.RC_PRO.get())) angle += 0.20f * raise;
                 model.rightArm.setRotation(angle - press * 0.08f, -0.15f - press * 0.38f, 0);
                 model.leftArm.setRotation(angle, 0.15f, 0);
@@ -78,7 +87,20 @@ public final class Grip implements IClientItemExtensions {
         return Mth.sin(t * Mth.PI);
     }
 
+    private static float laptopTime(ItemStack stack, float partial) {
+        float t = elapsed(stack, "PressedAt", partial);
+        if (FlightControl.powered(stack)) return t;
+        return stack.hasTag() ? stack.getTag().getInt("OpenTicks")-t : 0;
+    }
+
+    private static float lid(ItemStack stack, float partial) {
+        return HornetModels.ease(laptopTime(stack, partial)/13);
+    }
+
     private static float raise(LivingEntity player, ItemStack stack, float partial) {
+        if (stack.is(KvnMod.LAPTOP.get())) {
+            return HornetModels.ease((laptopTime(stack,partial)-10)/12);
+        }
         var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
         if (goggles.is(KvnMod.FPV_GOGGLES.get()) && (!stack.is(KvnMod.RC_PRO.get())
                 || (FlightControl.find(player.level(), stack) instanceof dev.kvn.Mavic craft && FlightControl.paired(goggles, craft)))) return 0;
@@ -125,7 +147,9 @@ public final class Grip implements IClientItemExtensions {
             pose.pushPose();
             pose.translate(0, getParentModel().rightArm.y / 16f + 0.25f - up * 0.18f, -0.59f - up * 0.095f);
             pose.mulPose(Axis.ZP.rotationDegrees(180));
-            if (stack.is(KvnMod.RC_PRO.get())) {
+            if (stack.is(KvnMod.LAPTOP.get())) {
+                HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, false);
+            } else if (stack.is(KvnMod.RC_PRO.get())) {
                 pose.translate(0, -0.13f * up, 0.05f * up);
                 pose.mulPose(Axis.XP.rotationDegrees(-43 - up * 7));
                 pose.scale(0.90f, 0.90f, 0.90f);
@@ -150,7 +174,10 @@ public final class Grip implements IClientItemExtensions {
         int light = event.getPackedLight();
         float partial = event.getPartialTick();
         pose.pushPose();
-        if (stack.is(KvnMod.RC_PRO.get())) {
+        if (stack.is(KvnMod.LAPTOP.get())) {
+            float up = raise(Minecraft.getInstance().player, stack, partial);
+            HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, true);
+        } else if (stack.is(KvnMod.RC_PRO.get())) {
             float up = raise(Minecraft.getInstance().player, stack, partial);
             var projection = RenderSystem.getProjectionMatrix();
             float distance = Mth.lerp(up, 0.94f, 0.50f);
@@ -180,6 +207,16 @@ public final class Grip implements IClientItemExtensions {
             arm(pose, buffers, light, false, 0.18f, 0.30f, 0.545f);
             float push = press(stack, partial);
             arm(pose, buffers, light, true, 0.82f - 0.29f * push, 0.30f + 0.115f * push, 0.545f + 0.071f * push);
+        } else if (stack.is(KvnMod.MAVIC.get()) || stack.is(KvnMod.MAVIC_PROMO.get())) {
+            // Grip the undersides of the two front motor arms, clear of the rack.
+            var projection = RenderSystem.getProjectionMatrix();
+            float size = Math.min(0.94f, 0.99f / projection.m00());
+            pose.translate(0, -0.31, -1.24);
+            pose.scale(size, size, size);
+            pose.mulPose(Axis.XP.rotationDegrees(13));
+            MavicModels.carried(stack, pose, buffers, light);
+            arm(pose, buffers, light, false, -0.285f, -0.045f, 0.255f);
+            arm(pose, buffers, light, true, 0.285f, -0.045f, 0.255f);
         } else {
             pose.translate(0, -0.32, -1.32);
             pose.mulPose(Axis.XP.rotationDegrees(18));

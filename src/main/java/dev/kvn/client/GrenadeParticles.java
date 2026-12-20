@@ -47,15 +47,20 @@ public final class GrenadeParticles {
             if (path.lengthSqr() < 0.04) continue;
             engine.createParticle(KvnMod.SPARK.get(), p.x, p.y, p.z, path.x, path.y, path.z);
         }
-        for (int i = 0; i < size * 7; i += step) {
+        for (int i = 0; i < size * 15; i += step) {
             double a = random.nextDouble() * Mth.TWO_PI;
             double radius = size * (0.03 + random.nextDouble() * 0.12);
             double dx = Math.cos(a) * radius, dz = Math.sin(a) * radius;
-            if (i < size * 3) {
+            if (i < size * 6) {
                 engine.createParticle(KvnMod.FLAME.get(), p.x + dx, p.y + size * 0.15, p.z + dz,
                         dx * 0.75, 0.045 + random.nextDouble() * 0.16, dz * 0.75);
             }
             engine.createParticle(KvnMod.DEBRIS.get(), p.x, p.y, p.z, dx, 0.12 + random.nextDouble() * 0.32, dz);
+            // Short visual embers are independent of the server's damage paths.
+            if (i < size * 8) {
+                engine.createParticle(KvnMod.SPARK.get(), p.x, p.y + 0.08, p.z,
+                        dx * 8, 0.35 + random.nextDouble() * size, dz * 8);
+            }
             if ((i / step) % 2 == 0) {
                 engine.createParticle(KvnMod.SMOKE.get(), p.x + dx, p.y + 0.08, p.z + dz,
                         dx * 0.58, 0.055 + random.nextDouble() * 0.11, dz * 0.58);

@@ -8,6 +8,7 @@ import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -30,6 +31,7 @@ import java.util.UUID;
 public final class DroneView {
     public static final int RADIUS = 5;
     private static final TicketType<Integer> CAMERA = TicketType.create("kvn_camera", Integer::compare, 80);
+    private static final TicketType<Integer> FLIGHT = TicketType.create("kvn_flight", Integer::compare, 35);
     private static final Map<ServerPlayer, DroneView> LINKS = new HashMap<>();
     private static final TicketType<Integer> RESUME = TicketType.create("kvn_resume", Integer::compare, 100);
     private record Pending(ServerLevel level, ItemStack radio, UUID id, int deadline) {}
@@ -45,24 +47,41 @@ public final class DroneView {
         this.drone = drone;
     }
 
+    // Independent of the radio. Keep the KVN ticking during a fall or signal loss.
+    // Distance 5 ticks entities within three chunks and prepares terrain farther ahead.
+    static void loadFlightPath(Drone drone, Vec3 velocity) {
+        ChunkPos here = drone.chunkPosition();
+        int dx = Mth.clamp((int) Math.round(velocity.x * 3), -3, 3);
+        int dz = Mth.clamp((int) Math.round(velocity.z * 3), -3, 3);
+        var chunks = ((ServerLevel) drone.level()).getChunkSource();
+        chunks.addRegionTicket(FLIGHT, new ChunkPos(here.x + dx, here.z + dz), 5, drone.getId());
+    }
+
+    private static String locationKey(boolean mavic, boolean hornet) {
+        return hornet ? "kvn:hornet_camera" : mavic ? "kvn:camera" : "kvn:fpv_camera";
+    }
+
     // Store only a server-observed position. Never request chunks at coordinates supplied by an item.
     static void remember(ServerPlayer player, Drone drone) {
         CompoundTag location = new CompoundTag();
         location.putUUID("Id", drone.getUUID());
         location.putString("Level", drone.level().dimension().location().toString());
         location.putLong("Chunk", drone.chunkPosition().toLong());
-        player.getPersistentData().put("kvn:camera", location);
+        player.getPersistentData().put(locationKey(drone instanceof Mavic, drone instanceof Hornet), location);
     }
 
     static boolean wake(ServerPlayer player, ItemStack radio) {
-        var location = player.getPersistentData().getCompound("kvn:camera");
+        boolean mavic = radio.is(KvnMod.RC_PRO.get());
+        boolean hornet = radio.is(KvnMod.LAPTOP.get());
+        var location = player.getPersistentData().getCompound(locationKey(mavic, hornet));
         var level = player.serverLevel();
         if (!location.hasUUID("Id") || !radio.hasTag() || !radio.getTag().hasUUID("Drone")
                 || !location.getString("Level").equals(level.dimension().location().toString())) return false;
         UUID id = location.getUUID("Id");
         if (!id.equals(radio.getTag().getUUID("Drone")) || level.getEntity(id) != null) return false;
         ChunkPos pos = new ChunkPos(location.getLong("Chunk"));
-        if (pos.getChessboardDistance(player.chunkPosition()) > Mavic.RANGE / 16 + 1) return false;
+        if (mavic && pos.getChessboardDistance(player.chunkPosition()) > Mavic.RANGE / 16 + 1) return false;
+        if (hornet && pos.getChessboardDistance(player.chunkPosition()) > Hornet.RANGE / 16 + 1) return false;
         if (WAITING.containsKey(player)) return true;
         level.getChunkSource().addRegionTicket(RESUME, pos, 2, player.getId());
         WAITING.put(player, new Pending(level, radio, id, player.tickCount + 90));
@@ -78,8 +97,9 @@ public final class DroneView {
         var entity = request.level.getEntity(request.id);
         if (entity == null && player.tickCount < request.deadline) return;
         WAITING.remove(player);
-        if (entity instanceof Mavic m && m.available(player) && FlightControl.paired(radio, m)) {
-            FlightControl.activate(player, radio, m);
+        if (entity instanceof Drone drone && FlightControl.compatible(radio, drone)
+                && drone.available(player) && FlightControl.paired(radio, drone)) {
+            FlightControl.activate(player, radio, drone);
         } else player.displayClientMessage(Component.translatable("kvn.link.failed"), true);
     }
 
@@ -119,7 +139,7 @@ public final class DroneView {
             chunks.addRegionTicket(CAMERA, next, RADIUS + 1, player.getId());
         }
         if (moved) {
-            if (drone instanceof Mavic) remember(player, drone);
+            remember(player, drone);
             if (center != null) chunks.removeRegionTicket(CAMERA, center, RADIUS + 1, player.getId());
             center = next;
             chunks.move(player);
@@ -167,6 +187,11 @@ public final class DroneView {
     }
 
     public static boolean active() { return !LINKS.isEmpty(); }
+
+    static boolean sees(ServerPlayer player, Vec3 pos) {
+        DroneView link = LINKS.get(player);
+        return link != null && link.level == player.level() && link.drone.distanceToSqr(pos) <= 96 * 96;
+    }
 
     // A transfer between sections can briefly hide a live entity from ServerLevel.getEntity.
     static Drone inTransit(ServerLevel level, int id) {

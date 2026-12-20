@@ -23,7 +23,7 @@ final class FpvGoggles extends Item implements Equipable {
     }
 
     static void pair(ServerPlayer player, ItemStack stack, Drone drone) {
-        if (!drone.available(player)) {
+        if (!FlightControl.compatible(stack, drone) || !drone.available(player)) {
             player.displayClientMessage(Component.translatable("kvn.goggles.failed"), true);
             return;
         }

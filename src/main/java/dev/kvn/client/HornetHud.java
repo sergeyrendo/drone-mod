@@ -1,0 +1,256 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import dev.kvn.FlightControl;
+import dev.kvn.Hornet;
+import dev.kvn.Launcher;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import java.awt.*;
+import java.util.Locale;
+
+final class HornetHud {
+    static final int W = 960, H = 590;
+    private static final int CX = W/2, CY = H/2;
+    private static final InstrumentPanel PANEL = new InstrumentPanel("hornet", W, H);
+    private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 16, 21);
+    private static final Color GREEN = new Color(90,255,140), INK = new Color(13,20,24,211);
+    private static final Color WHITE = new Color(245,248,251), GOLD = new Color(255,209,94);
+    private static final Color SHADOW = new Color(6,22,14,195), RED = new Color(252,94,83);
+    private static final Font FONT = new Font(Font.SANS_SERIF, Font.BOLD, 12);
+    private static int entity = -1;
+    private static long lastTick;
+    private static float zoom, focal, mouseX, mouseY;
+    private static boolean thermal;
+    private static Vec3 eye;
+    private static final Quaternionf rotation = new Quaternionf();
+
+    static void setFov(float fov) { focal = (float)(CY / Math.tan(fov/2)); }
+
+    // Use the last displayed image, not the pilot's crosshair or next server tick.
+    // The camera looks along -Z. The inverse projection below also accounts for bank.
+    static void click(Hornet craft) {
+        if (entity != craft.getId() || eye == null) return;
+        var ray = rotation.transform(new Vector3f(mouseX*CX, -mouseY*CY, -focal).normalize());
+        Vec3 direction = new Vec3(ray);
+        Vec3 end = eye.add(direction.scale(256));
+        var level = craft.level();
+        var block = level.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
+        if (block.getType() != HitResult.Type.MISS) end = block.getLocation();
+        Vec3 point = block.getType() == HitResult.Type.MISS ? eye.add(direction.scale(Hornet.RANGE)) : end;
+        for (var candidate : level.getEntities(craft,new AABB(eye,end).inflate(1),
+                e -> e.isPickable() && !e.isSpectator() && !(e instanceof Launcher))) {
+            var hit = candidate.getBoundingBox().clip(eye,end);
+            if (hit.isPresent() && hit.get().distanceToSqr(eye) < point.distanceToSqr(eye)) point = hit.get();
+        }
+        FlightControl.designate(craft,point);
+    }
+
+    static void draw(GuiGraphics gui, Hornet craft, Camera camera) {
+        eye = camera.getPosition();
+        rotation.set(camera.rotation());
+        mouseX = DroneInput.cursorX();
+        mouseY = DroneInput.cursorY();
+        long tick = craft.level().getGameTime();
+        boolean changed = entity != craft.getId() || lastTick != tick || zoom != DroneInput.zoom() || thermal != DroneInput.thermal();
+        lastTick = tick;
+        entity = craft.getId();
+        zoom = DroneInput.zoom();
+        thermal = DroneInput.thermal();
+
+        gui.pose().pushPose();
+        gui.pose().translate(-9, H-330, 0);
+        gui.pose().scale(0.65f,0.65f,1);
+        XaeroDisplay.draw(gui,craft);
+        gui.pose().popPose();
+        PANEL.draw(gui,changed,g -> instruments(g,craft));
+        Vec3 point = craft.waypoint();
+        if (point != null) {
+            var p = rotation.transformInverse(point.subtract(eye).toVector3f());
+            if (p.z < -0.01f) {
+                int x = Math.round(CX - focal*p.x/p.z);
+                int y = Math.round(CY + focal*p.y/p.z);
+                lock(gui,Mth.clamp(x,30,W-30),Mth.clamp(y,30,H-30));
+            }
+        }
+        int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
+        gui.pose().pushPose();
+        gui.pose().translate(x-1,y-1,0);
+        CURSOR.draw(gui, false, HornetHud::drawArrow);
+        gui.pose().popPose();
+        RenderSystem.disableBlend();
+    }
+
+    private static void drawArrow(Graphics2D g) {
+        // The tip at (1,1) is the same pixel used for the camera ray.
+        Polygon arrow = new Polygon(new int[]{1,1,5,8,11,8,14},new int[]{1,17,13,20,18,12,12},7);
+        g.setColor(Color.WHITE);
+        g.fill(arrow);
+        g.setColor(Color.BLACK);
+        g.setStroke(new BasicStroke(1.5f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+        g.draw(arrow);
+    }
+
+    private static void lock(GuiGraphics gui, int x, int y) {
+        for (int i=0; i<2; i++) {
+            int color = i==0 ? 0xb3083910 : 0xff44f34c, w = i==0 ? 3 : 1;
+            for (int sx=-1; sx<=1; sx+=2) for (int sy=-1; sy<=1; sy+=2) {
+                int a = x+sx*27, b = y+sy*27;
+                gui.fill(a+sx*w,b-w,a-sx*14,b+w+1,color);
+                gui.fill(a-w,b+sy*w,a+w+1,b-sy*14,color);
+            }
+        }
+    }
+
+    private static String fmt(String pattern,Object... args) { return String.format(Locale.ROOT, pattern,args); }
+
+    private static void label(Graphics2D g, String value, int x, int y, int size, Color color) {
+        g.setFont(FONT.deriveFont((float)size));
+        int left = x - g.getFontMetrics().stringWidth(value)/2;
+        g.setColor(SHADOW);
+        g.drawString(value,left+1,y+1);
+        g.drawString(value,left-1,y+1);
+        g.setColor(color);
+        g.drawString(value,left,y);
+    }
+
+    private static void panel(Graphics2D g,int x,int y,int w,int h, Color fill) {
+        g.setColor(fill);
+        g.fillRoundRect(x,y,w,h,6,6);
+        g.setColor(new Color(210,240,230,75));
+        g.drawRoundRect(x,y,w,h,6,6);
+    }
+
+    private static void tape(Graphics2D g,int side,String units,double value, int step) {
+        int x = CX+side*171;
+        label(g,units,x+side*25,CY-124,12,GREEN);
+        g.setColor(SHADOW);
+        g.drawLine(x+1,CY-110,x+1,CY+110);
+        g.setColor(GREEN);
+        g.drawLine(x,CY-110,x,CY+110);
+        double scaled = value/step;
+        for (int n=(int)Math.floor(scaled)-12; n<=scaled+12; n++) {
+            int y = CY+(int)Math.round((scaled-n)*9);
+            if (Math.abs(y-CY)>110) continue;
+            int len = n%5==0 ? 15 : 5;
+            g.setColor(SHADOW);
+            g.drawLine(x,y+1,x+side*len,y+1);
+            g.setColor(GREEN);
+            g.drawLine(x,y,x+side*len,y);
+            if (n%5==0 && Math.abs(y-CY)>17) label(g,""+(n*step),x+side*33,y+4,11,GREEN);
+        }
+        int bx = x+side*38;
+        panel(g,bx-30,CY-12,60,24,INK);
+        g.setColor(GREEN);
+        g.drawRoundRect(bx-30,CY-12,60,24,6,6);
+        g.fillPolygon(new int[]{x,x+8*side,x+8*side},new int[]{CY,CY-6,CY+6},3);
+        label(g,fmt("%.1f",value),bx,CY+5,14,GREEN);
+    }
+
+    private static void instruments(Graphics2D g, Hornet craft) {
+        var mc = Minecraft.getInstance();
+        var motion = craft.getDeltaMovement();
+        double distance = craft.distanceTo(mc.player);
+        double height = craft.getY()-mc.player.getY();
+        int quality = Mth.clamp(100-(int)(distance*100/Hornet.RANGE),0,100);
+        int heading = Math.floorMod(Math.round(craft.getYRot())+180,360);
+        int time = (int)Math.max(0,craft.flightTicks()/20);
+        boolean ready = craft.flightTicks() >= 0;
+        boolean lock = craft.waypoint()!=null;
+
+        panel(g,8,8,352,55,INK);
+        panel(g,13,13,63,20,craft.damaged()?RED:GREEN);
+        g.setColor(INK);
+        g.setFont(FONT);
+        g.drawString(craft.damaged()?"FAULT":ready?"Flying":"Ready",24,28);
+        label(g,lock?"Terminal Guidance":"Course Hold",147,28,12,WHITE);
+        label(g,"LINK "+quality+"%",252,28,12,quality<15?RED:GREEN);
+        label(g,"MARS",324,28,12,WHITE);
+        panel(g,13,38,64,20, new Color(173,57,51));
+        label(g,ready?"ARM":"START",45,52,11,WHITE);
+        label(g,"HORNET",116,52,12,WHITE);
+        label(g,thermal?"IR   VIDEO":"EO   VIDEO",206,52,12,thermal?GOLD:WHITE);
+        label(g,lock?"TRACK   ●":"STICK   ●",305,52,12,GREEN);
+
+        panel(g,W-124,8,116,43,INK);
+        label(g,"HEADING",W-49,23,11,WHITE);
+        label(g,heading+"°",W-49,43,18,WHITE);
+        g.setColor(WHITE);
+        g.drawOval(W-117,13,32,32);
+        var before = g.getTransform();
+        g.translate(W-101,29);
+        g.rotate(Math.toRadians(heading));
+        g.fillPolygon(new int[]{0,6,0,-6},new int[]{-12,9,5,9},4);
+        g.setTransform(before);
+        panel(g,W-124,56,116,30,INK);
+        label(g,"STARLINK",W-81,76,12,WHITE);
+        for(int i=0;i<5;i++) {
+            g.setColor(i*20 < quality ? GREEN : Color.GRAY);
+            g.fillRect(W-40+5*i,76-i*3,3,4+i*3);
+        }
+        panel(g,W-124,91,116,34,INK);
+        label(g,"UAV SYSTEM",W-66,104,10,WHITE);
+        label(g,"OSD - ACTIVE",W-66,119,13,WHITE);
+
+        for (int angle=heading-50;angle<=heading+50;angle++) {
+            if (angle%5!=0) continue;
+            int x=CX+4*(angle-heading);
+            g.setColor(GREEN);
+            g.drawLine(x,111,x,angle%15==0?101:107);
+            if (angle%15==0) {
+                int h=Math.floorMod(angle,360);
+                label(g,h%90==0 ? "NESW".substring(h/90,h/90+1) : ""+h,x,95,12,GREEN);
+            }
+        }
+        panel(g,CX-24,120,48,20,INK);
+        label(g,heading+"°",CX,135,13,GREEN);
+        label(g,fmt("FLT %02d:%02d:%02d",time/3600,time/60%60,time%60),CX-128,150,13,GREEN);
+        tape(g,-1,"AS (m/s)",motion.length()*20,1);
+        tape(g,1,"ALT (m)",height,2);
+        for (int i : new int[]{-1,1}) {
+            g.setColor(SHADOW);
+            g.drawLine(CX+16*i,CY+1,CX+165*i,CY+1);
+            g.setColor(GREEN);
+            g.drawLine(CX+16*i,CY,CX+165*i,CY);
+        }
+        g.drawOval(CX-6,CY-6,12,12);
+        g.drawLine(CX,CY-13,CX,CY-6);
+
+        panel(g,8,CY-45,105,90,INK);
+        label(g,"Health",60,CY-27,12,WHITE);
+        label(g,craft.damaged()?"Motor failure":"Vehicle Healthy",60,CY-9,11,craft.damaged()?RED:GREEN);
+        label(g,"THRUST",60,CY+12,11,WHITE);
+        label(g,craft.power()+"%",60,CY+34,18,GOLD);
+        panel(g,W-138,CY-40,53,60,INK);
+        label(g,thermal?"IR":"EO",W-112,CY-19,12,WHITE);
+        label(g,fmt("%.1fx",zoom),W-112,CY+7,15,WHITE);
+        for (int i=0;i<3;i++) {
+            int y = CY-70+i*48;
+            panel(g,W-78,y,70,43,i==0?RED:GREEN);
+            g.setColor(INK);
+            g.setFont(FONT.deriveFont(11f));
+            g.drawString(new String[]{"ALT  M","THR  %","DIST  M"}[i],W-66,y+15);
+            g.setFont(FONT.deriveFont(16f));
+            String data = i==0?fmt("%.1f",height):i==1?""+craft.power():fmt("%.0f",distance);
+            g.drawString(data,W-43-g.getFontMetrics().stringWidth(data)/2,y+34);
+        }
+        label(g,fmt("D  %.0f / 15000 m",distance),232,H-43,14,GOLD);
+        label(g,fmt("VS  %+.1f m/s",motion.y*20),223,H-23,13,GREEN);
+        label(g,fmt("P  %+.1f°",-craft.noseAngle()),737,H-43,14,GREEN);
+        float roll = craft.orientation(1).getEulerAnglesYXZ(new Vector3f()).z*Mth.RAD_TO_DEG;
+        label(g,fmt("R  %+.1f°",roll),737,H-23,14,GREEN);
+        panel(g,W-124,H-67,116,59,INK);
+        label(g,fmt("X  %d",craft.getBlockX()),W-66,H-50,12,WHITE);
+        label(g,fmt("Z  %d",craft.getBlockZ()),W-66,H-33,12,WHITE);
+        label(g,mc.getFps()+" FPS",W-66,H-16,11,WHITE);
+    }
+}

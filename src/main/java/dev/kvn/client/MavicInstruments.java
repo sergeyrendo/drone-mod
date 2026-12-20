@@ -1,75 +1,37 @@
 package dev.kvn.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import dev.kvn.KvnMod;
 import dev.kvn.Mavic;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
 
 import java.awt.*;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
-import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferInt;
-import java.nio.IntBuffer;
 import java.util.Locale;
 
 /** Transparent camera instruments, in one texture independent of Minecraft's GUI scale. */
 final class MavicInstruments {
     static final int W = 960, H = 520;
-    private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "mavic/instruments");
+    private static final InstrumentPanel PANEL = new InstrumentPanel("mavic", W, H);
     private static final Color WHITE = Color.WHITE, MINT = new Color(99,244,189), YELLOW = new Color(255,211,74);
     private static final Color INK = new Color(13,17,23,208), SHADOW = new Color(0,0,0,160);
     private static final Color RED = new Color(245,64,67), CYAN = new Color(80,204,255);
-    private static final BufferedImage IMAGE = new BufferedImage(W,H,BufferedImage.TYPE_INT_ARGB);
-    private static final IntBuffer PIXELS = BufferUtils.createIntBuffer(W*H);
     private static final Font SMALL = new Font(Font.SANS_SERIF, Font.BOLD,12);
-    private static DynamicTexture texture;
     private static int lastEntity = -1;
     private static long lastTick;
     private static float lastZoom;
     private static boolean lastIr;
 
     static void draw(GuiGraphics gui, Mavic craft, int ticks) {
-        var mc = Minecraft.getInstance();
-        if (texture == null) {
-            texture = new DynamicTexture(W,H,true);
-            mc.getTextureManager().register(ID,texture);
-            texture.setFilter(true,false);
-        }
         long tick = craft.level().getGameTime();
-        if (lastEntity != craft.getId() || tick != lastTick || lastZoom != DroneInput.zoom() || lastIr != DroneInput.thermal()) {
-            lastEntity = craft.getId();
-            lastTick = tick;
-            lastZoom = DroneInput.zoom();
-            lastIr = DroneInput.thermal();
-            Graphics2D g = IMAGE.createGraphics();
-            try {
-                g.setComposite(AlphaComposite.Clear);
-                g.fillRect(0,0,W,H);
-                g.setComposite(AlphaComposite.SrcOver);
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
-                paint(g,craft,ticks);
-            } finally { g.dispose(); }
-            PIXELS.clear();
-            PIXELS.put(((DataBufferInt)IMAGE.getRaster().getDataBuffer()).getData()).flip();
-            RenderSystem.bindTexture(texture.getId());
-            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH,0);
-            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS,0);
-            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS,0);
-            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D,0,0,0,W,H,GL12.GL_BGRA,GL11.GL_UNSIGNED_BYTE,PIXELS);
-        }
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        gui.blit(ID,0,0,0f,0f,W,H,W,H);
+        boolean changed = lastEntity != craft.getId() || tick != lastTick
+                || lastZoom != DroneInput.zoom() || lastIr != DroneInput.thermal();
+        lastEntity = craft.getId();
+        lastTick = tick;
+        lastZoom = DroneInput.zoom();
+        lastIr = DroneInput.thermal();
+        PANEL.draw(gui,changed,g -> paint(g,craft,ticks));
     }
 
     private static void text(Graphics2D g,String value,int x,int y,int size,Color color) {

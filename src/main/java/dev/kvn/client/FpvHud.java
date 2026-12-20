@@ -52,6 +52,16 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.igla", keys.keyUse.getTranslatedKeyMessage(),
                     keys.keyAttack.getTranslatedKeyMessage()).withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.igla_ammo").withStyle(ChatFormatting.GRAY));
+        } else if (stack.is(KvnMod.HORNET.get()) || stack.is(KvnMod.LAUNCHER.get()) || stack.is(KvnMod.LAPTOP.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
+            if (stack.is(KvnMod.LAPTOP.get())) {
+                event.getToolTip().add(Component.translatable("hint.kvn.hornet.control").withStyle(ChatFormatting.GRAY));
+                event.getToolTip().add(Component.translatable("hint.kvn.hornet.glide").withStyle(ChatFormatting.GRAY));
+                event.getToolTip().add(Component.translatable("hint.kvn.hornet.optics",
+                        DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+            } else {
+                event.getToolTip().add(Component.translatable("hint.kvn.hornet.frame").withStyle(ChatFormatting.GRAY));
+            }
         } else if (stack.is(KvnMod.RC_PRO.get())) {
             event.getToolTip().add(Component.translatable("hint.kvn.rc").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.move").withStyle(ChatFormatting.GRAY));
@@ -137,6 +147,16 @@ public final class FpvHud {
                     RenderSystem.setShaderColor((color >> 16) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, opacity);
                 }
                 region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);
+                g.pose().popPose();
+            }
+            if (Math.abs(drone.winding()) >= 360) {
+                RenderSystem.setShaderColor(1, 1, 1, 1);
+                g.pose().pushPose();
+                g.pose().translate(w / 2f, h / 2f - 105, 0);
+                g.pose().scale(2.5f, 2.5f, 1);
+                Component warning = drone.tangled() ? Component.translatable("kvn.fiber.jam")
+                        : Component.translatable("kvn.fiber.twist", Math.abs(drone.winding()) * 100 / Drone.JAM_DEGREES);
+                g.drawCenteredString(mc.font, warning, 0, 0, drone.tangled() ? 0xffff483b : 0xffffc648);
                 g.pose().popPose();
             }
         } else {

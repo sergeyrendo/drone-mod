@@ -3,7 +3,7 @@ package dev.kvn.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.math.Axis;
 import dev.kvn.KvnMod;
-import dev.kvn.Mavic;
+import dev.kvn.Drone;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -33,7 +33,7 @@ final class XaeroDisplay {
         }
     }
 
-    static void draw(GuiGraphics g, Mavic craft) {
+    static void draw(GuiGraphics g, Drone craft) {
         var session = XaeroMinimapSession.getCurrentSession();
         if (session == null || session.getModMain().getSettings().minimapDisabled()) return;
         var processor = session.getMinimapProcessor();
@@ -78,7 +78,7 @@ final class XaeroDisplay {
 
     // Xaero's loaded tile window follows the pilot. Fill gaps from chunks already
     // received for the camera, without requesting additional terrain or writing map data.
-    private static void terrain(NativeImage image, Mavic craft, int left, int top) {
+    private static void terrain(NativeImage image, Drone craft, int left, int top) {
         var level = craft.level();
         var pos = new BlockPos.MutableBlockPos();
         for (int cx = left >> 4; cx <= (left + WIDTH - 1) >> 4; cx++) {

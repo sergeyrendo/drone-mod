@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
@@ -21,7 +22,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class FlightControl {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "8", "8"::equals, "8"::equals);
+            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "10", "10"::equals, "10"::equals);
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
@@ -42,12 +43,17 @@ public final class FlightControl {
     static Drone saved(ServerPlayer player, ItemStack stack) {
         return stack.hasTag() && stack.getTag().hasUUID("Drone")
                 && player.serverLevel().getEntity(stack.getTag().getUUID("Drone")) instanceof Drone drone
-                && drone.available(player) ? drone : null;
+                && compatible(stack, drone) && drone.available(player) ? drone : null;
+    }
+
+    static boolean compatible(ItemStack stack, Drone drone) {
+        if (drone instanceof Hornet) return stack.is(KvnMod.LAPTOP.get());
+        return stack.is(KvnMod.FPV_GOGGLES.get())
+                || stack.is(drone instanceof Mavic ? KvnMod.RC_PRO.get() : KvnMod.CONTROLLER.get());
     }
 
     public static boolean linked(ItemStack stack, Drone drone) {
-        return powered(stack) && paired(stack, drone) && (stack.is(KvnMod.FPV_GOGGLES.get())
-                || stack.is(KvnMod.RC_PRO.get()) == (drone instanceof Mavic));
+        return powered(stack) && paired(stack, drone) && compatible(stack, drone);
     }
 
     public static Drone find(Level level, ItemStack stack) {
@@ -72,6 +78,10 @@ public final class FlightControl {
 
     static void stop(ItemStack stack, Level level) {
         CompoundTag tag = stack.getOrCreateTag();
+        if (stack.is(KvnMod.LAPTOP.get()) && powered(stack)) {
+            // Reverse from the current hinge angle if the pilot cancels during opening.
+            tag.putInt("OpenTicks", (int)Math.min(Hornet.START_TICKS, level.getGameTime()-tag.getLong("PoweredAt")));
+        }
         tag.remove("LostAt");
         tag.remove("PoweredAt");
         tag.remove("Screen");
@@ -115,12 +125,23 @@ public final class FlightControl {
 
             CompoundTag tag = stack.getOrCreateTag();
             if (powered(stack)) {
-                if (channel && !mavic && !lost(stack)) tag.putInt("Screen", (tag.getInt("Screen") + 1) % 4);
+                if (channel && stack.is(KvnMod.CONTROLLER.get()) && !lost(stack)) tag.putInt("Screen", (tag.getInt("Screen") + 1) % 4);
                 else stop(stack, level);
                 return;
             }
 
             HitResult hit = player.pick(player.getBlockReach(), 1, false);
+            if (stack.is(KvnMod.LAPTOP.get())) {
+                var frame = Launcher.pick(player, hit.getLocation());
+                if (frame != null && frame.loaded()) {
+                    frame.launch(player, stack);
+                } else if (saved(player, stack) instanceof Hornet hornet) {
+                    activate(player, stack, hornet);
+                } else if (!DroneView.wake(player, stack)) {
+                    player.displayClientMessage(Component.translatable("kvn.hornet.unavailable"), true);
+                }
+                return;
+            }
             var target = Airframe.pick(player, 1);
             Drone drone = target == null ? null : target.drone();
             if (drone != null && !drone.available(player)) {
@@ -144,15 +165,15 @@ public final class FlightControl {
             if (!channel && drone == null) {
                 drone = saved(player, stack);
                 if (!tag.hasUUID("Drone") && goggles.is(KvnMod.FPV_GOGGLES.get())) drone = saved(player, goggles);
-                if (drone == null && mavic && DroneView.wake(player, stack)) return;
+                if (drone == null && DroneView.wake(player, stack)) return;
             }
-            if (drone == null || mavic != (drone instanceof Mavic)) {
+            if (drone == null || !compatible(stack, drone)) {
                 player.displayClientMessage(Component.translatable("kvn.link.failed"), true);
                 return;
             }
             tag.putUUID("Drone", drone.getUUID());
             if (channel) {
-                if (drone instanceof Mavic) DroneView.remember(player, drone);
+                DroneView.remember(player, drone);
                 player.displayClientMessage(Component.translatable("kvn.link.paired"), true);
                 return;
             }
@@ -162,10 +183,11 @@ public final class FlightControl {
 
     static void activate(ServerPlayer player, ItemStack stack, Drone drone) {
         var tag = stack.getOrCreateTag();
+        if (stack.is(KvnMod.LAPTOP.get())) tag.remove("OpenTicks");
         var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
         player.displayClientMessage(Component.translatable("kvn.link.active"), true);
         drone.connect(player);
-        if (goggles.is(KvnMod.FPV_GOGGLES.get()) && !paired(goggles, drone)) {
+        if (!(drone instanceof Hornet) && goggles.is(KvnMod.FPV_GOGGLES.get()) && !paired(goggles, drone)) {
             player.displayClientMessage(Component.translatable("kvn.goggles.mismatch"), true);
         }
         tag.putInt("DroneId", drone.getId());
@@ -175,17 +197,37 @@ public final class FlightControl {
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
-        CHANNEL.send(PacketDistributor.NEAR.with(() ->
-                new PacketDistributor.TargetPoint(pos.x, pos.y, pos.z, 96, level.dimension())), burst);
+        for (var player : level.players()) {
+            if (player.distanceToSqr(pos) <= 96 * 96 || DroneView.sees(player, pos)) {
+                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), burst);
+            }
+        }
     }
 
     private record Window(ChunkPos center) {}
+
+    private record Designation(int id, Vec3 point) {
+        void handle(ServerPlayer player) {
+            if (player != null && player.isAlive() && !player.isSpectator()
+                    && find(player.level(), player.getMainHandItem()) instanceof Hornet hornet && hornet.getId() == id) {
+                hornet.designate(player, point);
+            }
+        }
+    }
+
+    public static void designate(Hornet hornet, Vec3 point) {
+        CHANNEL.sendToServer(new Designation(hornet.getId(), point));
+    }
 
     static void window(ServerPlayer player, ChunkPos center) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Window(center));
     }
 
     static void register() {
+        CHANNEL.messageBuilder(Designation.class, 4, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((d, buf) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z))
+                .decoder(buf -> new Designation(buf.readVarInt(), new Vec3(buf.readDouble(),buf.readDouble(),buf.readDouble())))
+                .consumerMainThread((d, ctx) -> d.handle(ctx.get().getSender())).add();
         CHANNEL.messageBuilder(Window.class, 3, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((window, buf) -> buf.writeNullable(window.center(), FriendlyByteBuf::writeChunkPos))
                 .decoder(buf -> new Window(buf.readNullable(FriendlyByteBuf::readChunkPos)))

@@ -4,6 +4,7 @@ import dev.kvn.Drone;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
 import dev.kvn.Handheld;
+import dev.kvn.Hornet;
 import dev.kvn.Mavic;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
@@ -32,6 +33,7 @@ public final class DroneInput {
     private boolean drop, attackHeld;
     private boolean thermal;
     private float zoom = 1;
+    private float cursorX, cursorY;
     static final KeyMapping THERMAL = new KeyMapping("key.kvn.thermal", GLFW.GLFW_KEY_V, "key.categories.kvn");
 
     static boolean thermal() {
@@ -42,9 +44,14 @@ public final class DroneInput {
         return active == null ? 1 : active.zoom;
     }
 
+    static float cursorX() { return active == null ? 0 : active.cursorX; }
+    static float cursorY() { return active == null ? 0 : active.cursorY; }
+
+    private boolean optics() { return drone instanceof Mavic || drone instanceof Hornet; }
+
     @SubscribeEvent
     public static void wheel(InputEvent.MouseScrollingEvent event) {
-        if (active == null || !(active.drone instanceof Mavic) || !active.live(Minecraft.getInstance())) return;
+        if (active == null || !active.optics() || !active.live(Minecraft.getInstance())) return;
         event.setCanceled(true);
         active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDelta() * 0.5f, 1, 8);
     }
@@ -68,8 +75,10 @@ public final class DroneInput {
         if (!event.isUseItem() && !FlightControl.powered(preview ? goggles : hand)) return;
         event.setSwingHand(false);
         event.setCanceled(true);
-        if (event.isAttack() && active != null && active.drone instanceof Mavic && active.live(mc) && !active.attackHeld) {
-            active.drop = active.attackHeld = true;
+        if (event.isAttack() && active != null && active.optics() && active.live(mc) && !active.attackHeld) {
+            active.attackHeld = true;
+            if (active.drone instanceof Hornet craft) HornetHud.click(craft);
+            else active.drop = true;
         }
         if (!event.isUseItem() || event.getHand() != InteractionHand.MAIN_HAND || pressed) return;
         pressed = true;
@@ -98,6 +107,10 @@ public final class DroneInput {
         }
         if (active == null || active.drone != drone) {
             active = new DroneInput(player, drone);
+        } else if (active.live(mc) && drone instanceof Hornet) {
+            // Screen coordinates stay independent of the pilot's orientation and optical zoom.
+            active.cursorX = Mth.clamp(active.cursorX + (player.getYRot()-active.pilotYaw) / 58f, -0.97f, 0.97f);
+            active.cursorY = Mth.clamp(active.cursorY + (player.getXRot()-active.pilotPitch) / 35f, -0.95f, 0.93f);
         } else if (active.live(mc)) {
             active.rollDelta += (player.getYRot() - active.pilotYaw) / active.zoom;
             active.pitchDelta += (active.pilotPitch - player.getXRot()) / active.zoom;
@@ -109,7 +122,8 @@ public final class DroneInput {
     }
 
     private boolean live(Minecraft mc) {
-        return mc.screen == null && (drone instanceof Mavic || mc.player.getMainHandItem().getTag().getInt("Screen") == 0);
+        return mc.screen == null && mc.player != null && (optics() || (mc.player.getMainHandItem().hasTag()
+                && mc.player.getMainHandItem().getTag().getInt("Screen") == 0));
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -124,7 +138,7 @@ public final class DroneInput {
         if (event.phase != TickEvent.Phase.END) return;
         if (!mc.options.keyUse.isDown()) pressed = false;
         while (THERMAL.consumeClick()) {
-            if (active != null && active.drone instanceof Mavic && active.live(mc)) active.thermal = !active.thermal;
+            if (active != null && active.optics() && active.live(mc)) active.thermal = !active.thermal;
         }
         if (active == null || mc.isPaused()) return;
         var keys = mc.options;

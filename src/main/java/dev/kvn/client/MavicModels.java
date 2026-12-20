@@ -138,7 +138,7 @@ public final class MavicModels {
         part(stack, GIMBAL, pose, buffers, light);
         part(stack, CAMERA, pose, buffers, light);
         for (var rotor : ROTORS) part(stack, rotor, pose, buffers, light);
-        rack(stack, Drum.itemLayout(stack), pose, buffers, light);
+        if (stack.is(KvnMod.MAVIC_PROMO.get())) rack(stack, Drum.itemLayout(stack), pose, buffers, light);
         pose.popPose();
     }
 

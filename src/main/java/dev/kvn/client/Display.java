@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.kvn.Drone;
+import dev.kvn.Hornet;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
 import dev.kvn.Mavic;
@@ -67,10 +68,12 @@ public final class Display {
     private static final class DroneCamera extends Camera {
         void mount(Drone drone, float partial) {
             // Only the FPV model should be visible in its own camera.
-            setup(drone.level(), drone, !(drone instanceof Mavic), false, partial);
+            setup(drone.level(), drone, !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
             var attitude = drone.orientation(partial);
             // Coordinates relative to the OBJ pivot (0.5, 0.5, 0.5), as in Grip.Aircraft.
-            if (drone instanceof Mavic mavic) {
+            if (drone instanceof Hornet hornet) {
+                setPosition(hornet.lens(partial));
+            } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));
             } else {
@@ -100,6 +103,7 @@ public final class Display {
         ItemStack goggles = mc.player.getItemBySlot(EquipmentSlot.HEAD);
         if (!goggles.is(KvnMod.FPV_GOGGLES.get())) return ItemStack.EMPTY;
         ItemStack hand = mc.player.getMainHandItem();
+        if (hand.is(KvnMod.LAPTOP.get())) return ItemStack.EMPTY;
         if (FlightControl.powered(goggles) && FlightControl.previewHand(hand, goggles)) return goggles;
         if (Handheld.isRadio(hand)) {
             if (FlightControl.powered(hand) && hand.is(KvnMod.CONTROLLER.get())
@@ -131,7 +135,8 @@ public final class Display {
         if (!Handheld.isRadio(stack) || !FlightControl.powered(stack)) return;
         if (!receiver(mc).isEmpty()) return;
         if (stack.is(KvnMod.CONTROLLER.get()) && mc.player.getItemBySlot(EquipmentSlot.HEAD).is(KvnMod.FPV_GOGGLES.get())) return;
-        ensureTarget(MavicInstruments.W, stack.is(KvnMod.RC_PRO.get()) ? MavicInstruments.H : 484);
+        if (stack.is(KvnMod.LAPTOP.get())) ensureTarget(HornetHud.W, HornetHud.H);
+        else ensureTarget(MavicInstruments.W, stack.is(KvnMod.RC_PRO.get()) ? MavicInstruments.H : 484);
         // Keep the LCD out of the camera pass, even when the pilot is in view.
         renderFeed(mc, stack, event.renderTickTime, new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
         radio = stack;
@@ -157,6 +162,18 @@ public final class Display {
 
     static void drawRadio(PoseStack pose, MultiBufferSource buffers) {
         VertexConsumer v = buffers.getBuffer(ForgeRenderTypes.getUnlitTranslucent(LCD));
+        if (radio.is(KvnMod.LAPTOP.get())) {
+            // Glass coordinates are relative to the hinge, including the lid animation.
+            float x = 6.9085f / 16, bottom = 0.9885f / 16, top = 9.4715f / 16;
+            pose.pushPose();
+            pose.translate(0, 0, 0.54 / 16 - 0.599);
+            vertex(v, pose, -x, bottom, 0, 0);
+            vertex(v, pose, x, bottom, 1, 0);
+            vertex(v, pose, x, top, 1, 1);
+            vertex(v, pose, -x, top, 0, 1);
+            pose.popPose();
+            return;
+        }
         if (radio.is(KvnMod.RC_PRO.get())) {
             // Screen glass of DJI-RC-Pro.bbmodel, centred on the front plane.
             float x = 6.34f / 24, bottom = -5.28f / 24, top = 1.56f / 24;
@@ -186,7 +203,7 @@ public final class Display {
         int ticks = (int) (mc.level.getGameTime() - source.getTag().getLong("PoweredAt"));
         int screen = source.getTag().getInt("Screen");
         boolean mavic = drone instanceof Mavic;
-        boolean thermal = mavic && screen == 0 && DroneInput.thermal();
+        boolean thermal = (mavic || drone instanceof Hornet) && screen == 0 && DroneInput.thermal();
         gui.flush();
         var main = mc.getMainRenderTarget();
         var link = source.getTag();
@@ -244,15 +261,16 @@ public final class Display {
             if (!lcd) RenderSystem.clear(GL30.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
             RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, width, height, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
             RenderSystem.disableDepthTest();
-            if (lost) {
+            if (lost || (source.is(KvnMod.LAPTOP.get()) && drone == null)) {
                 gui.fill(0,0,width,height,0xff050608);
                 gui.pose().pushPose();
                 gui.pose().translate(width/2f, height/2f, 0);
                 float size = Math.min(width/112f,height/60f);
                 gui.pose().scale(size,size,1);
-                gui.drawCenteredString(mc.font,"NO IMAGE",0,-4,0xfff1f3f5);
+                gui.drawCenteredString(mc.font,lost ? "NO IMAGE" : "CONNECTING",0,-4,0xfff1f3f5);
                 gui.pose().popPose();
             } else if (drone instanceof Mavic craft) MavicHud.draw(gui, craft, ticks, width, height);
+            else if (drone instanceof Hornet craft) HornetHud.draw(gui, craft, CAMERA);
             else FpvHud.draw(gui, drone, ticks, partial, screen, width, height);
             gui.flush();
             if (drone != null && !mavic && screen == 0) {
@@ -291,12 +309,14 @@ public final class Display {
         CAMERA.mount(drone, partial);
         PoseStack view = new PoseStack();
         view.mulPose(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
-        float fov = drone instanceof Mavic ? (float) (2 * Math.atan(Math.tan(Math.toRadians(35)) / DroneInput.zoom()))
+        boolean optics = drone instanceof Mavic || drone instanceof Hornet;
+        float fov = optics ? (float) (2 * Math.atan(Math.tan(Math.toRadians(35)) / DroneInput.zoom()))
                 : (float) Math.toRadians(64);
+        if (drone instanceof Hornet) HornetHud.setFov(fov);
         Matrix4f projection = new Matrix4f().perspective(fov,
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
-                drone instanceof Mavic ? 0.04f : 0.29f * Drone.SCALE, Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
+                optics ? 0.04f : 0.29f * Drone.SCALE, Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         RenderSystem.setInverseViewRotationMatrix(new Matrix3f(view.last().normal()).invert());
         mc.levelRenderer.prepareCullFrustum(view, CAMERA.getPosition(), projection);

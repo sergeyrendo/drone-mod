@@ -53,6 +53,15 @@ public final class KvnMod {
     public static final RegistryObject<Item> MAVIC = ITEMS.register("mavic", Handheld.DroneItem::new);
     public static final RegistryObject<Item> MAVIC_PROMO = ITEMS.register("mavic_promo", Handheld.DroneItem::new);
     public static final RegistryObject<Item> RC_PRO = ITEMS.register("rc_pro", Handheld.Radio::new);
+    public static final RegistryObject<Item> HORNET = ITEMS.register("hornet", () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final RegistryObject<Item> LAUNCHER = ITEMS.register("hornet_launcher", Launcher.Item::new);
+    public static final RegistryObject<Item> LAPTOP = ITEMS.register("laptop", Handheld.Radio::new);
+    public static final RegistryObject<EntityType<Hornet>> HORNET_ENTITY = ENTITIES.register("hornet",
+            () -> EntityType.Builder.<Hornet>of(Hornet::new, MobCategory.MISC)
+                    .sized(2.6f, 0.8f).clientTrackingRange(12).updateInterval(1).build("kvn:hornet"));
+    public static final RegistryObject<EntityType<Launcher>> LAUNCHER_ENTITY = ENTITIES.register("hornet_launcher",
+            () -> EntityType.Builder.<Launcher>of(Launcher::new, MobCategory.MISC)
+                    .sized(1.6f, 2.4f).clientTrackingRange(10).build("kvn:hornet_launcher"));
     public static final RegistryObject<Item> GRENADE = ITEMS.register("grenade", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final RegistryObject<Item> FINNED = ITEMS.register("grenade_finned", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final RegistryObject<Item> VOG = ITEMS.register("grenade_vog", () -> new Item(new Item.Properties().stacksTo(16)));
@@ -83,6 +92,9 @@ public final class KvnMod {
                     output.accept(MAVIC.get());
                     output.accept(MAVIC_PROMO.get());
                     output.accept(RC_PRO.get());
+                    output.accept(HORNET.get());
+                    output.accept(LAUNCHER.get());
+                    output.accept(LAPTOP.get());
                     output.accept(GRENADE.get());
                     output.accept(FINNED.get());
                     output.accept(VOG.get());
