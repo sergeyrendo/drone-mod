@@ -61,6 +61,10 @@ minecraft {
         // applies to all the run configs below
         configureEach {
             workingDirectory project.file('run')
+            args '--mixin.config', 'kvn.mixins.json'
+            // Resolve published mods' SRG mixin targets in the Mojang-mapped dev client.
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', file('build/createSrgToMcp/output.srg').absolutePath
 
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
@@ -112,6 +116,10 @@ minecraft {
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 repositories {
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
     // Put repositories for dependencies here
     // ForgeGradle automatically adds the Forge maven and Maven Central for you
 
@@ -129,6 +137,15 @@ dependencies {
     // If the group id is "net.minecraft" and the artifact id is one of ["client", "server", "joined"],
     // then special handling is done to allow a setup of a vanilla dependency without the use of an external repository.
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    // Xaero's Minimap 26.6.0, Forge 1.20.1. Not bundled in the KVN jar.
+    implementation fg.deobf("maven.modrinth:1bokaNcj:dB6E0CY9")
+    // SnAssets Particles 1.0.1 is a resource-only mod, used through particle JSON.
+    runtimeOnly "maven.modrinth:3w6lq0GG:LyEE9aSZ"
+    // TaCZ is only for the local Forge client. No compile dependency or published requirement.
+    if (gradle.startParameter.taskNames.any { it.tokenize(':').last() == 'runClient' }
+            && !project.hasProperty('withoutTacz')) {
+        runtimeOnly fg.deobf("maven.modrinth:SzzJttH8:AZ6eoM0j")
+    }
 
     // Example mod dependency with JEI - using fg.deobf() ensures the dependency is remapped to your development mappings
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
@@ -169,6 +186,7 @@ tasks.named('processResources', ProcessResources).configure {
 tasks.named('jar', Jar).configure {
     manifest {
         attributes([
+                'MixinConfigs'        : 'kvn.mixins.json',
                 'Specification-Title'     : mod_id,
                 'Specification-Vendor'    : mod_authors,
                 'Specification-Version'   : '1', // We are version 1 of ourselves

@@ -1,0 +1,10 @@
+{
+  "loader": "forge:obj",
+  "model": "kvn:models/mavic/stick0.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/rc_pro"
+  }
+}

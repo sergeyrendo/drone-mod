@@ -23,7 +23,11 @@ import java.util.function.Consumer;
 
 public final class Handheld {
     public static boolean supported(ItemStack stack) {
-        return stack.is(KvnMod.CONTROLLER.get()) || stack.is(KvnMod.DRONE_ITEM.get());
+        return isRadio(stack) || stack.getItem() instanceof DroneItem;
+    }
+
+    public static boolean isRadio(ItemStack stack) {
+        return stack.getItem() instanceof Radio;
     }
 
     static final class DroneItem extends Item {
@@ -45,7 +49,7 @@ public final class Handheld {
                     || !level.mayInteract(player, pos)) return InteractionResult.FAIL;
             Vec3 base = Vec3.atBottomCenterOf(pos);
             if (face == Direction.UP) base = base.with(Direction.Axis.Y, context.getClickLocation().y);
-            var type = KvnMod.FLYING_DRONE.get();
+            var type = this == KvnMod.DRONE_ITEM.get() ? KvnMod.FLYING_DRONE.get() : KvnMod.MAVIC_ENTITY.get();
             var box = type.getDimensions().makeBoundingBox(base);
             if (box.minY < level.getMinBuildHeight() || box.maxY > level.getMaxBuildHeight()
                     || !level.getWorldBorder().isWithinBounds(box) || !level.noCollision(box)
@@ -54,6 +58,10 @@ public final class Handheld {
                 Drone drone = type.create(level);
                 if (drone == null) return InteractionResult.FAIL;
                 drone.place(player, base);
+                if (drone instanceof Mavic mavic) {
+                    mavic.loadItem(context.getItemInHand());
+                    if (!level.noCollision(mavic.getBoundingBox())) return InteractionResult.FAIL;
+                }
                 if (!level.addFreshEntity(drone)) return InteractionResult.FAIL;
                 level.gameEvent(player, GameEvent.ENTITY_PLACE, base);
                 if (!player.getAbilities().instabuild) context.getItemInHand().shrink(1);
@@ -63,7 +71,7 @@ public final class Handheld {
 
         @Override
         public Multimap<Attribute, AttributeModifier> getDefaultAttributeModifiers(EquipmentSlot slot) {
-            return slot == EquipmentSlot.MAINHAND ? CARRY : super.getDefaultAttributeModifiers(slot);
+            return this == KvnMod.DRONE_ITEM.get() && slot == EquipmentSlot.MAINHAND ? CARRY : super.getDefaultAttributeModifiers(slot);
         }
 
         @Override
@@ -86,7 +94,7 @@ public final class Handheld {
         public void inventoryTick(ItemStack stack, Level level, Entity holder, int slot, boolean selected) {
             if (level.isClientSide || !FlightControl.powered(stack)) return;
             Drone drone = FlightControl.find(level, stack);
-            if (!selected || (stack.getTag().contains("DroneId") && (drone == null || !drone.controlledBy(holder)))) {
+            if (!selected || (!FlightControl.lost(stack) && (drone == null || !drone.controlledBy(holder)))) {
                 FlightControl.stop(stack, level);
             }
         }

@@ -1,0 +1,14 @@
+{
+  "igla_search": {
+    "subtitle": "subtitles.kvn.igla_search",
+    "sounds": ["kvn:igla_search"]
+  },
+  "igla_locked": {
+    "subtitle": "subtitles.kvn.igla_locked",
+    "sounds": ["kvn:igla_locked"]
+  },
+  "igla_fire": {
+    "subtitle": "subtitles.kvn.igla_fire",
+    "sounds": ["kvn:igla_fire"]
+  }
+}

@@ -1,23 +1,30 @@
 package dev.kvn;
 
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkHooks;
 import org.joml.Quaternionf;
@@ -25,21 +32,27 @@ import org.joml.Vector3f;
 
 import java.util.UUID;
 
-public final class Drone extends Entity {
-    private static final int RANGE = 64;
-    private static final double CRASH_SPEED = 0.50; // blocks per tick
+public class Drone extends Entity {
+    private static final double IMPACT_SPEED = 0.50; // blocks per tick
+    private static final double GRAVITY = 0.075;
+    private static final float MASS = 1.5f;
+    private static final float MOTOR_RESPONSE = 0.18f;
     private UUID owner;
     private ServerPlayer pilot;
     public static final float SCALE = 2f / 3f;
-    private static final EntityDataAccessor<Quaternionf> ROTATION =
+    protected static final EntityDataAccessor<Quaternionf> ROTATION =
             SynchedEntityData.defineId(Drone.class, EntityDataSerializers.QUATERNION);
-    private static final EntityDataAccessor<Integer> POWER =
+    protected static final EntityDataAccessor<Integer> POWER =
             SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     private Quaternionf previous = new Quaternionf(), current = new Quaternionf();
     private int powerChange, turn;
     private float pitchDelta, rollDelta;
     private float yawRate, motorPower;
-    private int lastInput;
+    private static final EntityDataAccessor<Float> ROTOR = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Integer> BROKEN_ROTORS = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
+    private float rotorAngle, rotorStep, rotorPower;
+    private int lastShotId, lastShotTick = -1;
+    protected int lastInput;
     private Vec3 target;
     private float lastYaw, lastPitch;
     private int steps;
@@ -60,29 +73,35 @@ public final class Drone extends Entity {
     }
 
     boolean available(ServerPlayer player) {
-        return (owner == null || owner.equals(player.getUUID())) && distanceToSqr(player) <= RANGE * RANGE;
+        // KVN test flights have no radio range cutoff. World tracking still applies.
+        return level() == player.level() && (owner == null || owner.equals(player.getUUID()));
     }
 
     boolean controlledBy(Entity player) {
         return pilot == player;
     }
 
+    protected boolean canService(Player player) {
+        return pilot == null && (!damaged() || onGround()) && (owner == null || owner.equals(player.getUUID()));
+    }
+
     void connect(ServerPlayer player) {
         owner = player.getUUID();
         pilot = player;
         resetInput();
-        entityData.set(POWER, 50);
-        motorPower = 50;
+        entityData.set(POWER, damaged() ? 0 : 50);
+        motorPower = power();
         lastInput = tickCount;
     }
 
     void steer(ServerPlayer player, int power, int yaw, float pitch, float roll) {
         if (pilot != player || !Float.isFinite(roll) || !Float.isFinite(pitch)) return;
+        lastInput = tickCount;
+        if (damaged()) return;
         powerChange = Integer.signum(power);
         turn = Integer.signum(yaw);
         pitchDelta += pitch;
         rollDelta += roll;
-        lastInput = tickCount;
     }
 
     private void resetInput() {
@@ -96,11 +115,77 @@ public final class Drone extends Entity {
     }
 
     public Quaternionf orientation(float partial) {
-        return new Quaternionf(previous).slerp(current, partial);
+        return level().isClientSide ? new Quaternionf(previous).slerp(current, partial) : new Quaternionf(entityData.get(ROTATION));
     }
 
     public int power() {
         return entityData.get(POWER);
+    }
+
+    public boolean brokenRotor(int index) {
+        return (entityData.get(BROKEN_ROTORS) & (1 << index)) != 0;
+    }
+
+    public boolean damaged() {
+        return entityData.get(BROKEN_ROTORS) != 0;
+    }
+
+    @Override
+    protected AABB makeBoundingBox() {
+        return new Airframe.Target(this, super.makeBoundingBox());
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        if (!(level() instanceof ServerLevel server) || isRemoved() || isInvulnerableTo(source)
+                || source.is(DamageTypeTags.IS_EXPLOSION) || amount <= 0) return false;
+        Airframe.Hit hit;
+        if (source.getDirectEntity() instanceof Projectile shot) {
+            // TaCZ applies normal and armour-piercing damage separately for the same bullet.
+            if (lastShotTick == tickCount && lastShotId == shot.getId()) return true;
+            Vec3 start = shot.position();
+            hit = new Airframe(this, 1).pick(this, start, start.add(shot.getDeltaMovement()));
+            if (hit == null) return false;
+            lastShotId = shot.getId();
+            lastShotTick = tickCount;
+        } else if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() instanceof Player player) {
+            Vec3 end = player.pick(player.getEntityReach(), 1, false).getLocation();
+            hit = new Airframe(this, 1).pick(this, player.getEyePosition(), end);
+            if (hit == null) return false;
+        } else return false;
+
+        var part = hit.box();
+        if (part.part == OrientedBox.Part.POD) {
+            detonate(server, part.index, hit.point(), source.getEntity());
+        } else if (part.part == OrientedBox.Part.BLADE) {
+            entityData.set(BROKEN_ROTORS, entityData.get(BROKEN_ROTORS) | (1 << part.index));
+            resetInput();
+            entityData.set(POWER, 0);
+            Vec3 p = hit.point();
+            server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
+            server.playSound(null, p.x, p.y, p.z, SoundEvents.ITEM_BREAK, SoundSource.NEUTRAL, 1, 0.8f);
+        }
+        return true;
+    }
+
+    private Vec3 spinOut(Vec3 velocity) {
+        if (onGround() && velocity.y <= 0) {
+            levelFrame();
+            return new Vec3(0, -GRAVITY, 0);
+        }
+        var rotor = Airframe.rotor(this, Integer.numberOfTrailingZeros(entityData.get(BROKEN_ROTORS)));
+        yawRate = Mth.lerp(0.13f, yawRate, 27f * rotor.sign());
+        setYRot(getYRot() + yawRate);
+        // Bank toward the missing propeller while retaining the incoming flight direction.
+        Quaternionf bank = new Quaternionf().rotationY(-getYRot() * Mth.DEG_TO_RAD)
+                .rotateX(Math.copySign(0.30f, rotor.z())).rotateZ(-Math.copySign(0.30f, rotor.x()));
+        entityData.set(ROTATION, new Quaternionf(entityData.get(ROTATION))
+                .rotateLocalY(-yawRate * Mth.DEG_TO_RAD).slerp(bank, 0.14f));
+        return velocity.add(0, -GRAVITY, 0).multiply(0.965, 0.956, 0.965);
+    }
+
+    public float rotorAngle(float partial) {
+        return level().isClientSide ? rotorAngle + rotorStep * partial : entityData.get(ROTOR);
     }
 
     public float noseAngle() {
@@ -110,13 +195,13 @@ public final class Drone extends Entity {
 
     private Vec3 fly(Vec3 velocity) {
         if (tickCount - lastInput > 6) resetInput();
-        entityData.set(POWER, Mth.clamp(power() + 2 * powerChange, 0, 100));
-        motorPower += (power() - motorPower) * 0.4f;
-        yawRate += (turn * 4f - yawRate) * 0.35f;
+        entityData.set(POWER, Mth.clamp(power() + powerChange, 0, 100));
+        motorPower += (power() - motorPower) * MOTOR_RESPONSE / MASS;
+        yawRate += (turn * 3f - yawRate) * 0.20f / MASS;
         float heading = yawRate;
         // Consume part of the pending mouse movement each tick, preserving total travel.
-        float pitchStep = Mth.clamp(pitchDelta * 0.45f, -24f, 24f);
-        float rollStep = Mth.clamp(rollDelta * 0.45f, -24f, 24f);
+        float pitchStep = Mth.clamp(pitchDelta * 0.28f / MASS, -14f / MASS, 14f / MASS);
+        float rollStep = Mth.clamp(rollDelta * 0.28f / MASS, -14f / MASS, 14f / MASS);
         setYRot(getYRot() + heading);
         // World heading, then body-local pitch and roll. Never decompose into Euler angles.
         Quaternionf rotation = new Quaternionf(entityData.get(ROTATION))
@@ -127,19 +212,33 @@ public final class Drone extends Entity {
         rollDelta -= rollStep;
         entityData.set(ROTATION, rotation);
         Vector3f thrust = rotation.transform(new Vector3f(0, 1, 0));
-        double gravity = 0.07;
-        double force = gravity * motorPower / 50.0;
-        return velocity.add(thrust.x * force, thrust.y * force - gravity, thrust.z * force).scale(0.91);
+        // Hover at half throttle. A heavy airframe has less excess lift above hover.
+        double force = GRAVITY * (motorPower <= 50 ? motorPower / 50.0 : 1 + (motorPower - 50) / (85.0 * MASS));
+        return velocity.add(thrust.x * force / MASS, thrust.y * force, thrust.z * force / MASS);
     }
 
     public boolean atCrashSpeed() {
-        return getDeltaMovement().horizontalDistanceSqr() >= CRASH_SPEED * CRASH_SPEED;
+        return getDeltaMovement().lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED;
+    }
+
+    protected float rotorSpeed(float power) {
+        return 1.65f * Mth.sqrt(power / 100f);
+    }
+
+    protected void disconnect() {
+        entityData.set(POWER, 0);
     }
 
     @Override
     public void tick() {
         super.tick();
         if (level().isClientSide) {
+            rotorAngle = (rotorAngle + rotorStep) % Mth.TWO_PI;
+            rotorStep = (entityData.get(ROTOR) - rotorAngle + Mth.TWO_PI) % Mth.TWO_PI;
+            if (rotorStep > Mth.PI) {
+                rotorAngle = entityData.get(ROTOR);
+                rotorStep = 0;
+            }
             previous = current;
             current = entityData.get(ROTATION);
             yRotO = getYRot() - Mth.wrapDegrees(getYRot() - lastYaw);
@@ -160,15 +259,9 @@ public final class Drone extends Entity {
                 pilot.displayClientMessage(net.minecraft.network.chat.Component.translatable("kvn.link.lost"), true);
             }
             pilot = null;
-            entityData.set(POWER, 0);
+            disconnect();
         }
-        Vec3 velocity = getDeltaMovement();
-        if (pilot != null) {
-            velocity = fly(velocity);
-        } else {
-            if (onGround()) levelFrame();
-            velocity = new Vec3(velocity.x * 0.75, Math.max(-0.25, velocity.y - 0.04), velocity.z * 0.75);
-        }
+        Vec3 velocity = damaged() ? spinOut(getDeltaMovement()) : flightVelocity(getDeltaMovement(), pilot != null);
         if (getY() + velocity.y > level().getMaxBuildHeight() - 1) {
             velocity = velocity.with(Direction.Axis.Y, Math.min(0, velocity.y));
         }
@@ -176,27 +269,52 @@ public final class Drone extends Entity {
             velocity = new Vec3(0, velocity.y, 0);
         }
         setDeltaMovement(velocity);
-        boolean fast = atCrashSpeed();
-        Vec3 start = position();
-        move(MoverType.SELF, velocity);
-        if (fast && crashed(start, velocity)) {
-            discard();
-            level().explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.NONE);
+        rotorPower += (power() - rotorPower) * MOTOR_RESPONSE;
+        if (rotorPower > 0.05f) entityData.set(ROTOR, (entityData.get(ROTOR) + rotorSpeed(rotorPower)) % Mth.TWO_PI);
+        if (velocity.lengthSqr() == 0) return;
+        Airframe hull = new Airframe(this, 1);
+        Vec3 travel = hull.move(this, velocity);
+        boolean xHit = Math.abs(travel.x - velocity.x) > 1e-7;
+        boolean zHit = Math.abs(travel.z - velocity.z) > 1e-7;
+        horizontalCollision = xHit || zHit;
+        verticalCollision = Math.abs(travel.y - velocity.y) > 1e-7;
+        setOnGround(verticalCollision && velocity.y < 0);
+        setPos(position().add(travel));
+        setDeltaMovement(xHit ? 0 : velocity.x, verticalCollision ? 0 : velocity.y, zHit ? 0 : velocity.z);
+        checkInsideBlocks();
+        afterMove(hull, travel, velocity);
+    }
+
+    protected Vec3 flightVelocity(Vec3 velocity, boolean powered) {
+        if (powered) {
+            velocity = fly(velocity);
+        } else if (onGround()) {
+            levelFrame();
+            velocity = velocity.multiply(0.65, 1, 0.65);
+        }
+        velocity = velocity.add(0, -GRAVITY, 0);
+        return velocity.scale(1.0 / (1 + (0.025 + 0.065 * velocity.length()) / MASS));
+    }
+
+    protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
+        // move() clips speed along the surface normal. Sliding along a wall is safe.
+        boolean hardImpact = horizontalCollision && (hardHit(velocity.x, travel.x) || hardHit(velocity.z, travel.z))
+                || verticalCollision && hardHit(velocity.y, travel.y);
+        if ((hardImpact || (velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED && hull.hitsEntity(this, travel)))
+                && level() instanceof ServerLevel server) {
+            detonate(server, 0, position().add(0, 0.3, 0), null);
         }
     }
 
-    private boolean crashed(Vec3 start, Vec3 velocity) {
-        // move() zeroes blocked velocity components. Use the pre-impact speed normal to the wall.
-        if (horizontalCollision) {
-            Vec3 travelled = position().subtract(start);
-            if (hardHit(velocity.x, travelled.x) || hardHit(velocity.z, travelled.z)) return true;
-        }
-        return !level().getEntities(this, getBoundingBox(),
-                e -> e instanceof LivingEntity && e != pilot && e.isAlive() && !e.isSpectator()).isEmpty();
+    protected void detonate(ServerLevel server, int slot, Vec3 point, Entity attacker) {
+        FlightControl.crashed(server, this);
+        FlightControl.broadcast(server, new GrenadeBurst(point, Grenade.Kind.OFSP_25, java.util.List.of()));
+        discard();
+        server.explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.NONE);
     }
 
-    private static boolean hardHit(double speed, double travelled) {
-        return Math.abs(speed) >= 0.35 && Math.abs(speed - travelled) > 1.0e-6;
+    private static boolean hardHit(double speed, double distance) {
+        return Math.abs(speed) >= IMPACT_SPEED && Math.abs(speed - distance) > 1e-6;
     }
 
     @Override
@@ -216,6 +334,8 @@ public final class Drone extends Entity {
 
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
+        var hit = Airframe.pick(player, 1);
+        if (hit == null || hit.drone() != this) return InteractionResult.PASS;
         if (player.getItemInHand(hand).is(KvnMod.FPV_GOGGLES.get())) {
             if (player instanceof ServerPlayer serverPlayer) {
                 FpvGoggles.pair(serverPlayer, player.getItemInHand(hand), this);
@@ -223,8 +343,8 @@ public final class Drone extends Entity {
             return InteractionResult.sidedSuccess(level().isClientSide);
         }
         if (!player.getItemInHand(hand).isEmpty()) return InteractionResult.PASS;
-        if (!level().isClientSide && pilot == null && (owner == null || owner.equals(player.getUUID()))) {
-            player.setItemInHand(hand, new ItemStack(KvnMod.DRONE_ITEM.get()));
+        if (!level().isClientSide && canService(player)) {
+            player.setItemInHand(hand, getPickResult());
             discard();
         }
         return InteractionResult.sidedSuccess(level().isClientSide);
@@ -234,16 +354,20 @@ public final class Drone extends Entity {
     protected void defineSynchedData() {
         entityData.define(ROTATION, new Quaternionf());
         entityData.define(POWER, 0);
+        entityData.define(ROTOR, 0f);
+        entityData.define(BROKEN_ROTORS, 0);
     }
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         levelFrame();
+        entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
     }
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
+        if (damaged()) tag.putInt("BrokenRotors", entityData.get(BROKEN_ROTORS));
         if (owner != null) tag.putUUID("Owner", owner);
     }
 

@@ -52,7 +52,7 @@ final class FpvGoggles extends Item implements Equipable {
         if (!(holder instanceof ServerPlayer player) || !FlightControl.powered(stack)) return;
         Drone drone = FlightControl.find(level, stack);
         if (stack != player.getItemBySlot(EquipmentSlot.HEAD) || !FlightControl.previewHand(player.getMainHandItem(), stack)
-                || drone == null || !drone.available(player)) {
+                || (!FlightControl.lost(stack) && (drone == null || !drone.available(player)))) {
             FlightControl.stop(stack, level);
         }
     }

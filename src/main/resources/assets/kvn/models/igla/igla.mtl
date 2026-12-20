@@ -1,0 +1,100 @@
+newmtl part0
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 0
+map_Kd kvn:block/igla
+newmtl part1
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 1
+map_Kd kvn:block/igla
+newmtl part2
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 2
+map_Kd kvn:block/igla
+newmtl part3
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 3
+map_Kd kvn:block/igla
+newmtl part4
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 4
+map_Kd kvn:block/igla
+newmtl part5
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 5
+map_Kd kvn:block/igla
+newmtl part6
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 6
+map_Kd kvn:block/igla
+newmtl part7
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 7
+map_Kd kvn:block/igla
+newmtl part8
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 8
+map_Kd kvn:block/igla
+newmtl part9
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 9
+map_Kd kvn:block/igla
+newmtl part10
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 10
+map_Kd kvn:block/igla
+newmtl part11
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 11
+map_Kd kvn:block/igla
+newmtl part12
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 12
+map_Kd kvn:block/igla
+newmtl part13
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 13
+map_Kd kvn:block/igla
+newmtl part14
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 14
+map_Kd kvn:block/igla
+newmtl part15
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 15
+map_Kd kvn:block/igla
+newmtl part16
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 16
+map_Kd kvn:block/igla
+newmtl part17
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 17
+map_Kd kvn:block/igla
+newmtl part18
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 18
+map_Kd kvn:block/igla
+newmtl part19
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 19
+map_Kd kvn:block/igla

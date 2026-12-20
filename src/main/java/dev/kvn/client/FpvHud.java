@@ -2,6 +2,8 @@ package dev.kvn.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.kvn.Drone;
+import dev.kvn.Drum;
+import dev.kvn.Grenade;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
@@ -10,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
@@ -24,14 +27,13 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FpvHud {
     private static final ResourceLocation FPV = texture("fpv");
-    private static final ResourceLocation BOOT = texture("boot");
     private static final ResourceLocation SPEED = texture("slow_down");
     private static final ResourceLocation NO_RU = texture("no_signal_ru");
     private static final ResourceLocation NO_EN = texture("no_signal_en");
     private static final ResourceLocation VISIBLE = texture("visible");
     private static final ResourceLocation LIGHT = texture("visible_light");
     private static final int WIDTH = 1280, HEIGHT = 723;
-    static final int BOOT_TICKS = 30;
+    private static final int HUD_FADE_TICKS = 14;
 
     private static ResourceLocation texture(String name) {
         return ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "textures/gui/" + name + ".png");
@@ -44,7 +46,29 @@ public final class FpvHud {
 
     @SubscribeEvent
     public static void tooltip(ItemTooltipEvent event) {
-        if (event.getItemStack().is(KvnMod.CONTROLLER.get())) {
+        var stack = event.getItemStack();
+        if (stack.is(KvnMod.IGLA.get())) {
+            var keys = Minecraft.getInstance().options;
+            event.getToolTip().add(Component.translatable("hint.kvn.igla", keys.keyUse.getTranslatedKeyMessage(),
+                    keys.keyAttack.getTranslatedKeyMessage()).withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.igla_ammo").withStyle(ChatFormatting.GRAY));
+        } else if (stack.is(KvnMod.RC_PRO.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.rc").withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.move").withStyle(ChatFormatting.GRAY));
+            event.getToolTip().add(Component.translatable("hint.kvn.thermal", DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+            event.getToolTip().add(Component.translatable("hint.kvn.drop").withStyle(ChatFormatting.GOLD));
+        } else if (stack.is(KvnMod.MAVIC.get()) || stack.is(KvnMod.MAVIC_PROMO.get()) || Drum.type(stack) != 0) {
+            if (Drum.type(stack) != 0) {
+                var kind = Grenade.Kind.of(stack);
+                event.getToolTip().add(Component.translatable("hint.kvn.charge", kind.grams).withStyle(ChatFormatting.GOLD));
+                event.getToolTip().add(Component.translatable("hint." + stack.getDescriptionId()).withStyle(ChatFormatting.GRAY));
+            }
+            if (stack.is(KvnMod.MAVIC_PROMO.get())) {
+                int count = Drum.count(Drum.itemLayout(stack));
+                event.getToolTip().add(Component.translatable("kvn.mavic.load", count, Drum.SIZE).withStyle(ChatFormatting.GOLD));
+            }
+            event.getToolTip().add(Component.translatable("hint.kvn.mavic").withStyle(ChatFormatting.GREEN));
+        } else if (event.getItemStack().is(KvnMod.CONTROLLER.get())) {
             event.getToolTip().add(Component.translatable("hint.kvn.use").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.fly").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.channel").withStyle(ChatFormatting.GRAY));
@@ -59,7 +83,8 @@ public final class FpvHud {
     @SubscribeEvent
     public static void hideVanilla(RenderGuiOverlayEvent.Pre event) {
         var id = event.getOverlay().id();
-        if (!Display.receiver(Minecraft.getInstance()).isEmpty() && !id.equals(VanillaGuiOverlay.CHAT_PANEL.id()))
+        if ((!Display.receiver(Minecraft.getInstance()).isEmpty() || Display.onRadio(held()))
+                && !id.equals(VanillaGuiOverlay.CHAT_PANEL.id()))
             event.setCanceled(true);
     }
 
@@ -67,6 +92,11 @@ public final class FpvHud {
     public static void hands(RenderHandEvent event) {
         if (!Display.receiver(Minecraft.getInstance()).isEmpty()) {
             event.setCanceled(true);
+            return;
+        }
+        if (held().is(KvnMod.IGLA.get())) {
+            event.setCanceled(true);
+            if (event.getHand() == InteractionHand.MAIN_HAND) IglaModel.firstPerson(event);
             return;
         }
         if (!Handheld.supported(held())) return;
@@ -79,32 +109,34 @@ public final class FpvHud {
         if (FlightControl.powered(held())) event.setCanceled(true);
     }
 
-    static void draw(GuiGraphics g, Drone drone, int ticks, int screen) {
+    static void draw(GuiGraphics g, Drone drone, int ticks, float partial, int screen, int width, int height) {
         Minecraft mc = Minecraft.getInstance();
         g.pose().pushPose();
-        float scale = Math.min((float) g.guiWidth() / WIDTH, (float) g.guiHeight() / HEIGHT);
-        int w = Math.round(g.guiWidth() / scale), h = Math.round(g.guiHeight() / scale);
+        float scale = Math.min((float) width / WIDTH, (float) height / HEIGHT);
+        int w = Math.round(width / scale), h = Math.round(height / scale);
         g.pose().scale(scale, scale, 1);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        if (ticks < BOOT_TICKS || (screen == 0 && drone != null)) {
-            boolean booting = ticks < BOOT_TICKS;
-            boolean fast = drone != null && drone.atCrashSpeed();
+        if (screen == 0 && drone != null) {
+            // The camera is live immediately. Fade in just the instruments as the radio rises.
+            float opacity = Mth.clamp((ticks + partial) / HUD_FADE_TICKS, 0f, 1f);
+            float pitch = Math.round(drone.noseAngle() * 10) / 10f;
+            int color = crosshairColor(pitch);
             // Offset a dark copy for readability against the sky and snow.
             for (int pass = 0; pass < 2; pass++) {
                 g.pose().pushPose();
                 if (pass == 0) {
                     g.pose().translate(1.5, 1.5, 0);
-                    RenderSystem.setShaderColor(0, 0, 0, 0.8f);
+                    RenderSystem.setShaderColor(0, 0, 0, 0.8f * opacity);
                 } else {
-                    RenderSystem.setShaderColor(1, 1, 1, 1);
+                    RenderSystem.setShaderColor(1, 1, 1, opacity);
                 }
-                if (booting) {
-                    g.blit(BOOT, (w - WIDTH) / 2, (h - HEIGHT) / 2, 0f, 0f, WIDTH, HEIGHT, WIDTH, HEIGHT);
-                } else {
-                    telemetry(g, drone, ticks, w, h);
-                    if (fast) caption(g, SPEED, w / 2, h / 2 + 98);
+                telemetry(g, drone, ticks, pitch, w, h);
+                if (drone.power() >= 100) caption(g, SPEED, w / 2, h / 2 + 98);
+                if (pass == 1) {
+                    RenderSystem.setShaderColor((color >> 16) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, opacity);
                 }
+                region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);
                 g.pose().popPose();
             }
         } else {
@@ -126,11 +158,18 @@ public final class FpvHud {
         g.blit(texture, x - 255, y - 85, 510, 170, 0f, 0f, 1500, 500, 1500, 500);
     }
 
-    private static void telemetry(GuiGraphics g, Drone drone, int ticks, int w, int h) {
+    private static int crosshairColor(float pitch) {
+        // Positive pitch is nose-down, in degrees.
+        if (pitch >= 60) return 0xFF3535;
+        if (pitch >= 30) return 0xFFDF21;
+        if (pitch >= 10) return 0x36FF5E;
+        return 0xFFFFFF;
+    }
+
+    private static void telemetry(GuiGraphics g, Drone drone, int ticks, float pitch, int w, int h) {
         int right = w - WIDTH, bottom = h - HEIGHT;
         region(g, 0, 0, 0, 0, 135, 51);                                  // ACRO
         region(g, 535 + right / 2, 10, 535, 10, 285, 60);                 // voltage
-        region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);              // cross
         region(g, 0, 425 + bottom, 0, 425, 212, 165);                     // link
         region(g, 1025 + right, 390 + bottom, 1025, 390, 255, 117);
         region(g, 1025 + right, 507 + bottom, 1025, 507, 96, 37);
@@ -142,12 +181,12 @@ public final class FpvHud {
         region(g, 984 + right, 644 + bottom, 984, 644, 296, 66);          // serial number
         region(g, 551 + right / 2, 642 + bottom, 551, 642, 95, 44);
 
-        int seconds = (ticks - BOOT_TICKS) / 20;
+        int seconds = Math.max(0, ticks) / 20;
         number(g, 26, 57, twoDigits(seconds / 60) + ":" + twoDigits(seconds % 60));
         int end = number(g, 26, 101, decimal(drone.getY()));
         region(g, end + 6, 96, 104, 96, 97, 36);                          // alt m
         number(g, 650 + right / 2, 656 + bottom, Integer.toString(Minecraft.getInstance().getFps()));
-        number(g, 1162 + right, 549 + bottom, decimal(drone.noseAngle()));
+        number(g, 1162 + right, 549 + bottom, decimal(pitch));
     }
 
     private static String twoDigits(int n) {

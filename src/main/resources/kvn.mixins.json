@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.kvn.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "EntityViewMixin",
+    "ChunkWatchMixin"
+  ],
+  "client": [
+    "CameraChunksMixin",
+    "CameraTerrainMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

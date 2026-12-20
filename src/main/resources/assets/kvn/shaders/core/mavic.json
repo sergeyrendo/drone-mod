@@ -1,0 +1,7 @@
+{
+  "vertex": "kvn:mavic",
+  "fragment": "kvn:mavic",
+  "attributes": ["Position", "UV0"],
+  "samplers": [{"name": "Sampler0"}, {"name": "Sampler1"}],
+  "uniforms": [{"name": "Aspect", "type": "float", "count": 1, "values": [1.777778]}]
+}

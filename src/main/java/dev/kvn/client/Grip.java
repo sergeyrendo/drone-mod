@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import dev.kvn.Drone;
@@ -53,9 +54,10 @@ public final class Grip implements IClientItemExtensions {
                 float press = press(stack, Minecraft.getInstance().getFrameTime());
                 float raise = raise(player, stack, Minecraft.getInstance().getFrameTime());
                 float angle = -1.12f - 0.31f * raise;
+                if (stack.is(KvnMod.RC_PRO.get())) angle += 0.20f * raise;
                 model.rightArm.setRotation(angle - press * 0.08f, -0.15f - press * 0.38f, 0);
                 model.leftArm.setRotation(angle, 0.15f, 0);
-                if (stack.is(KvnMod.CONTROLLER.get()) && raise > 0) {
+                if (Handheld.isRadio(stack) && raise > 0) {
                     model.head.xRot = Mth.lerp(raise, model.head.xRot, 0.70f);
                     model.head.yRot *= 1 - raise;
                 }
@@ -77,7 +79,9 @@ public final class Grip implements IClientItemExtensions {
     }
 
     private static float raise(LivingEntity player, ItemStack stack, float partial) {
-        if (player.getItemBySlot(EquipmentSlot.HEAD).is(KvnMod.FPV_GOGGLES.get())) return 0;
+        var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
+        if (goggles.is(KvnMod.FPV_GOGGLES.get()) && (!stack.is(KvnMod.RC_PRO.get())
+                || (FlightControl.find(player.level(), stack) instanceof dev.kvn.Mavic craft && FlightControl.paired(goggles, craft)))) return 0;
         float t = Mth.clamp((elapsed(stack, "PressedAt", partial) - 5) / 9f, 0, 1);
         float smooth = t * t * (3 - 2 * t);
         return FlightControl.powered(stack) ? smooth : 1 - smooth;
@@ -109,6 +113,10 @@ public final class Grip implements IClientItemExtensions {
         public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player,
                            float walk, float amount, float partial, float age, float yaw, float pitch) {
             ItemStack stack = player.getMainHandItem();
+            if (stack.is(KvnMod.IGLA.get())) {
+                IglaModel.shoulder(player, pose, buffers, light, partial, yaw, pitch);
+                return;
+            }
             if (!Handheld.supported(stack)) {
                 vanilla.render(pose, buffers, light, player, walk, amount, partial, age, yaw, pitch);
                 return;
@@ -117,7 +125,12 @@ public final class Grip implements IClientItemExtensions {
             pose.pushPose();
             pose.translate(0, getParentModel().rightArm.y / 16f + 0.25f - up * 0.18f, -0.59f - up * 0.095f);
             pose.mulPose(Axis.ZP.rotationDegrees(180));
-            if (stack.is(KvnMod.CONTROLLER.get())) {
+            if (stack.is(KvnMod.RC_PRO.get())) {
+                pose.translate(0, -0.13f * up, 0.05f * up);
+                pose.mulPose(Axis.XP.rotationDegrees(-43 - up * 7));
+                pose.scale(0.90f, 0.90f, 0.90f);
+                MavicModels.radio(stack, pose, buffers, light);
+            } else if (stack.is(KvnMod.CONTROLLER.get())) {
                 pose.mulPose(Axis.XP.rotationDegrees(-36 - up * 6));
                 pose.scale(0.82f, 0.82f, 0.82f);
                 pose.translate(-0.5, -0.34, -0.51);
@@ -137,11 +150,32 @@ public final class Grip implements IClientItemExtensions {
         int light = event.getPackedLight();
         float partial = event.getPartialTick();
         pose.pushPose();
-        if (stack.is(KvnMod.CONTROLLER.get())) {
-            pose.translate(0, -0.32f, -0.92f);
-            pose.mulPose(Axis.XP.rotationDegrees(-16));
-            pose.scale(0.80f, 0.80f, 0.80f);
-            pose.translate(-0.5, -0.34f, -0.599);
+        if (stack.is(KvnMod.RC_PRO.get())) {
+            float up = raise(Minecraft.getInstance().player, stack, partial);
+            var projection = RenderSystem.getProjectionMatrix();
+            float distance = Mth.lerp(up, 0.94f, 0.50f);
+            float zoom = Math.min(0.89f / (0.733f * projection.m00()), 0.93f / (0.575f * projection.m11()));
+            float size = Mth.lerp(up, 0.82f, zoom);
+            pose.translate(0, Mth.lerp(up, -0.29f, -0.015f), -distance);
+            pose.mulPose(Axis.XP.rotationDegrees(-17 * (1 - up)));
+            pose.scale(size, size, size);
+            MavicModels.radio(stack, pose, buffers, light);
+            var keys = Minecraft.getInstance().options;
+            float left = Boolean.compare(keys.keyJump.isDown(), keys.keyShift.isDown()) * up;
+            float right = Boolean.compare(keys.keyUp.isDown(), keys.keyDown.isDown()) * up;
+            float side = Boolean.compare(keys.keyRight.isDown(), keys.keyLeft.isDown()) * up;
+            arm(pose, buffers, light, false, -0.37f, 0.085f + 0.02f * left, -0.018f);
+            arm(pose, buffers, light, true, 0.37f + 0.018f * side, 0.085f + 0.02f * right, -0.018f);
+        } else if (stack.is(KvnMod.CONTROLLER.get())) {
+            float up = raise(Minecraft.getInstance().player, stack, partial);
+            var projection = RenderSystem.getProjectionMatrix();
+            float zoom = 0.70f * Math.min(0.82f / (0.25452f * projection.m00()),
+                    0.78f / (0.12839f * projection.m11()));
+            pose.translate(0, -0.32f * (1 - up), Mth.lerp(up, -0.92f, -0.35f));
+            pose.mulPose(Axis.XP.rotationDegrees(-16 * (1 - up)));
+            float size = Mth.lerp(up, 0.80f, zoom);
+            pose.scale(size, size, size);
+            pose.translate(-0.5, Mth.lerp(up, -0.34f, -0.18855f), -0.599);
             radio(stack, pose, buffers, light, partial);
             arm(pose, buffers, light, false, 0.18f, 0.30f, 0.545f);
             float push = press(stack, partial);
@@ -156,7 +190,7 @@ public final class Grip implements IClientItemExtensions {
         pose.popPose();
     }
 
-    private static void arm(PoseStack pose, MultiBufferSource buffers, int light, boolean right,
+    static void arm(PoseStack pose, MultiBufferSource buffers, int light, boolean right,
                             float x, float y, float z) {
         var mc = Minecraft.getInstance();
         var player = mc.player;
@@ -174,7 +208,7 @@ public final class Grip implements IClientItemExtensions {
         pose.popPose();
     }
 
-    private static void part(ModelPart part, PoseStack pose, MultiBufferSource buffers, RenderType type, int light) {
+    static void part(ModelPart part, PoseStack pose, MultiBufferSource buffers, RenderType type, int light) {
         var previous = part.storePose();
         part.setPos(0, 0, 0);
         part.setRotation(0, 0, 0);
@@ -202,12 +236,14 @@ public final class Grip implements IClientItemExtensions {
         }
         var vertices = buffers.getBuffer(RenderType.entityCutout(TextureAtlas.LOCATION_BLOCKS));
         renderer.renderQuadList(pose, vertices, body, stack, light, OverlayTexture.NO_OVERLAY);
-        renderer.renderQuadList(pose, vertices, lcd, stack, light, OverlayTexture.NO_OVERLAY);
+        if (!Display.onRadio(stack)) renderer.renderQuadList(pose, vertices, lcd, stack, light, OverlayTexture.NO_OVERLAY);
         pose.pushPose();
         pose.translate(0, 0, -0.0105 * press(stack, partial));
         renderer.renderQuadList(pose, vertices, button, stack, light, OverlayTexture.NO_OVERLAY);
         pose.popPose();
-        if (FlightControl.powered(stack)) {
+        if (Display.onRadio(stack)) {
+            Display.drawRadio(pose, buffers);
+        } else if (FlightControl.powered(stack)) {
             pose.pushPose();
             pose.translate(0.5, 0.18855, 0.599);
             pose.scale(0.0056f, -0.0056f, 0.0056f);
@@ -232,12 +268,58 @@ public final class Grip implements IClientItemExtensions {
         var mc = Minecraft.getInstance();
         pose.pushPose();
         pose.scale(Drone.SCALE, Drone.SCALE, Drone.SCALE);
-        mc.getItemRenderer().renderStatic(stack, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY, pose, buffers, mc.level, 0);
+        if (stack.is(KvnMod.MAVIC_PROMO.get())) MavicModels.carried(stack, pose, buffers, light);
+        else mc.getItemRenderer().renderStatic(stack, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY, pose, buffers, mc.level, 0);
         pose.popPose();
     }
 
     private static final class Aircraft extends EntityRenderer<Drone> {
         private final ItemStack model = new ItemStack(KvnMod.DRONE_ITEM.get());
+        private BakedModel baked;
+        private final List<BakedQuad> frame = new ArrayList<>();
+        // Same order as Airframe.KVN_ROTORS.
+        private final List<Rotor> rotors = List.of(new Rotor(-1, -1), new Rotor(-1, 1),
+                new Rotor(1, -1), new Rotor(1, 1));
+
+        // The four shafts in kvn.bbmodel, in the same 32-unit scale as export.mjs.
+        private static final class Rotor {
+            final float x, z;
+            final int direction;
+            final List<BakedQuad> faces = new ArrayList<>();
+
+            Rotor(int side, int end) {
+                x = 0.5f + side * 29.4f / 32;
+                z = 0.5f + end * 28.05f / 32;
+                direction = side * end;
+            }
+
+            boolean contains(BakedQuad quad) {
+                int[] data = quad.getVertices();
+                for (int i = 0; i < data.length; i += data.length / 4) {
+                    float dx = Float.intBitsToFloat(data[i]) - x;
+                    float dz = Float.intBitsToFloat(data[i + 2]) - z;
+                    // Above the stationary motor bell, including the hub and blade markings.
+                    if (Float.intBitsToFloat(data[i + 1]) < 28.5f / 32 || dx * dx + dz * dz > 0.28f) return false;
+                }
+                return true;
+            }
+        }
+
+        private void splitModel(BakedModel next) {
+            baked = next;
+            frame.clear();
+            for (Rotor rotor : rotors) rotor.faces.clear();
+            for (BakedQuad quad : next.getQuads(null, null, RandomSource.create(42))) {
+                List<BakedQuad> part = frame;
+                for (Rotor rotor : rotors) {
+                    if (rotor.contains(quad)) {
+                        part = rotor.faces;
+                        break;
+                    }
+                }
+                part.add(quad);
+            }
+        }
 
         Aircraft(EntityRendererProvider.Context context) {
             super(context);
@@ -249,7 +331,23 @@ public final class Grip implements IClientItemExtensions {
             pose.pushPose();
             pose.translate(0, 0.5 * Drone.SCALE, 0);
             pose.mulPose(entity.orientation(partial));
-            drone(model, pose, buffers, light);
+            pose.scale(Drone.SCALE, Drone.SCALE, Drone.SCALE);
+            pose.translate(-0.5, -0.5, -0.5);
+            var renderer = Minecraft.getInstance().getItemRenderer();
+            var next = renderer.getModel(model, entity.level(), null, 0);
+            if (next != baked) splitModel(next);
+            var vertices = buffers.getBuffer(RenderType.entityCutout(TextureAtlas.LOCATION_BLOCKS));
+            renderer.renderQuadList(pose, vertices, frame, model, light, OverlayTexture.NO_OVERLAY);
+            for (int i = 0; i < rotors.size(); i++) {
+                if (entity.brokenRotor(i)) continue;
+                Rotor rotor = rotors.get(i);
+                pose.pushPose();
+                pose.translate(rotor.x, 0, rotor.z);
+                pose.mulPose(Axis.YP.rotation(rotor.direction * entity.rotorAngle(partial)));
+                pose.translate(-rotor.x, 0, -rotor.z);
+                renderer.renderQuadList(pose, vertices, rotor.faces, model, light, OverlayTexture.NO_OVERLAY);
+                pose.popPose();
+            }
             pose.popPose();
             super.render(entity, yaw, partial, pose, buffers, light);
         }
