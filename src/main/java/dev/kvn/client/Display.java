@@ -98,6 +98,7 @@ public final class Display {
     }
 
     static ItemStack receiver(Minecraft mc) {
+        if (mc.player != null && mc.player.getVehicle() instanceof dev.kvn.SkyRanger) return ItemStack.EMPTY;
         if (mc.player == null || !mc.player.isAlive() || mc.player.isSpectator()
                 || !mc.options.getCameraType().isFirstPerson()) return ItemStack.EMPTY;
         ItemStack goggles = mc.player.getItemBySlot(EquipmentSlot.HEAD);
@@ -129,7 +130,7 @@ public final class Display {
         var mc = Minecraft.getInstance();
         if (mc.isPaused()) return;
         radio = ItemStack.EMPTY;
-        if (mc.level == null || mc.player == null || mc.getOverlay() != null
+        if (mc.level == null || mc.player == null || mc.player.getVehicle() instanceof dev.kvn.SkyRanger || mc.getOverlay() != null
                 || !mc.gameRenderer.getMainCamera().isInitialized()) return;
         ItemStack stack = mc.player.getMainHandItem();
         if (!Handheld.isRadio(stack) || !FlightControl.powered(stack)) return;

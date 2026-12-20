@@ -91,7 +91,7 @@ public final class DroneInput {
         LocalPlayer player = mc.player;
         Drone drone = null;
         boolean radioLink = false;
-        if (player != null && player.isAlive() && !player.isSpectator()) {
+        if (player != null && player.isAlive() && !player.isSpectator() && !(player.getVehicle() instanceof dev.kvn.SkyRanger)) {
             if (Handheld.isRadio(player.getMainHandItem())) {
                 var radio = player.getMainHandItem();
                 drone = FlightControl.find(player.level(), radio);
@@ -160,6 +160,7 @@ public final class DroneInput {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void input(MovementInputUpdateEvent event) {
         var player = event.getEntity();
+        if (player.getVehicle() instanceof dev.kvn.SkyRanger) return;
         if (FlightControl.lost(player.getMainHandItem())) return;
         if (Display.receiver(Minecraft.getInstance()).isEmpty()
                 && !FlightControl.powered(player.getMainHandItem())) return;

@@ -22,7 +22,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class FlightControl {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "10", "10"::equals, "10"::equals);
+            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "13", "13"::equals, "13"::equals);
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
@@ -223,7 +223,30 @@ public final class FlightControl {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Window(center));
     }
 
+    static void sweep(ServerPlayer player, SkyRadar.Sweep report) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),report);
+    }
+
+    public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
+                       boolean hatch, boolean radar, boolean lock) {
+        public void send() { CHANNEL.sendToServer(this); }
+
+        private void handle(ServerPlayer player) {
+            if (player != null && player.getVehicle() instanceof SkyRanger sky) sky.controls(player, this);
+        }
+    }
+
     static void register() {
+        CHANNEL.messageBuilder(SkyRadar.Sweep.class, 6, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(SkyRadar.Sweep::write).decoder(SkyRadar.Sweep::read)
+                .consumerMainThread((sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep)).add();
+        CHANNEL.messageBuilder(Crew.class, 5, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((c, buf) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
+                        .writeBoolean(c.action).writeBoolean(c.reload).writeBoolean(c.hatch)
+                        .writeBoolean(c.radar).writeBoolean(c.lock))
+                .decoder(buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean()))
+                .consumerMainThread((crew, ctx) -> crew.handle(ctx.get().getSender())).add();
         CHANNEL.messageBuilder(Designation.class, 4, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((d, buf) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z))
                 .decoder(buf -> new Designation(buf.readVarInt(), new Vec3(buf.readDouble(),buf.readDouble(),buf.readDouble())))

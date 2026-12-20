@@ -88,6 +88,12 @@ public class Drone extends Entity {
         return pilot == player;
     }
 
+    boolean alliedTo(Player observer) {
+        if (owner == null) return false;
+        var operator = level().getPlayerByUUID(owner);
+        return owner.equals(observer.getUUID()) || operator != null && observer.isAlliedTo(operator);
+    }
+
     protected boolean ownerAvailable() {
         return owner != null && level().getPlayerByUUID(owner) instanceof ServerPlayer player
                 && player.isAlive() && !player.isSpectator() && available(player);
@@ -401,6 +407,13 @@ public class Drone extends Entity {
         if (!teleport && steps > 0 && x == getX() && y == getY() && z == getZ()) return;
         target = new Vec3(x, y, z);
         steps = teleport ? 1 : Math.max(1, count);
+    }
+
+    @Override
+    public boolean shouldRenderAtSqrDistance(double distance) {
+        if (level().isClientSide && distance < (SkyRadar.RANGE+12)*(SkyRadar.RANGE+12)
+                && dev.kvn.client.SkyRangerClient.observing(getId())) return true;
+        return super.shouldRenderAtSqrDistance(distance);
     }
 
     @Override

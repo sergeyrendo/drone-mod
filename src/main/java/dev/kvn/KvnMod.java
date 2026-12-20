@@ -34,6 +34,10 @@ public final class KvnMod {
     public static final RegistryObject<SimpleParticleType> SPARK = PARTICLES.register("blast_spark", () -> new SimpleParticleType(false));
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
     private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, ID);
+    public static final RegistryObject<EntityType<SkyRanger>> SKYRANGER_ENTITY = ENTITIES.register("skyranger_35",
+            () -> EntityType.Builder.<SkyRanger>of(SkyRanger::new, MobCategory.MISC)
+                    .sized(3.5f, 3.4f).clientTrackingRange(14).updateInterval(1).build("kvn:skyranger_35"));
+    public static final RegistryObject<Item> SKYRANGER = ITEMS.register("skyranger_35", SkyRanger.Deploy::new);
     public static final RegistryObject<EntityType<Drone>> FLYING_DRONE = ENTITIES.register("drone",
             () -> EntityType.Builder.<Drone>of(Drone::new, MobCategory.MISC)
                     .sized(0.86f * Drone.SCALE, 0.38f * Drone.SCALE).clientTrackingRange(32).updateInterval(1).build("kvn:drone"));
@@ -100,6 +104,7 @@ public final class KvnMod {
                     output.accept(VOG.get());
                     output.accept(IGLA.get());
                     output.accept(IGLA_MISSILE.get());
+                    output.accept(SKYRANGER.get());
                 }).build());
         TABS.register(bus);
         FlightControl.register();

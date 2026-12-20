@@ -273,7 +273,9 @@ public final class Airframe {
                 e -> e.isAlive() && !e.isSpectator() && e.isPickable()
                         && !(drone instanceof Hornet hornet && hornet.leaving(e)))) {
             for (var box : boxes) {
-                if (box.part != SOCKET && box.contact(other.getBoundingBox(),Vec3.ZERO,travel) < 1) return true;
+                if (box.part == SOCKET) continue;
+                if (other instanceof SkyRanger sky ? sky.armor().hits(box,travel)
+                        : box.contact(other.getBoundingBox(),Vec3.ZERO,travel) < 1) return true;
             }
         }
         return false;
