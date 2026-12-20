@@ -1,5 +1,4 @@
 {
-<<<<<<< Updated upstream
   "subtitles.kvn.sky_gun": "SkyRanger 35 стреляет",
   "subtitles.kvn.sky_blast": "Взрыв снаряда",
   "subtitles.kvn.sky_strike": "Удар снаряда",
@@ -7,7 +6,6 @@
   "subtitles.kvn.sky_start": "Запуск двигателя SkyRanger 35",
   "subtitles.kvn.sky_motor": "Гул двигателя SkyRanger 35",
   "subtitles.kvn.sky_tracks": "Лязг гусениц",
-=======
   "item.kvn.chipa": "Сеткомёт «Чипа»",
   "item.kvn.net": "Сетка",
   "entity.kvn.flying_net": "Летящая сетка",
@@ -18,7 +16,6 @@
   "kvn.chipa.fired": "Сетка выпущена",
   "kvn.chipa.caught": "Дрон пойман",
   "kvn.chipa.empty": "Нет сеток",
->>>>>>> Stashed changes
   "item.kvn.skyranger_35": "ПВО SkyRanger 35",
   "entity.kvn.skyranger_35": "SkyRanger 35",
   "key.kvn.sky.reload": "Перезарядка «Чипы» и SkyRanger 35",

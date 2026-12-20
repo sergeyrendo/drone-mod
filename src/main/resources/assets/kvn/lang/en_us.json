@@ -1,5 +1,4 @@
 {
-<<<<<<< Updated upstream
   "subtitles.kvn.sky_gun": "SkyRanger 35 fires",
   "subtitles.kvn.sky_blast": "Shell explodes",
   "subtitles.kvn.sky_strike": "Shell hits",
@@ -7,7 +6,6 @@
   "subtitles.kvn.sky_start": "SkyRanger 35 engine starts",
   "subtitles.kvn.sky_motor": "SkyRanger 35 engine rumbles",
   "subtitles.kvn.sky_tracks": "Tracks clatter",
-=======
   "item.kvn.chipa": "Chipa Net Gun",
   "item.kvn.net": "Net",
   "entity.kvn.flying_net": "Flying Net",
@@ -18,7 +16,6 @@
   "kvn.chipa.fired": "Net fired",
   "kvn.chipa.caught": "Drone caught",
   "kvn.chipa.empty": "Out of nets",
->>>>>>> Stashed changes
   "item.kvn.skyranger_35": "SkyRanger 35 Air Defence",
   "entity.kvn.skyranger_35": "SkyRanger 35",
   "key.kvn.sky.reload": "Reload Chipa or SkyRanger 35",

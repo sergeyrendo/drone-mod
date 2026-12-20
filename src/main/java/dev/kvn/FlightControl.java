@@ -22,11 +22,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class FlightControl {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-<<<<<<< Updated upstream
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "14", "14"::equals, "14"::equals);
-=======
-            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "15", "15"::equals, "15"::equals);
->>>>>>> Stashed changes
+            ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "flight"), () -> "16", "16"::equals, "16"::equals);
 
     public static boolean powered(ItemStack stack) {
         return (Handheld.isRadio(stack) || stack.is(KvnMod.FPV_GOGGLES.get()))
@@ -258,11 +254,9 @@ public final class FlightControl {
     public static void chipa(Chipa.Action action) { CHANNEL.sendToServer(action); }
 
     static void register() {
-<<<<<<< Updated upstream
-        CHANNEL.messageBuilder(SkyBurst.class, 7, NetworkDirection.PLAY_TO_CLIENT)
+        CHANNEL.messageBuilder(SkyBurst.class, 10, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(SkyBurst::write).decoder(SkyBurst::read)
                 .consumerMainThread((burst,ctx) -> dev.kvn.client.SkyParticles.play(burst)).add();
-=======
         CHANNEL.messageBuilder(Chipa.Action.class, 9, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chipa.Action.class))
                 .consumerMainThread((action, ctx) -> Chipa.handle(ctx.get().getSender(), action)).add();
@@ -272,7 +266,6 @@ public final class FlightControl {
         CHANNEL.messageBuilder(Chuyka.Tuning.class, 8, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((action, buf) -> buf.writeEnum(action)).decoder(buf -> buf.readEnum(Chuyka.Tuning.class))
                 .consumerMainThread((action, ctx) -> DroneView.tune(ctx.get().getSender(), action)).add();
->>>>>>> Stashed changes
         CHANNEL.messageBuilder(SkyRadar.Sweep.class, 6, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(SkyRadar.Sweep::write).decoder(SkyRadar.Sweep::read)
                 .consumerMainThread((sweep, ctx) -> dev.kvn.client.SkyRangerClient.sweep(sweep)).add();
