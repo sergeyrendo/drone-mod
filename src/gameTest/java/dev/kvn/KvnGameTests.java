@@ -648,6 +648,78 @@ public class KvnGameTests {
         });
     }
 
+    @GameTest(template="steps",timeoutTicks=145,skyAccess=true)
+    public static void skyParkingBrake(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=18;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=crewMember(test);
+        var gunner=crewMember(test);
+        driver.setPos(sky.position());
+        gunner.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true) && gunner.startRiding(sky,true),"Parking crew");
+        var toggle=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,false,false,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        var pivot=new FlightControl.Crew(0,1,1,false,false,false,false,false,0,false,false);
+        Vec3[] stopped=new Vec3[1];
+        for (int i=1;i<32;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(32,()->{
+            test.assertTrue(sky.speedKmh()>8,"Failed to accelerate");
+            sky.controls(gunner,toggle);
+            test.assertTrue(!sky.parkingBrake(),"Gunner toggled brake");
+            sky.controls(driver,toggle);
+            test.assertTrue(sky.parkingBrake(),"Driver brake not latched");
+        });
+        for (int i=33;i<88;i++) test.runAtTickTime(i,()->sky.controls(driver,pivot));
+        test.runAtTickTime(70,()->{
+            test.assertTrue(sky.speedKmh()==0 && sky.parkingBrake(),"Brake did not stop");
+            stopped[0]=sky.position();
+        });
+        test.runAtTickTime(88,()->{
+            test.assertTrue(sky.position().distanceTo(stopped[0])<.03 && Math.abs(sky.getYRot())<1,"Moved while parked");
+            var tag=new CompoundTag();
+            sky.addAdditionalSaveData(tag);
+            sky.controls(driver,toggle);
+            test.assertTrue(!sky.parkingBrake(),"Brake release");
+            sky.readAdditionalSaveData(tag);
+            test.assertTrue(sky.parkingBrake(),"Lost parking brake on reload");
+            sky.controls(driver,toggle);
+        });
+        for (int i=89;i<118;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(118,()->{
+            test.assertTrue(!sky.parkingBrake() && sky.getZ()>stopped[0].z+1,"Brake stuck after release");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=155,skyAccess=true)
+    public static void skyGlancingWall(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=19;z++) {
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            if (x==3) for (int y=0;y<4;y++)
+                test.getLevel().setBlock(base.offset(x,y,z),Blocks.STONE.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(-6);
+        var driver=crewMember(test);
+        driver.setPos(sky.position());
+        driver.startRiding(sky,true);
+        var wall=new AABB(base.getX()+3.005,base.getY()+1,base.getZ()-5,
+                base.getX()+4,base.getY()+4,base.getZ()+20);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<140;i++) test.runAtTickTime(i,()->{
+            sky.controls(driver,forward);
+            test.assertTrue(!sky.armor().overlaps(wall),"Corner entered wall");
+            if (sky.getZ()-base.getZ()>12) test.succeed();
+        });
+        test.runAtTickTime(140,()->test.fail("Stuck on wall "+sky.position().subtract(Vec3.atBottomCenterOf(base))));
+    }
+
     @GameTest(template="steps",timeoutTicks=100)
     public static void solidWall(GameTestHelper test) {
         var level=test.getLevel();

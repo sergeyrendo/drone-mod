@@ -9,7 +9,7 @@ https://creativecommons.org/licenses/by/4.0/
   Mil.ru, 3 августа 2016 г.
   https://commons.wikimedia.org/wiki/File:Панцирь-С1_-_3-й_этап_международного_конкурса_«Ключи_от_неба».ogv
 
-• gun0.ogg, gun1.ogg, gun_far.ogg, door.ogg, idle.ogg, load.ogg,
+• gun0.ogg, gun1.ogg, gun_far.ogg, idle.ogg, load.ogg,
   start.ogg, launch.ogg
   «Зенитчики Балтийского флота выполнили стрельбы из комплексов
   „Панцирь-С1“ в рамках тактического учения соединения ПВО»,
@@ -27,6 +27,14 @@ https://creativecommons.org/publicdomain/zero/1.0/
   https://freesound.org/people/qubodup/sounds/182794/
 • qubodup — Cannon Shot (gun0, gun1, gun_far, blast, blast_far)
   https://freesound.org/people/qubodup/sounds/187767/
+• SamsterBirdies (shell0, shell1, shell_far)
+  https://freesound.org/people/SamsterBirdies/sounds/587445/
+  https://freesound.org/people/SamsterBirdies/sounds/580040/
+• qubodup (shell0, shell_far)
+  https://freesound.org/people/qubodup/sounds/162363/
+• kyles и PostProdDog (door, door_open)
+  https://freesound.org/people/kyles/sounds/450225/
+  https://freesound.org/people/PostProdDog/sounds/537844/
 
 Для игры отдельные фрагменты обрезаны, отфильтрованы, изменены по высоте
 и длительности, сведены с синтезированными слоями и отражениями в моно.

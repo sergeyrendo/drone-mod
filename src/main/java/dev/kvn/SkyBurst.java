@@ -16,7 +16,8 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
 
     @Override public Type<SkyBurst> type() { return FlightControl.SKY_BURST; }
 
-    public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST, SALVO, LAUNCH, MISSILE_BLAST }
+    public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST, SALVO, LAUNCH, MISSILE_BLAST,
+        HORNET_HIT, HORNET_MISSILE }
 
     static long key(SkyRanger sky, int launch) {
         return (long)sky.getId()<<32 | Integer.toUnsignedLong(launch);
@@ -24,8 +25,17 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
 
     public int vehicleId() { return (int)(round>>>32); }
 
+    // Keep the barrel in the two low bits and identify remote impacts even
+    // when the firing vehicle is outside the client's tracking distance.
+    static long pantsirRound(Pantsir truck,int barrel) {
+        return key(truck,0x40000000 | ((truck.tickCount*4+barrel)&0x3fffffff));
+    }
+    public boolean pantsirShell() { return ((int)round>>>30)==1; }
+
     static SkyBurst impact(ServerLevel level,long round,SkySight.Hit hit,Vec3 flight) {
         var e = hit.entity();
+        if (e instanceof Hornet && !e.isInvulnerable() && !hit.denied())
+            return new SkyBurst(round,Kind.HORNET_HIT,hit.point(),flight.normalize().reverse());
         if (hit.block()==null) {
             Kind kind = e==null || (e instanceof Drone && !e.isInvulnerable()) ? Kind.AIRBURST
                     : e instanceof LivingEntity ? Kind.SOFT : Kind.METAL;

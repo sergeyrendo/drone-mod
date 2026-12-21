@@ -117,6 +117,40 @@ public final class PantsirPhysicsTest {
         System.out.printf(Locale.ROOT,"Pantsir handbrake from 10 m/s: %.2f m on dry ground%n",-dry.origin.z);
     }
 
+    private static void avoidance() {
+        for (int sign:new int[]{-1,1}) for (double speed:new double[]{10,15,25}) {
+            var b=place(0,0);
+            b.velocity=new Vec3(0,0,-speed);
+            double roll=0;
+            for (int i=0;i<360;i++) {
+                b.advance(ROAD,1,(i/90%2==0 ? sign : -sign),DT);
+                roll=Math.max(roll,Math.abs(b.right.y));
+                check(b.up.y>0.8,"Rollover in steering reversal at "+speed);
+            }
+            System.out.printf(Locale.ROOT,"Slalom %.0f m/s, peak roll %.2f deg%n",speed,Math.toDegrees(Math.asin(roll)));
+        }
+    }
+
+    private static void pit(int direction,boolean straddling) {
+        var b=place(0,0);
+        var contacts=new PantsirContacts();
+        // Start with the bumper beside the lip, with either two or four axles below grade.
+        double low=direction>0 ? -5.65 : straddling ? -0.5 : -6;
+        double high=direction<0 ? 5.65 : straddling ? 0.5 : 6;
+        var road=List.of(FLOOR,new Surface(new AABB(-8,0,-50,8,1,low),P.grip),
+                new Surface(new AABB(-8,0,high,8,1,50),P.grip));
+        if (straddling) b.place(new Vec3(0,0.59,0),Math.PI,-direction*0.125,0);
+        for (int i=0;i<650;i++) {
+            var prior=geometry(b);
+            b.advance(road,i<140 ? 0 : direction,0,DT);
+            contacts.resolve(b,road,prior,geometry(b));
+            check(b.up.y>0.82 && Math.abs(b.velocity.y)<5,"Unstable ledge");
+            if (-direction*b.origin.z>12 && b.origin.y>0.9) return;
+        }
+        throw new AssertionError("Pit direction="+direction+" straddling="+straddling+" pos="+b.origin+" speed="+b.velocity+" pitch="+b.forward.y+
+                " contacts="+geometry(b).stream().filter(o->road.stream().anyMatch(s->o.intersects(s.box()))).map(o->o.index).toList());
+    }
+
     private static void roughRoad() {
         var body=place(0,0);
         var contacts=new PantsirContacts();
@@ -222,6 +256,8 @@ public final class PantsirPhysicsTest {
         check(P.mass==36000 && Math.abs(P.com.y-1.5)<1e-9,"Loaded mass and height");
         drop();
         drive();
+        avoidance();
+        for (int d:new int[]{-1,1}) for (boolean partial:new boolean[]{true,false}) pit(d,partial);
         parkingBrake();
         roughRoad();
         tumble();

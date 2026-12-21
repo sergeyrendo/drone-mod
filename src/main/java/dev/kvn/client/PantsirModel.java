@@ -35,10 +35,11 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
     private static final ResourceLocation MESH=ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/pantsir_s1.mesh.gz");
     private static final ResourceLocation TEXTURE=ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/pantsir_s1.png");
     private static final Map<String,Part> parts=new HashMap<>();
+    private static final ResourceLocation WHITE=ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
 
     private PantsirModel(EntityRendererProvider.Context context) {
         super(context);
-        shadowRadius=2.2f;
+        shadowRadius=0;
     }
 
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
@@ -49,6 +50,14 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
         event.registerReloadListener((ResourceManagerReloadListener) resources -> {
             try (var input=new DataInputStream(new GZIPInputStream(resources.open(MESH)))) {
                 SkyRangerModel.readParts(input,parts);
+                for (String name:new String[]{"57e6","case"}) {
+                    var asset=ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/pantsir_"+name+".mesh.gz");
+                    try (var ammo=new DataInputStream(new GZIPInputStream(resources.open(asset)))) {
+                        var mesh=new HashMap<String,Part>();
+                        SkyRangerModel.readParts(ammo,mesh);
+                        parts.put(name,java.util.Objects.requireNonNull(mesh.get(name),name));
+                    }
+                }
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -56,6 +65,11 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
     }
 
     @Override public ResourceLocation getTextureLocation(Pantsir truck) { return TEXTURE; }
+
+    static void ammo(String name,PoseStack pose,VertexConsumer out,int light) {
+        var part=parts.get(name);
+        if (part!=null) part.draw(pose,out,light);
+    }
 
     public static IClientItemExtensions item() {
         return SkyRangerModel.modelItem(1/185f,42,(pose,buffers,light)->draw(null,0,pose,buffers,light));
@@ -189,6 +203,10 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
             }
             pose.popPose();
         }
+        if (truck!=null && truck.heat()>0.10f) {
+            var glow=buffers.getBuffer(RenderType.entityTranslucentEmissive(WHITE));
+            for (int side=0;side<2;side++) barrel(truck,side,partial,pose,glow,light,truck.heat());
+        }
         pose.popPose();
         if (truck!=null && truck.isVehicle()) SkyCrew.render(truck,partial,pose,buffers,light,controls);
         var glass=buffers.getBuffer(RenderType.entityTranslucent(TEXTURE));
@@ -217,7 +235,7 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
         pose.popPose();
     }
 
-    private static void mount(Pantsir truck,int side,float partial,PoseStack pose,VertexConsumer out,int light) {
+    private static void barrel(Pantsir truck,int side,float partial,PoseStack pose,VertexConsumer out,int light,float heat) {
         float elevation=truck==null ? 0 : truck.elevation(partial);
         Part gun=parts.get("gun"+side);
         var p=gun.pivot();
@@ -225,9 +243,28 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
         pose.translate(p.x,p.y,p.z);
         pose.mulPose(Axis.XP.rotationDegrees(elevation));
         if (truck!=null) pose.translate(0,0,truck.recoil(partial)*0.46875f);
-        gun.draw(pose,out,light);
+        if (heat==0) gun.draw(pose,out,light);
+        else {
+            // Reuse the actual four barrel surfaces. Heat spreads back from the
+            // muzzle, leaving the breeches and the adjacent tubes untouched.
+            var v=gun.vertices();
+            for (int k=0;k<v.length;k+=20) {
+                if (v[k+2]>-11) continue;
+                for (int j=k;j<k+20;j+=5) {
+                    float hot=Mth.clamp((heat-0.1f)*1.12f*Mth.clamp((-v[j+2]-10)/37,0,1),0,1);
+                    out.addVertex(pose.last(),v[j],v[j+1],v[j+2])
+                            .setColor(255,(int)(20+125*hot*hot),12,(int)(211*hot))
+                            .setUv(0.5f,0.5f).setOverlay(net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY)
+                            .setLight(net.minecraft.client.renderer.LightTexture.FULL_BRIGHT).setNormal(0,1,0);
+                }
+            }
+        }
         pose.popPose();
+    }
 
+    private static void mount(Pantsir truck,int side,float partial,PoseStack pose,VertexConsumer out,int light) {
+        barrel(truck,side,partial,pose,out,light,0);
+        float elevation=truck==null ? 0 : truck.elevation(partial);
         pose.pushPose();
         joint("rack"+side,Axis.XP.rotationDegrees(truck==null ? 0 : Pantsir.rackAngle(elevation)),pose,out,light);
         for (int tube=side*6;tube<side*6+6;tube++) {

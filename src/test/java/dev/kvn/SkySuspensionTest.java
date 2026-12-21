@@ -100,7 +100,84 @@ public final class SkySuspensionTest {
         require(a.momentum.y*b.momentum.y<0,"Off-centre impulse");
     }
 
+    // Hold the steering for three seconds, then let the belts straighten.
+    private record Corner(double peak,double after,double slide,double yaw) {}
+
+    private static Corner corner(double speed,int direction,double grip) {
+        var b=new SkyChassis();
+        b.place(0,0,0,0,0,0);
+        b.velocity.z=speed;
+        Arrays.fill(b.belt,speed);
+        b.axes();
+        var flat=new double[18];
+        var mu=new double[18];
+        Arrays.fill(mu,grip);
+        int throttle=speed<0 ? -1 : speed==0 ? 0 : 1;
+        double peak=0,after=0,slide=0,yaw=0,bank=0;
+        for (int step=0;step<500;step++) {
+            b.advance(flat,mu,throttle,step<300 ? direction : 0,0,0,0,0);
+            double lateral=Math.abs(b.velocity.x*b.forward.z-b.velocity.z*b.forward.x)
+                    /Math.hypot(b.forward.x,b.forward.z);
+            peak=Math.max(peak,lateral);
+            bank=Math.max(bank,Math.abs(b.angles.z));
+            if (step<300) yaw+=direction*b.turn*SkyProfile.DT;
+            else slide+=lateral*SkyProfile.DT;
+            if (step==349) after=lateral;
+        }
+        System.out.printf(java.util.Locale.ROOT,
+                "Steer %.2f dir=%d mu=%.2f yaw=%.2f peak=%.3f after=%.3f slide=%.3f bank=%.2f final=%.2f%n",
+                speed,direction,grip,Math.toDegrees(yaw),peak,after,slide,Math.toDegrees(bank),b.groundSpeed);
+        require(bank<.12 && b.grounded,"Unstable turn");
+        if (speed==0) require(Math.abs(b.groundSpeed)<.05 && yaw>1,"Pivot must not creep");
+        if (speed==SkyChassis.P.top && grip==SkyChassis.P.grip)
+            require(b.groundSpeed>speed-.2,"Anti-slide must not brake the vehicle");
+        return new Corner(peak,after,slide,yaw);
+    }
+
+    private static void steering() {
+        var p=SkyChassis.P;
+        for (double v:new double[]{p.top,8,-p.reverse,0}) {
+            Corner left=corner(v,-1,p.grip), right=corner(v,1,p.grip);
+            for (var turn:new Corner[]{left,right}) {
+                require(turn.peak<.40 && turn.after<.12 && turn.slide<.16,"Excessive lateral drift "+turn);
+                require(turn.yaw>.5,"Unresponsive steering "+turn);
+            }
+            require(Math.abs(left.yaw-right.yaw)<.01,"Asymmetric steering");
+        }
+        var loose=corner(p.top,1,p.loose);
+        var ice=corner(p.top,1,p.ice);
+        require(loose.peak<.65 && loose.slide<.3,"Loose surface skid");
+        require(ice.yaw>0 && ice.yaw<loose.yaw && ice.peak<1,"Uncontrolled ice turn");
+    }
+
+    private static void parkingBrake() {
+        var p=SkyChassis.P;
+        var b=new SkyChassis();
+        b.place(0,0,0,0,0,0);
+        b.velocity.z=p.top;
+        b.axes();
+        Arrays.fill(b.belt,p.top);
+        b.parked=true;
+        var floor=new double[18];
+        int t=0;
+        while (b.groundSpeed>.1 && t++<450) run(b,floor,1,1,1);
+        System.out.printf(java.util.Locale.ROOT,"Parking stop t=%.2f distance=%.2f%n",t*.01,b.center.z);
+        require(t>150 && t<350 && b.belt[0]==0 && b.belt[1]==0,"Both tracks lock under braking");
+        run(b,floor,200,1,-1);
+        require(Math.abs(b.groundSpeed)<.01 && Math.abs(b.turn)<.01,"Engine driving against brake");
+        b.parked=false;
+        run(b,floor,100,1,0);
+        require(b.groundSpeed>1,"Cannot release brake");
+        b.parked=true;
+        Arrays.fill(floor,Double.NEGATIVE_INFINITY);
+        double speed=b.velocity.z;
+        run(b,floor,50,-1,-1);
+        require(b.velocity.z==speed,"Parking brake interfered with free fall");
+    }
+
     public static void main(String[] args) {
+        steering();
+        parkingBrake();
         var drive = new SkyDrive();
         float angle = 179;
         for (int i=0;i<50;i++) {

@@ -52,6 +52,22 @@ public final class PantsirArmorTest {
                     "Door swings outwards "+i);
         }
         check(closed.stream().filter(b->b.part==TRACK).map(b->b.index).distinct().count()==8,"Eight tyre groups");
+        for (int s:new int[]{-1,1}) {
+            var tank=part(closed,s<0 ? 1013 : 1020);
+            var start=new Vec3(s*3,1,0.75);
+            check(tank.pick(start,tank.center)!=null && tank.intersects(new net.minecraft.world.phys.AABB(
+                    tank.center,tank.center).inflate(0.1)),"Solid fuel tank "+s);
+            for (double z:new double[]{-62.5,-22.5,40,64.5}) {
+                var edge=new Vec3(17.4*s,24.75,z).scale(1/16.);
+                check(closed.stream().anyMatch(b->b.index==(s<0 ? 1015 : 1022) && b.contains(edge)),"Wheel cover "+s+" "+z);
+            }
+        }
+        var side=part(closed,1013);
+        var obstacle=new OrientedBox(BODY,999,side.center.add(-1.4,0,0.7),new Vec3(0.5,0.5,1),new Quaternionf());
+        var travel=new Vec3(-1,0,0.3);
+        double contact=side.contact(obstacle,travel);
+        var normal=PantsirContacts.surfaceNormal(side,obstacle,travel,contact);
+        check(contact>0 && contact<1 && normal.x>0.99 && Math.abs(normal.z)<0.01,"Glancing side contact");
         check(closed.stream().filter(b->b.part==BARREL).count()==16,"Four barrels and twelve tubes");
         check(pick(closed,new Vec3(0,0.12,-8),new Vec3(0,0.12,8))==null,"Clear gap beneath frame");
         var raised=pose(0,90,60,90);
@@ -75,6 +91,6 @@ public final class PantsirArmorTest {
         }
         var scan=part(pose(0,0,0,90),1053);
         check(scan.bounds.getZsize()>2 && scan.bounds.getXsize()<1,"Radar sweeps its own OBB");
-        check(PantsirMissile.POWER==4,"One vanilla TNT");
+        check(PantsirMissile.POWER==8,"Doubled rocket explosion power");
     }
 }

@@ -16,6 +16,7 @@ import org.joml.Quaternionf;
 /** Cross-sections of an expanding puff, textured with SnAssets smoke clusters.
  * Each puff keeps its own world position, velocity, curl and density. */
 final class PantsirSmoke extends TextureSheetParticle {
+    static final int TRAIL_TICKS=20*20;
     private final Quaternionf rotation=new Quaternionf();
     private final float spin;
     private float radius=0.6f,density=0.5f;
@@ -40,7 +41,10 @@ final class PantsirSmoke extends TextureSheetParticle {
         if (particle instanceof PantsirSmoke cloud) {
             cloud.radius=size;
             cloud.density=opacity;
-            cloud.lifetime=ticks+cloud.random.nextInt(6);
+            if (ticks==TRAIL_TICKS) {
+                cloud.lifetime=ticks;
+                cloud.gravity=-0.007f;
+            } else cloud.lifetime=ticks+cloud.random.nextInt(6);
             cloud.setColor((color>>16&255)/255f,(color>>8&255)/255f,(color&255)/255f);
         }
     }
@@ -52,7 +56,7 @@ final class PantsirSmoke extends TextureSheetParticle {
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         float t=age+partial;
         float fraction=Mth.clamp(t/lifetime,0,1);
-        float opacity=density*(1-fraction*fraction);
+        float opacity=density*(lifetime==TRAIL_TICKS ? 1-fraction*fraction*fraction*fraction : 1-fraction*fraction);
         if (opacity<0.1f) return;
         Vec3 eye=camera.getPosition();
         float dx=(float)(Mth.lerp(partial,xo,x)-eye.x);
@@ -60,7 +64,7 @@ final class PantsirSmoke extends TextureSheetParticle {
         float dz=(float)(Mth.lerp(partial,zo,z)-eye.z);
         float d2=dx*dx+dy*dy+dz*dz;
         float size=radius*(0.47f+0.58f*t/(t+3)+fraction*0.67f);
-        int half=d2<900 ? 2 : d2<8100 ? 1 : 0;
+        int half=d2<900 && age<90 ? 2 : d2<8100 && age<240 ? 1 : 0;
         var look=camera.getLookVector();
         for (int layer=half;layer>=-half;layer--) {
             float depth=layer/(half+0.65f);

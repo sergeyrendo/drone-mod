@@ -15,6 +15,32 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public class HornetGameTests {
     @GameTest(template = "flight")
+    public static void hornetPuncturesFollowModel(GameTestHelper test) {
+        var craft = test.spawn(KvnMod.HORNET_ENTITY.get(), 5, 6, 5);
+        var rotation = new org.joml.Quaternionf().rotationY(1.31f).rotateZ(.51f);
+        craft.getEntityData().set(Drone.ROTATION, rotation);
+        Vec3 center = craft.position().add(0,Hornet.PIVOT,0);
+        Vec3 wing = center.add(OrientedBox.rotate(rotation,new Vec3(.75,.08,0)));
+        craft.puncture(wing,2);
+        int[] cuts = craft.holes();
+        test.assertTrue(cuts.length==4 && cuts[0]==3072 && cuts[2]==0, "Cut must stay in wing coordinates");
+        var saved=craft.saveWithoutId(new CompoundTag());
+        craft.puncture(center,2);
+        test.assertTrue(craft.burning() && craft.damaged() && !craft.isRemoved(),"Expected burning stage");
+        craft.readAdditionalSaveData(saved);
+        test.assertTrue(!craft.burning() && craft.damagePoints()==2 && java.util.Arrays.equals(craft.holes(),cuts),
+                "Reload lost the original hole");
+        craft.setInvulnerable(true);
+        craft.puncture(wing,2);
+        test.assertTrue(craft.damagePoints()==2,"Invulnerability did not protect skin");
+        craft.setInvulnerable(false);
+        craft.puncture(center,2);
+        craft.puncture(wing,2);
+        test.assertTrue(craft.isRemoved(),"Fatal hit should remove the aircraft");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void hornetRightDrift(GameTestHelper test) {
         var level = test.getLevel();
         var craft = test.spawn(KvnMod.HORNET_ENTITY.get(), 5, 6, 5);

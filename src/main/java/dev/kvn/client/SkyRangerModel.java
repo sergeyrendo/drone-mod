@@ -65,7 +65,6 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         event.register(SkyRangerClient.CABIN);
         event.register(SkyRangerClient.BELT);
         event.register(SkyRangerClient.MISSILE);
-        event.register(SkyRangerClient.PARKING);
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {

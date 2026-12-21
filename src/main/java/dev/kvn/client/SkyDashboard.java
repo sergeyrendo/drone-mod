@@ -32,7 +32,7 @@ final class SkyDashboard {
             int angle=i*40;
             face.ray(angle,i%2==0 ? 25 : 28,30,i%2==0 ? 1.5 : 1,angle+123<sweep ? WHITE : DIM);
         }
-        boolean parked=sky instanceof dev.kvn.Pantsir p && p.parkingBrake();
+        boolean parked=sky.parkingBrake();
         int brake=sky.braking() || parked ? 0xffff5647 : DIM;
         var warning=new SkyScope(g,16,24,5);
         warning.arc(3.3,4.6,0,360,brake);
@@ -46,10 +46,10 @@ final class SkyDashboard {
         for (int i=0;i<8;i++) g.fill(-13-i,21+i,-11-i,22+i,belt);
         String gear=speed==0 ? "N" : speed<0 ? "R" : Integer.toString(SkyEngine.gear(sky));
         if (sky instanceof dev.kvn.Pantsir p)
-            gear=parked ? "P" : p.gear()==0 ? "N" : p.gear()<0 ? "R" : Integer.toString(p.gear());
+            gear=p.gear()==0 ? "N" : p.gear()<0 ? "R" : Integer.toString(p.gear());
         text(g,Integer.toString(Math.abs(speed)),-11,2,WHITE);
         text(g,"km/h",6,1,0xffc5c3c5);
-        text(g,gear,20,1.15f,parked ? brake : 0xffbbbbbf);
+        text(g,parked ? "P" : gear,20,1.15f,parked ? brake : 0xffbbbbbf);
         pose.popPose();
     }
 

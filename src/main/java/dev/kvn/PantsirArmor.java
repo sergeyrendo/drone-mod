@@ -35,14 +35,22 @@ final class PantsirArmor {
     static float rackAngle(float angle) { return Mth.clamp(angle,3,10); }
     static int tubeAt(int index) { return (index&1)*6+index/2; }
 
+    static Pantsir.Tube socket(Pantsir truck,int tube,float t) {
+        var rack=new Frame(truck.getPosition(t),Vec3.ZERO,truck.orientation(t),List.of())
+                .yaw(TOWER,truck.traverse(t)).tilt(RACK_PIVOT,rackAngle(truck.elevation(t)));
+        return new Pantsir.Tube(rack.world(cap(tube)),OrientedBox.rotate(rack.q,new Vec3(0,0,-1)).normalize());
+    }
+
     static float doorAngle(int door,float tick) {
         float f=tick<=2 ? tick*0.06f : tick<=9 ? 0.12f+(tick-2)*0.79f/7 : 0.91f+(tick-9)*0.045f;
         return (door<=2 ? -1 : 1)*(front(door) ? 69 : 76)*Mth.clamp(f,0,1);
     }
 
+    static int doorId(OrientedBox box) { return box.part==HATCH ? box.index-DOOR : 0; }
+
     static SkyArmor.Access access(SkyArmor.Hit hit) {
         int id=hit.box().index;
-        return new SkyArmor.Access(hit.box().part==HATCH ? id-DOOR : 0,
+        return new SkyArmor.Access(doorId(hit.box()),
                 id>SEAT && id<=SEAT+3 ? id-SEAT : 0,hit.point());
     }
 
@@ -89,6 +97,21 @@ final class PantsirArmor {
         hull.fixed(10,0,37,-3.7,45.6,18,13.8);
         hull.fixed(11,0,34.7,44.6,47.8,19.2,82.8);
         hull.fixed(12,0,20,82,44,10,8);
+        // Tanks, straps and the fixed wheel covers stay on the chassis even
+        // when the axles droop. Leave the tyre openings and the central gap free.
+        for (int s:new int[]{-1,1}) {
+            int id=s<0 ? 13 : 20;
+            hull.fixed(id,s*16.05,16,12,9.38,11.1,26);
+            for (int z:new int[]{2,22}) hull.fixed(id,s*16.175,16,z,10.13,11.82,1.28);
+            hull.fixed(id+1,s*14,22.85,11,12,2,30);
+            for (double z:new double[]{-62.5,-22.5,52.25})
+                hull.fixed(id+2,s*17.455,24.75,z,9.35,1.1,z>0 ? 41.5 : 17);
+            for (double z:new double[]{-74,-34,-11,28.5,76}) {
+                boolean leading=z==-74 || z==-34 || z==28.5;
+                hull.joint(new Vec3(s*17.5,19.65,z),new Quaternionf().rotationX(leading ? 0.574f : -0.574f))
+                        .box(BODY,BASE+id+3,s*17.5,19.65,z,9.3,11.9,1.25);
+            }
+        }
         for (int i=1;i<=3;i++) {
             var p=seatPoint(i);
             hull.box(BODY,SEAT+i,p.x,p.y-1,p.z,9,3.8,9);

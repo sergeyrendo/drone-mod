@@ -356,8 +356,13 @@ public final class SkyArmor {
     }
 
     double driveContact(SkyArmor other,Vec3 travel,org.joml.Vector3d contact) {
+        return driveContact(other,travel,contact,null);
+    }
+
+    double driveContact(SkyArmor other,Vec3 travel,org.joml.Vector3d contact,org.joml.Vector3d normal) {
         double limit=1;
         AABB patch=null;
+        OrientedBox first=null,second=null;
         Vec3 reverse=travel.reverse();
         for (var a:boxes) {
             if (a.part!=BODY && a.part!=TRACK) continue;
@@ -369,6 +374,10 @@ public final class SkyArmor {
                 time=Math.max(time,b.contact(a,reverse));
                 if (time>limit || time>=1) continue;
                 if (contact!=null) {
+                    if (first==null || time<limit-1e-6) {
+                        first=a;
+                        second=b;
+                    }
                     var overlap=a.bounds.move(travel.scale(time)).intersect(b.bounds);
                     patch=patch==null || time<limit-1e-6 ? overlap : patch.minmax(overlap);
                 }
@@ -378,6 +387,10 @@ public final class SkyArmor {
         if (patch!=null) {
             var p=patch.getCenter();
             contact.set(p.x,p.y,p.z);
+            if (normal!=null) {
+                var n=PantsirContacts.surfaceNormal(first,second,travel,limit);
+                normal.set(n.x,n.y,n.z);
+            }
         }
         return limit;
     }

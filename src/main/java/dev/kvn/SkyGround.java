@@ -129,6 +129,63 @@ final class SkyGround {
         return lip(box,b.forward.x/h,b.forward.z/h,ceiling,o);
     }
 
+    // Sweep the same compound parts as the visible hitboxes. A glancing
+    // impact removes only the blocked component. Keep a small separation so
+    // that the next block seam cannot catch a hull sliding along a wall.
+    private double clip(SkyArmor before,SkyChassis b,SkySuspension s,Vec3 offset,Vec3 step) {
+        if (step.lengthSqr()<1e-18) return 1;
+        double limit=1;
+        var path=before.bounds().move(offset).expandTowards(step);
+        for (var surface:blocks) {
+            var box=surface.box;
+            if (!path.intersects(box) || riser(s,b,box)) continue;
+            for (var part:before.boxes()) {
+                double t=part.contact(box,offset,step);
+                if (t<limit) limit=t;
+                if (t==0) return 0;
+            }
+        }
+        return limit>=1 ? 1 : Math.max(0,limit-0.0001/step.length());
+    }
+
+    private void slide(SkyRanger sky,SkyChassis b,SkySuspension s,SkyArmor before,Vector3d start,
+                       org.joml.Quaterniond previous,Vec3 delta) {
+        double t=clip(before,b,s,Vec3.ZERO,delta);
+        Vec3 offset=delta.scale(t);
+        if (t<1) {
+            // Resolve the larger horizontal component first. Test the full
+            // compound after each component, including corners and thin posts.
+            boolean xFirst=Math.abs(delta.x)>Math.abs(delta.z);
+            for (int i=0;i<3;i++) {
+                boolean x=i<2 && (i==0)==xFirst;
+                Vec3 axis=i==2 ? new Vec3(0,delta.y,0)
+                        : x ? new Vec3(delta.x,0,0) : new Vec3(0,0,delta.z);
+                var remaining=axis.scale(1-t);
+                double accepted=clip(before,b,s,offset,remaining);
+                offset=offset.add(remaining.scale(accepted));
+                if (accepted<1) {
+                    if (i==2) b.velocity.y=0;
+                    else if (x) b.velocity.x=0;
+                    else b.velocity.z=0;
+                }
+            }
+            b.center.set(start).add(offset.x,offset.y,offset.z);
+            b.axes();
+        }
+        if (Math.abs(previous.dot(b.rotation))>=1-1e-14) return;
+        var turned=new SkyArmor(sky,1,vec(b.origin),new Quaternionf(b.rotation));
+        for (var surface:blocks) {
+            var box=surface.box;
+            if (!turned.bounds().intersects(box) || riser(s,b,box)) continue;
+            if (turned.entering(box,before,false)!=null) {
+                b.rotation.set(previous);
+                b.momentum.zero();
+                b.axes();
+                return;
+            }
+        }
+    }
+
     void resolve(SkyRanger sky,SkyChassis b,SkySuspension s,Vector3d start,org.joml.Quaterniond previous) {
         boolean upright=b.onTreads();
         lift=Double.NEGATIVE_INFINITY;
@@ -169,14 +226,27 @@ final class SkyGround {
                 if (before==null) before=new SkyArmor(sky,1,vec(previous.transform(P.com,arm).negate().add(start)),
                         new Quaternionf(previous));
                 var part=pose.entering(box,before,false);
-                if (part==null) continue;
+                if (part==null) {
+                    if (delta.lengthSqr()<=.01) continue;
+                    // A narrow post may be crossed entirely between two poses.
+                    for (var old:before.boxes()) {
+                        if (old.contact(box,Vec3.ZERO,delta)<1) {
+                            part=old;
+                            break;
+                        }
+                    }
+                    if (part==null) continue;
+                }
                 if (part.part==OrientedBox.Part.BARREL) sky.barrelImpact(box);
-                stop=true;
+                if (!stop) {
+                    slide(sky,b,s,before,start,previous,delta);
+                    return;
+                }
                 break;
             }
         }
         if (stop) {
-            // Slide down the wall, retaining vertical velocity and gravitational acceleration.
+            // Border and overturned hull contacts still allow a vertical drop.
             center.x=start.x;
             center.z=start.z;
             b.rotation.set(previous);

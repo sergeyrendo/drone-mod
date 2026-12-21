@@ -191,6 +191,16 @@ public final class SkyParticles {
         budget(mc.level);
         if (roadBudget<=0) return;
         var rand=mc.level.random;
+        if (sky instanceof dev.kvn.Pantsir hot && hot.heat()>0.32f && tick%(2*step)==0) {
+            float intensity=hot.heat();
+            for (int i=0;i<4 && roadBudget>0;i++) {
+                var steam=hot.muzzleAt(i,1).subtract(hot.barrelDirection(1).scale(rand.nextDouble()*1.8));
+                var velocity=Vec3.ZERO.offsetRandom(rand,0.022f).add(0,0.045+0.055*intensity,0);
+                PantsirSmoke.emit(steam,velocity,0.12f+0.18f*intensity,18+rand.nextInt(10),0xf1f2f4,
+                        0.09f+0.35f*intensity);
+                roadBudget--;
+            }
+        }
         // Normal fire cadence is two ticks. A longer pause releases a thin
         // stream from the moving muzzle, even after a single shot.
         float tail=residualSmoke(sky.shotAge(1));
@@ -344,6 +354,12 @@ public final class SkyParticles {
         double distance=camera.distanceToSqr(p);
         float range=(float)Math.sqrt(distance);
         SkyAudio.play(mc,burst,range);
+        // The aircraft sends its own breakup snapshot. Only retire the projectile here.
+        if (burst.kind()==HORNET_MISSILE) {
+            PantsirMissileRenderer.finish(-(int)burst.round(),p);
+            return;
+        }
+        if (burst.kind()==HORNET_HIT) return;
         boolean crew=mc.player!=null && mc.player.getVehicle() instanceof SkyRanger s && s.getId()==burst.vehicleId();
         if (range>SkyBurst.VIEW_RANGE && !crew) return;
         if (distance>72*72) step=4;
@@ -353,19 +369,19 @@ public final class SkyParticles {
         budget(mc.level);
         var rand = mc.level.random;
         if (burst.kind()==LAUNCH) {
-            emit(SKY_GLOW,p,n.scale(0.12),1.1f,4,0xffb442,0.91f);
-            for (int i=0;i<18 && detailBudget>0;i+=step) {
+            emit(SKY_GLOW,p,n.scale(0.12),0.32f,2,0xffb442,0.7f);
+            for (int i=0;i<5 && detailBudget>0;i+=step) {
                 detailBudget--;
                 var v=n.scale(0.09+rand.nextDouble()*0.37).offsetRandom(rand,0.36f);
-                PantsirSmoke.emit(p.offsetRandom(rand,0.15f),v,0.82f+rand.nextFloat()*0.45f,
-                        42,i%3==0 ? 0x898681 : 0xd4cdc2,0.59f);
+                PantsirSmoke.emit(p.offsetRandom(rand,0.15f),v,0.28f+rand.nextFloat()*0.18f,
+                        21,i%3==0 ? 0x898681 : 0xd4cdc2,0.37f);
             }
             return;
         }
         if (burst.kind()==MISSILE_BLAST) {
             PantsirMissileRenderer.finish(-(int)burst.round(),p);
             var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
-            if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,MISSILE_BLAST,step,2.35f);
+            if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,MISSILE_BLAST,step,4.7f);
             emit(SKY_GLOW,p,Vec3.ZERO,3.5f,4,0xffb040,1);
             for (int i=0;i<28 && detailBudget>0;i+=step) {
                 detailBudget--;
@@ -376,9 +392,10 @@ public final class SkyParticles {
         }
         if (burst.kind()==SHOT || burst.kind()==SALVO) {
             SkyRanger vehicle=mc.level.getEntity(burst.vehicleId()) instanceof SkyRanger s ? s : null;
-            if (vehicle!=null && (burst.kind()==SHOT || (burst.round()&3)==0)) {
-                vehicle.beginRecoil(mc.getTimer().getGameTimeDeltaPartialTick(false));
-                if (burst.kind()==SHOT) SkyCases.eject(vehicle,burst.round());
+            if (vehicle!=null) {
+                if (burst.kind()==SHOT || (burst.round()&3)==0)
+                    vehicle.beginRecoil(mc.getTimer().getGameTimeDeltaPartialTick(false));
+                SkyCases.eject(vehicle,burst.round());
             }
             boolean optic = crew && SkyOptics.active() && vehicle!=null && vehicle.seat(mc.player)==SkyRanger.GUNNER;
             var tracer = emit(SKY_TRACER,p,Vec3.ZERO,0.105f,SkyBallistics.LIFETIME,0xffffff,1);
@@ -390,9 +407,11 @@ public final class SkyParticles {
             }
             // A short hot core followed by expanding gas. The sight looks
             // straight down the barrel, so attenuate the flare in that view.
-            Vec3 front = p.add(n.scale(0.26));
+            // Stagger the cores so both adjacent bores remain legible from the side.
+            boolean pair=burst.kind()==SALVO;
+            Vec3 front = p.add(n.scale(pair ? 0.10+0.22*(burst.round()&1) : 0.26));
             boolean distant=range>128 || SkyEffectView.depthScale(range)<1;
-            var flash=emit(SKY_MUZZLE,front,n.scale(0.12),0.48f+rand.nextFloat()*0.11f,1,0xffedcf,
+            var flash=emit(SKY_MUZZLE,front,n.scale(0.12),pair && !distant ? 0.13f : 0.48f+rand.nextFloat()*0.11f,1,0xffedcf,
                     optic ? 0.14f : distant ? 0.84f : 1);
             if (flash!=null) flash.distantMuzzle=distant;
             if (detailBudget<=0) return;

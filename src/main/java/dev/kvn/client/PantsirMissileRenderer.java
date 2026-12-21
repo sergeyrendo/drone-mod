@@ -27,26 +27,11 @@ import java.util.EnumSet;
 
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile> {
-    private static final ResourceLocation SKIN=ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
-    private static final int WHITE=0xffebe5d3, DARK=0xff393934, OLIVE=0xff84826a;
-    private static final float LENGTH=42;
+    private static final ResourceLocation SKIN=ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/pantsir_57e6.png");
+    private static final ResourceLocation WHITE=ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
     private static final java.util.Map<PantsirMissile,Vec3> NOZZLES=new java.util.WeakHashMap<>();
-    private record Section(ModelPart.Cube cube,int color) {
-        Section(float z,float width,float length,int color) {
-            this(box(-width/2,-width/2,z,width,width,length),color);
-        }
-    }
-    private static ModelPart.Cube box(float x,float y,float z,float w,float h,float d) {
-        return new ModelPart.Cube(0,0,x,y,z,w,h,d,0,0,0,false,64,64,EnumSet.allOf(Direction.class));
-    }
-    private static final Section[] BODY={
-            new Section(0,0.6f,1.8f,DARK),new Section(1.8f,1.1f,2,WHITE),
-            new Section(3.8f,1.6f,3,WHITE),new Section(6.8f,1.7f,1,DARK),
-            new Section(7.8f,1.75f,14,WHITE),new Section(21.8f,2.2f,1.2f,OLIVE),
-            new Section(23,2.6f,12,WHITE),new Section(35,2.7f,1,DARK),
-            new Section(36,2.6f,5,OLIVE),new Section(41,2,1,DARK)};
-    private static final ModelPart.Cube FIN=box(-0.1f,1.1f,36,0.2f,2.1f,4.8f);
-    private static final ModelPart.Cube FLAME=box(-0.72f,-0.72f,LENGTH,1.44f,1.44f,4.5f);
+    private static final ModelPart.Cube FLAME=new ModelPart.Cube(0,0,-0.72f,-0.72f,PantsirMissile.LENGTH*16,
+            1.44f,1.44f,4.5f,0,0,0,false,64,64,EnumSet.allOf(Direction.class));
 
     private PantsirMissileRenderer(EntityRendererProvider.Context context) { super(context); }
 
@@ -57,29 +42,38 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
     @Override public ResourceLocation getTextureLocation(PantsirMissile missile) { return SKIN; }
 
     @Override public void render(PantsirMissile missile,float yaw,float t,PoseStack pose,MultiBufferSource buffers,int light) {
+        var rail=missile.rail(t);
+        if (rail!=null && missile.exposed(t)<=0) return;
         pose.pushPose();
-        pose.mulPose(Axis.YP.rotationDegrees(180-Mth.rotLerp(t,missile.yRotO,missile.getYRot())));
-        pose.mulPose(Axis.XP.rotationDegrees(-Mth.rotLerp(t,missile.xRotO,missile.getXRot())));
-        pose.mulPose(Axis.ZP.rotationDegrees(45+(missile.tickCount+t)*16));
-        var out=buffers.getBuffer(RenderType.entityCutoutNoCull(SKIN));
-        for (var part:BODY) part.cube.compile(pose.last(),out,light,OverlayTexture.NO_OVERLAY,part.color);
-        if (missile.tickCount>=3) {
-            for (int i=0;i<4;i++) {
-                pose.mulPose(Axis.ZP.rotationDegrees(90));
-                FIN.compile(pose.last(),out,light,OverlayTexture.NO_OVERLAY,DARK);
-            }
-            FLAME.compile(pose.last(),out,LightTexture.FULL_BRIGHT,OverlayTexture.NO_OVERLAY,0xffffbc55);
+        if (rail!=null) {
+            Vec3 offset=rail.at(missile.exposed(t)).subtract(missile.getPosition(t));
+            pose.translate(offset.x,offset.y,offset.z);
+            var axis=rail.axis().toVector3f();
+            pose.mulPose(new org.joml.Quaternionf().rotationTo(0,0,-1,axis.x,axis.y,axis.z));
+        } else {
+            pose.mulPose(Axis.YP.rotationDegrees(180-Mth.rotLerp(t,missile.yRotO,missile.getYRot())));
+            pose.mulPose(Axis.XP.rotationDegrees(-Mth.rotLerp(t,missile.xRotO,missile.getXRot())));
+            FLAME.compile(pose.last(),buffers.getBuffer(RenderType.entityCutoutNoCull(WHITE)),
+                    LightTexture.FULL_BRIGHT,OverlayTexture.NO_OVERLAY,0xffffbc55);
         }
+        float k=PantsirMissile.SCALE;
+        pose.scale(k,k,k);
+        PantsirModel.ammo("57e6",pose,buffers.getBuffer(RenderType.entityCutoutNoCull(SKIN)),light);
         pose.popPose();
     }
 
     @SubscribeEvent public static void trail(EntityTickEvent.Post event) {
         if (!(event.getEntity() instanceof PantsirMissile m) || !m.level().isClientSide || m.tickCount<2) return;
+        var rail=m.rail(1);
+        if (rail!=null) {
+            NOZZLES.put(m,rail.mouth());
+            return;
+        }
         var prev=m.getPosition(0);
         Vec3 step=m.position().subtract(prev);
         double distance=step.length();
         if (distance<0.01 || distance>12) return;
-        var tail=m.position().subtract(step.scale(LENGTH/(16*distance)));
+        var tail=m.position().subtract(step.scale(PantsirMissile.LENGTH/distance));
         var old=NOZZLES.put(m,tail);
         if (old==null) return;
         smoke(old,tail);
@@ -107,7 +101,7 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
             var point=tail.lerp(start,(double)i/count);
             var rise=Vec3.ZERO.offsetRandom(rng,0.026f).add(0.006,0.018,0);
             PantsirSmoke.emit(point,rise,(float)(0.6+0.24*spacing)+0.18f*rng.nextFloat(),
-                    51,rng.nextBoolean()?0xfff9e9:0xd9d9d6,0.73f);
+                    PantsirSmoke.TRAIL_TICKS,rng.nextBoolean()?0xfff9e9:0xd9d9d6,0.73f);
         }
     }
 }

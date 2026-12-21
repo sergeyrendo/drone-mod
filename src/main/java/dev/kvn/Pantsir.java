@@ -22,6 +22,10 @@ public final class Pantsir extends SkyRanger {
     private static final EntityDataAccessor<Long> LAUNCH =
             SynchedEntityData.defineId(Pantsir.class,EntityDataSerializers.LONG);
     private static final int COOLDOWN=14;
+    static final int HEAT_LIMIT=250;
+    // Negative while the overheat interlock is engaged. Zero releases it.
+    private static final EntityDataAccessor<Integer> HEAT =
+            SynchedEntityData.defineId(Pantsir.class,EntityDataSerializers.INT);
     private static final EntityDataAccessor<Byte> TRANSMISSION =
             SynchedEntityData.defineId(Pantsir.class,EntityDataSerializers.BYTE);
     private static final int PARK=16, SHIFT_TICKS=12, BRAKE_TICKS=12;
@@ -36,10 +40,16 @@ public final class Pantsir extends SkyRanger {
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(LAUNCH,0L);
+        builder.define(HEAT,0);
         builder.define(TRANSMISSION,(byte)1);
     }
 
     @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.PANTSIR.get()); }
+    @Override public int capacity() { return 1400; }
+    public float heat() { return Math.abs(entityData.get(HEAT))/(float)HEAT_LIMIT; }
+    public boolean overheated() { return entityData.get(HEAT)<0; }
+    @Override public boolean canFire() { return super.canFire() && !overheated(); }
+    @Override int shotCount() { return overheated() ? 0 : Math.min(Math.min(4,ammo()),HEAT_LIMIT-entityData.get(HEAT)); }
 
     public int gear() { return (entityData.get(TRANSMISSION)&15)-1; }
     public boolean parkingBrake() { return (entityData.get(TRANSMISSION)&PARK)!=0; }
@@ -125,19 +135,32 @@ public final class Pantsir extends SkyRanger {
         return elevated(PantsirArmor.muzzle(i).add(0,0,recoil(t)*0.46875),GUN,t);
     }
 
+    public Vec3 casePortAt(int i,float t) {
+        return elevated(new Vec3(i<2 ? -16 : 16,64.15,33+3*(i&1)),GUN,t);
+    }
+
     void salvo(ServerLevel level,Player gunner,int count,SkyBallistics.Solution solution) {
+        int heat=entityData.get(HEAT)+count;
+        entityData.set(HEAT,heat>=HEAT_LIMIT ? -HEAT_LIMIT : heat);
+        if (overheated()) gunner.displayClientMessage(Component.translatable("kvn.sky.optic.overheat"),true);
         var direction=barrelDirection(1);
         var center=camera(GUNNER,1);
         double distance=solution==null ? 96 : Math.max(6,solution.aim().distanceTo(center));
         var aim=center.add(direction.scale(distance));
-        for (int i=0;i<count;i++) {
+        // Alternate sides even on the last partial salvo of a belt or heat cycle.
+        for (int n=0;n<count;n++) {
+            int i=(n&1)*2+(n>>1);
             var mouth=muzzleAt(i,1);
             var pivot=mouth.subtract(direction.scale((GUN.z+21.45)/16));
-            cannon.fire(level,this,gunner,pivot,mouth,aim.subtract(mouth).normalize(),SkyBurst.key(this,tickCount*4+i));
+            cannon.fire(level,this,gunner,pivot,mouth,aim.subtract(mouth).normalize(),SkyBurst.pantsirRound(this,i));
         }
     }
 
     public static float rackAngle(float angle) { return PantsirArmor.rackAngle(angle); }
+    public record Tube(Vec3 mouth,Vec3 axis) {
+        public Vec3 at(double extension) { return mouth.add(axis.scale(extension)); }
+    }
+    public Tube tube(int index,float t) { return PantsirArmor.socket(this,index,t); }
     public int missiles() { return 12-(int)(entityData.get(LAUNCH)&15); }
     public boolean spent(int tube) { return 2*(tube%6)+tube/6<12-missiles(); }
     private long elapsed() { return level().getGameTime()-(entityData.get(LAUNCH)>>4); }
@@ -158,18 +181,17 @@ public final class Pantsir extends SkyRanger {
         }
         var level=(ServerLevel)level();
         int index=12-missiles();
-        var mouth=elevated(cap(tubeAt(index)),RACK_PIVOT,1);
+        int tube=tubeAt(index);
+        var socket=tube(tube,1);
         var missile=KvnMod.PANTSIR_MISSILE.get().create(level);
         if (missile==null) return;
         var contact=lockedTarget();
-        var exit=new Vec3(orientation(1).rotateY(traverse(1)*Mth.DEG_TO_RAD)
-                .rotateX(rackAngle(elevation(1))*Mth.DEG_TO_RAD).transform(0,0,-1,new org.joml.Vector3f()));
-        missile.launch(this,gunner,mouth,exit,
-                SkyRadar.visible(this,radarOrigin(1),contact) ? contact : null);
+        if (lockId()>0 && !SkyRadar.visible(this,radarOrigin(1),contact)) return;
+        missile.launch(this,gunner,tube,socket,contact);
         if (!level.addFreshEntity(missile)) return;
         entityData.set(LAUNCH,(level.getGameTime()<<4)|(index+1));
         FlightControl.broadcast(level,this,new SkyBurst(SkyBurst.key(this,-missile.getId()),SkyBurst.Kind.LAUNCH,
-                mouth,exit));
+                socket.mouth(),socket.axis()));
     }
 
     // Four 4-bit cursors plus one target bit per door, independent of the three seats.
@@ -178,11 +200,37 @@ public final class Pantsir extends SkyRanger {
         return Mth.lerp(partial,frame(lastLids,role),frame(currentLids,role));
     }
     public float doorAngle(int role,float t) { return PantsirArmor.doorAngle(role,hatchTime(role,t)); }
+    public int lookedAtDoor(Player player) {
+        int role=seat(player);
+        if (role==0) return 0;
+        var eye=seatEye(role,1);
+        double reach=player.entityInteractionRange();
+        var hit=armor().access(eye,eye.add(player.getLookAngle().scale(reach)),reach);
+        return hit==null ? 0 : hit.lid();
+    }
+
+    private static int slamFlag(int id) { return 1<<(15+id); }
+
+    // An open hinged panel folds on impact instead of arresting the chassis.
+    boolean slam(OrientedBox panel) {
+        int id=PantsirArmor.doorId(panel);
+        int state=entityData.get(HATCHES);
+        if (id==0 || frame(state,id)==0) return false;
+        if ((state&slamFlag(id))==0)
+            entityData.set(HATCHES,(state&~openFlag(id))|slamFlag(id));
+        return true;
+    }
     @Override void toggleHatch(int role) {
         if (role<1 || role>4) return;
+        if ((entityData.get(HATCHES)&slamFlag(role))!=0) return;
         int state=entityData.get(HATCHES)^openFlag(role);
         entityData.set(HATCHES,state);
-        if ((state&openFlag(role))!=0) playSound(KvnMod.PANTSIR_DOOR.get(),0.65f,1.08f);
+        if ((state&openFlag(role))!=0) doorSound(role,true);
+    }
+    private void doorSound(int id,boolean opening) {
+        var p=worldPoint(new Vec3(id<=2 ? -20 : 20,36,front(id) ? -74 : -19),1);
+        level().playSound(null,p.x,p.y,p.z,(opening ? KvnMod.PANTSIR_DOOR_OPEN : KvnMod.PANTSIR_DOOR).get(),
+                getSoundSource(),opening ? 0.72f : 0.84f,0.97f+random.nextFloat()*0.06f);
     }
     @Override void hatches() {
         lastLids=currentLids;
@@ -192,8 +240,12 @@ public final class Pantsir extends SkyRanger {
                 int cursor=frame(state,i);
                 int goal=(state&openFlag(i))==0 ? 0 : 11;
                 int delta=Integer.compare(goal,cursor);
+                if ((state&slamFlag(i))!=0) delta=-Math.min(4,cursor);
                 state+=delta<<((i-1)*4);
-                if (delta<0 && cursor==1) playSound(KvnMod.PANTSIR_DOOR.get(),0.8f,0.94f);
+                if (delta<0 && cursor+delta==0) {
+                    state&=~slamFlag(i);
+                    doorSound(i,false);
+                }
             }
             entityData.set(HATCHES,state);
         }
@@ -203,7 +255,14 @@ public final class Pantsir extends SkyRanger {
 
     @Override public void tick() {
         super.tick();
-        if (!level().isClientSide) return;
+        if (!level().isClientSide) {
+            int heat=entityData.get(HEAT);
+            if (heat!=0 && shotAge(1)>4) {
+                int cooled=Math.max(0,Math.abs(heat)-2);
+                entityData.set(HEAT,heat<0 ? -cooled : cooled);
+            }
+            return;
+        }
         if (tickCount>1 && lastGear!=gear()) {
             previousGear=lastGear;
             shiftTick=tickCount;
@@ -251,10 +310,13 @@ public final class Pantsir extends SkyRanger {
     @Override void writeWeapon(CompoundTag tag) {
         super.writeWeapon(tag);
         tag.putLong("Launch",entityData.get(LAUNCH));
+        tag.putInt("BarrelHeat",entityData.get(HEAT));
         tag.putBoolean("ParkingBrake",parkingBrake());
     }
     @Override void readWeapon(CompoundTag tag) {
         super.readWeapon(tag);
+        int heat=Mth.clamp(tag.getInt("BarrelHeat"),-HEAT_LIMIT,HEAT_LIMIT);
+        entityData.set(HEAT,heat==HEAT_LIMIT ? -HEAT_LIMIT : heat);
         long launch=tag.getLong("Launch");
         long time=Math.min(level().getGameTime(),launch>>4);
         entityData.set(LAUNCH,(time<<4)|Math.min(12L,launch&15));

@@ -20,6 +20,7 @@ public final class PantsirClientCheck {
     private static volatile boolean ready,done;
     private static volatile String capture;
     private static volatile int tick;
+    private static int plumeAge;
     private static long deadline;
     private static Pantsir truck;
 
@@ -80,6 +81,12 @@ public final class PantsirClientCheck {
             truck.setPos(x+0.5,85,z+0.5);
             level.addFreshEntity(truck);
         }
+        // Keep exactly the same view for the full plume lifetime.
+        if (tick==255 && ++plumeAge<=405) {
+            if (plumeAge==303) capture="smoke-16s.png";
+            if (plumeAge==395) capture="smoke-cleared.png";
+            return;
+        }
         switch (++tick) {
             case 20 -> player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.PANTSIR.get()));
             case 45 -> capture="held-pantsir.png";
@@ -91,12 +98,20 @@ public final class PantsirClientCheck {
             case 125 -> capture="doors.png";
             case 132 -> truck.salvo(level,player,4,null);
             case 134 -> capture="guns.png";
+            case 139 -> capture="cases.png";
+            case 140 -> {
+                var hot=new net.minecraft.nbt.CompoundTag();
+                truck.writeWeapon(hot);
+                hot.putInt("BarrelHeat",-250);
+                truck.readWeapon(hot);
+            }
             case 144 -> {
                 var p=truck.position();
                 player.teleportTo(level,p.x+10,88,p.z+4,95,8);
                 level.setBlockAndUpdate(BlockPos.containing(p.x+10,87,p.z+4),Blocks.STONE.defaultBlockState());
                 level.removeBlock(BlockPos.containing(p.x+7,87,p.z+6),false);
             }
+            case 161 -> capture="heat.png";
             case 166 -> truck.launch(player);
             case 170 -> capture="launch.png";
             case 172 -> capture="rocket.png";
@@ -105,11 +120,11 @@ public final class PantsirClientCheck {
             case 178 -> capture="smoke.png";
             case 188 -> {
                 var p=truck.position();
-                player.teleportTo(level,p.x+11,88,p.z+15,70,6);
-                level.setBlockAndUpdate(BlockPos.containing(p.x+11,87,p.z+15),Blocks.STONE.defaultBlockState());
+                player.teleportTo(level,p.x+29,91,p.z+11,78,5);
+                level.setBlockAndUpdate(BlockPos.containing(p.x+29,90,p.z+11),Blocks.STONE.defaultBlockState());
             }
             case 218 -> truck.launch(player);
-            case 230 -> capture="blast.png";
+            case 233 -> capture="blast.png";
             case 256 -> {
                 player.startRiding(truck,true);
                 player.setNoGravity(false);

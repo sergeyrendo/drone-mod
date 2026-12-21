@@ -98,27 +98,42 @@ final class PantsirPhysics {
     private void vehicles(List<Entity> nearby,SkyArmor before,SkyArmor after,
                           Vec3 start,Quaterniond prior) {
         Vec3 motion=body.center.subtract(start);
+        double first=1;
+        SkyRanger hit=null;
+        Vec3 point=null,normal=null;
+        boolean turnBlocked=false;
+        var patch=new Vector3d();
+        var surface=new Vector3d();
         for (var entity:nearby) {
             var other=(SkyRanger)entity;
             var target=other.armor();
-            double t=before.driveContact(target,motion);
-            boolean rotate=t>=1 && after.driveContact(target,Vec3.ZERO)<1 && before.driveContact(target,Vec3.ZERO)==1;
-            if (t>=1 && !rotate) continue;
-            Vec3 center=other.position().add(OrientedBox.rotate(other.orientation(1),other.massCenter()));
-            Vec3 n=start.subtract(center).normalize();
+            double t=before.driveContact(target,motion,patch,surface);
+            boolean rotate=t>=1;
+            if (rotate) {
+                if (Math.abs(prior.dot(body.rotation))>=1-1e-14 ||
+                        after.driveContact(target,Vec3.ZERO,patch,surface)>=1 || before.driveContact(target,Vec3.ZERO)<1) continue;
+                t=0;
+            }
+            if (t>=first) continue;
+            Vec3 n=point(surface);
             if (Math.abs(n.y)<0.28) n=n.multiply(1,0,1).normalize();
             if (n.lengthSqr()<0.5 || !rotate && motion.dot(n)>=0) continue;
-            var contact=start.lerp(center,0.5);
-            if (other instanceof Pantsir truck) {
-                truck.truck.ready(truck);
-                collide(body,truck.truck.body,contact,n);
-                truck.truck.rest=0;
-            } else collide(other.collisionBody(),contact,n);
-            body.center=start.lerp(body.center,rotate ? 0 : Math.max(0,t-0.0001));
-            if (rotate) body.rotation.set(prior);
-            body.axes();
-            break;
+            first=t;
+            hit=other;
+            point=point(patch);
+            normal=n;
+            turnBlocked=rotate;
+            if (first==0) break;
         }
+        if (hit==null) return;
+        if (hit instanceof Pantsir truck) {
+            truck.truck.ready(truck);
+            collide(body,truck.truck.body,point,normal);
+            truck.truck.rest=0;
+        } else collide(hit.collisionBody(),point,normal);
+        body.center=start.lerp(body.center,Math.max(0,first-0.0001));
+        if (turnBlocked) body.rotation.set(prior);
+        body.axes();
     }
 
     private SkyArmor pose(Pantsir p) {
@@ -131,11 +146,12 @@ final class PantsirPhysics {
             handbrake=p.parkingBrake();
             rest=0;
         }
-        if (rest>=12 && throttle==0 && steer==0 && p.tickCount%8!=0) return body.origin;
+        if (rest>=12 && throttle==0 && steer==0 && p.tickCount%8!=0 && p.lastLids==p.currentLids) return body.origin;
         var level=p.level();
         double margin=Math.min(6,0.5+body.omega.length()*0.35);
         var before=p.armor();
-        var area=before.bounds().inflate(margin).expandTowards(body.velocity.scale(0.05));
+        var area=before.bounds().inflate(Math.max(2,margin),Math.max(1.25,margin),Math.max(2,margin))
+                .expandTowards(body.velocity.scale(0.05));
         boolean border=!level.getWorldBorder().isWithinBounds(area);
         var nearby=level.getEntities(p,area,e->e instanceof SkyRanger && e.isAlive());
         road.clear();
@@ -164,7 +180,8 @@ final class PantsirPhysics {
                 after=pose(p);
             }
             Vec3 predicted=body.origin;
-            if (!road.isEmpty()) contacts.resolve(body,road,before.boxes(),after.boxes());
+            if (!road.isEmpty()) contacts.resolve(body,road,before.boxes(),after.boxes(),p);
+            if (!nearby.isEmpty() && !predicted.equals(body.origin)) after=pose(p);
             if (!nearby.isEmpty()) vehicles(nearby,before,after,start,prior);
             before=predicted.equals(body.origin) ? after : pose(p);
         }

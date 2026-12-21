@@ -45,6 +45,9 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> SKY_TRACKS = sound("sky_tracks");
     public static final Supplier<SoundEvent> PANTSIR_START = sound("pantsir_start");
     public static final Supplier<SoundEvent> PANTSIR_DOOR = sound("pantsir_door");
+    public static final Supplier<SoundEvent> PANTSIR_DOOR_OPEN = sound("pantsir_door_open");
+    public static final Supplier<SoundEvent> PANTSIR_SHELL = sound("pantsir_shell");
+    public static final Supplier<SoundEvent> PANTSIR_SHELL_FAR = sound("pantsir_shell_far");
     public static final Supplier<SoundEvent> PANTSIR_PARKING = sound("pantsir_parking");
     public static final Supplier<SoundEvent> PANTSIR_SHIFT = sound("pantsir_shift");
     public static final Supplier<SoundEvent> PANTSIR_IDLE = sound("pantsir_idle");

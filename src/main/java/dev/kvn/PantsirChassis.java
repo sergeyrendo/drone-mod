@@ -106,17 +106,29 @@ final class PantsirChassis {
         t.travel=line;
         t.depth=-P.sag;
         t.load=t.edge=0;
+        // A full block is taller than the axle. On a road with a solid
+        // lower tread contact, round a single exposed step into an approach
+        // for the suspension. Keep the actual hull and roof collision tests.
+        double floor=Double.NEGATIVE_INFINITY;
+        if (up.y>0.84) for (var surface:road) {
+            var a=surface.box;
+            if (hub.x>=a.minX && hub.x<=a.maxX && hub.z>=a.minZ && hub.z<=a.maxZ
+                    && a.maxY<=hub.y+P.bump && a.maxY>=hub.y-RADIUS-1.1) floor=Math.max(floor,a.maxY);
+        }
         if (up.y>0.22) for (var surface:road) {
             var a=surface.box;
-            if (a.maxY<hub.y-RADIUS-P.sag || a.maxY>hub.y+P.bump
-                    || a.minX>hub.x+1 || a.maxX<hub.x-1 || a.minZ>hub.z+1 || a.maxZ<hub.z-1) continue;
+            boolean step=a.maxY-floor>0.51 && a.maxY-floor<=1.001;
+            double radius=step ? 3.25 : RADIUS;
+            double range=radius+HALF_WIDTH;
+            if (a.maxY<hub.y-RADIUS-P.sag || !step && a.maxY>hub.y+P.bump
+                    || a.minX>hub.x+range || a.maxX<hub.x-range || a.minZ>hub.z+range || a.maxZ<hub.z-range) continue;
             double ax=line.x, az=line.z;
             for (int lane=0;lane<3;lane++) {
                 double width=(lane==0 ? 0 : lane==1 ? -HALF_WIDTH : HALF_WIDTH);
                 double hx=hub.x-az*width,hz=hub.z+ax*width;
                 if (Math.abs(ax)<1e-9 && (hx<a.minX || hx>a.maxX)
                         || Math.abs(az)<1e-9 && (hz<a.minZ || hz>a.maxZ)) continue;
-                double lo=-RADIUS,hi=RADIUS;
+                double lo=-radius,hi=radius;
                 if (Math.abs(ax)>=1e-9) {
                     lo=Math.max(lo,((ax>0 ? a.minX : a.maxX)-hx)/ax);
                     hi=Math.min(hi,((ax>0 ? a.maxX : a.minX)-hx)/ax);
@@ -128,14 +140,17 @@ final class PantsirChassis {
                 if (lo>hi) continue;
                 double reach=Math.clamp(0.,lo,hi);
                 double rise=Math.sqrt(Math.max(0,RADIUS*RADIUS-reach*reach));
+                boolean ramp=step && Math.abs(reach)>0.31;
+                if (ramp) rise=RADIUS-0.071-0.325*(Math.abs(reach)-0.31);
                 double depth=(a.maxY+rise-hub.y)/up.y;
                 // At coplanar block seams use the centre of the tread,
                 // regardless of which neighbour was enumerated first.
                 if (depth<t.depth || depth==t.depth && lane!=0) continue;
                 t.depth=depth;
-                t.patch=new Vec3(hx+ax*reach,a.maxY,hz+az*reach);
+                double patch=ramp ? Math.copySign(0.31,reach) : reach;
+                t.patch=new Vec3(hx+ax*patch,a.maxY,hz+az*patch);
                 t.grip=surface.grip;
-                t.edge=reach/RADIUS;
+                t.edge=patch/RADIUS;
             }
         }
         t.stroke=Math.min(t.depth,P.bump);
@@ -223,7 +238,11 @@ final class PantsirChassis {
     }
 
     void advance(List<Surface> road,int throttle,int steering,boolean parkingBrake,double dt) {
-        steer+=Math.clamp(steering-steer,-2.8*dt,2.8*dt);
+        // Limit requested curvature as speed rises. The tyres still decide
+        // how much grip is available and the chassis can still roll on impact.
+        double limit=Math.min(1,0.48*G/(P.steering*Math.max(1,velocity.horizontalDistanceSqr())));
+        double rate=2.8*dt*(Math.abs(steer)>limit ? 1 : limit);
+        steer+=Math.clamp(steering*limit-steer,-rate,rate);
         normal=0;
         for (int i=0;i<8;i++) sample(i,road);
         var force=new Vec3(0,-G*P.mass,0);

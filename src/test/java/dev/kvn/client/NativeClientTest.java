@@ -179,6 +179,12 @@ public final class NativeClientTest {
         var right=new Vector3f(1,0,0);
         var up=new Vector3f(0,1,0);
         for (int sample=0;sample<48;sample++) {
+            var cloud=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng,true);
+            assert cloud.life==400 && PantsirSmoke.TRAIL_TICKS==400;
+            cloud.advance(370,1,look,right,up,0);
+            assert cloud.opacity>0.1f && cloud.y>0;
+            cloud.advance(400,1,look,right,up,0);
+            assert cloud.opacity==0;
             var fire=new SkyBlast.Cell(Vec3.ZERO,0.63f,true,rng);
             fire.advance(8,1,look,right,up,0);
             assert fire.opacity==0 : "The flash must stay short";

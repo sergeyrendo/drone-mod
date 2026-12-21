@@ -66,7 +66,9 @@ public final class IglaMissile extends Projectile {
             return;
         }
         if (reaches) {
-            if (!target.isInvulnerable()) {
+            if (target instanceof Hornet hornet && !hornet.isInvulnerable()) {
+                hornet.shatter();
+            } else if (!target.isInvulnerable()) {
                 FlightControl.crashed(server, target);
                 target.discard();
             }
@@ -87,7 +89,8 @@ public final class IglaMissile extends Projectile {
     }
 
     private void burst(ServerLevel level, Vec3 point) {
-        FlightControl.broadcast(level, new GrenadeBurst(point, Grenade.Kind.OFSP_25, List.of()));
+        if (!(target instanceof Hornet && target.isRemoved()))
+            FlightControl.broadcast(level, new GrenadeBurst(point, Grenade.Kind.OFSP_25, List.of()));
         level.playSound(null, point.x, point.y, point.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4, 1.1f);
         discard();
     }

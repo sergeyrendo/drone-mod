@@ -136,6 +136,7 @@ dependencies {
     fireSystem "curse.maven:advanced-fire-system-1859550:${firesystem_file}"
     implementation "maven.modrinth:1bokaNcj:${xaero_version}"
     runtimeOnly "maven.modrinth:3w6lq0GG:${snassets_version}"
+    if (project.hasProperty('voxelTrauma')) runtimeOnly files(project.property('voxelTrauma'))
     // TaCZ is only used for local client testing.
     if (!project.hasProperty('withoutTacz') && launchingClient) {
         runtimeOnly "maven.modrinth:SzzJttH8:${tacz_version}"

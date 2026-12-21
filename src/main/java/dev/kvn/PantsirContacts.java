@@ -44,6 +44,27 @@ final class PantsirContacts {
         return r;
     }
 
+    // At first contact use the separating axis of the touching parts.
+    // A centre-to-centre impulse also brakes motion parallel to a long side.
+    static Vec3 surfaceNormal(OrientedBox a,OrientedBox b,Vec3 travel,double t) {
+        var delta=a.center.add(travel.scale(t)).subtract(b.center);
+        Vec3 normal=Vec3.ZERO;
+        double best=Double.NEGATIVE_INFINITY;
+        for (int i=0;i<15;i++) {
+            Vec3 direction=i<3 ? axis(a,i) : i<6 ? axis(b,i-3)
+                    : axis(a,(i-6)/3).cross(axis(b,(i-6)%3));
+            if (direction.lengthSqr()<1e-9) continue;
+            Vec3 n=direction.normalize();
+            double d=delta.dot(n);
+            double gap=Math.abs(d)-radius(a,n)-radius(b,n);
+            if (gap>best+1e-7) {
+                best=gap;
+                normal=d<0 ? n.reverse() : n;
+            }
+        }
+        return normal;
+    }
+
     private boolean clip(Vec3 axis) {
         double l=axis.length();
         if (l<1e-6) return true;
@@ -101,6 +122,11 @@ final class PantsirContacts {
 
     void resolve(PantsirChassis b,List<PantsirChassis.Surface> road,
                  List<OrientedBox> before,List<OrientedBox> after) {
+        resolve(b,road,before,after,null);
+    }
+
+    void resolve(PantsirChassis b,List<PantsirChassis.Surface> road,
+                 List<OrientedBox> before,List<OrientedBox> after,Pantsir truck) {
         hits.clear();
         for (var t:b.tyres) {
             if (t.depth>P.bump && b.speedAt(t.patch.subtract(b.center)).y< -1)
@@ -120,7 +146,10 @@ final class PantsirContacts {
                     var v=b.speedAt(part.center.subtract(b.center));
                     if (Math.abs(v.dot(b.right))<2 || block.maxY<part.center.y-RADIUS+0.24) continue;
                 }
+                int count=hits.size();
                 contact(block);
+                if (part.part==OrientedBox.Part.HATCH && hits.size()>count && truck!=null && truck.slam(part))
+                    hits.removeLast();
             }
         }
         if (hits.isEmpty()) return;

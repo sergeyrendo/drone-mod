@@ -35,7 +35,6 @@ import java.util.List;
 public final class SkyRangerClient {
     static final KeyMapping RELOAD = new KeyMapping("key.kvn.sky.reload", GLFW.GLFW_KEY_R, "key.categories.kvn");
     static final KeyMapping MISSILE = new KeyMapping("key.kvn.pantsir.missile", GLFW.GLFW_KEY_J, "key.categories.kvn");
-    static final KeyMapping PARKING = new KeyMapping("key.kvn.pantsir.parking", GLFW.GLFW_KEY_H, "key.categories.kvn");
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
     static final KeyMapping LOCK = new KeyMapping("key.kvn.sky.lock", GLFW.GLFW_KEY_X, "key.categories.kvn");
     static final KeyMapping CONSOLE = new KeyMapping("key.kvn.sky.console", GLFW.GLFW_KEY_C, "key.categories.kvn");
@@ -53,6 +52,7 @@ public final class SkyRangerClient {
 
     private static boolean used, useHeld = true;
     private static boolean clicked, held;
+    private static SkyRanger brakeRequest;
     private static int requested;
     private static float projection = 1.4f;
     private static float chase=9, oldChase=9, desiredChase=9;
@@ -88,7 +88,12 @@ public final class SkyRangerClient {
             seatHeading=sky.seatHeading(role,1);
             mc.player.setYRot(seatHeading);
             mc.player.setXRot(role==SkyRanger.DRIVER?34:24);
-            mc.gui.setOverlayMessage(Component.translatable("kvn.sky.view",CABIN.getTranslatedKeyMessage(),BELT.getTranslatedKeyMessage()),false);
+            var hint=Component.translatable("kvn.sky.view",CABIN.getTranslatedKeyMessage(),BELT.getTranslatedKeyMessage());
+            if (role==SkyRanger.DRIVER) {
+                var key=Component.translatable("key.keyboard.space");
+                hint.append("    ").append(Component.translatable("kvn.sky.parking",key));
+            }
+            mc.gui.setOverlayMessage(hint,false);
         } else if (role==SkyRanger.GUNNER) {
             var dir=sky.barrelDirection(1);
             mc.player.setYRot((float)Math.toDegrees(Math.atan2(-dir.x,dir.z)));
@@ -134,7 +139,8 @@ public final class SkyRangerClient {
     @SubscribeEvent(priority=EventPriority.HIGHEST)
     public static void seat(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
-        if (vehicle()==null || mc.screen!=null || event.getAction()==GLFW.GLFW_RELEASE) return;
+        var sky=vehicle();
+        if (sky==null || mc.screen!=null || event.getAction()==GLFW.GLFW_RELEASE) return;
         // B is also the default waypoint shortcut. Give it to the seat belt
         // only in a crew seat and leave all key bindings intact on foot.
         if (BELT.matches(event.getKey(),event.getScanCode())) {
@@ -146,6 +152,9 @@ public final class SkyRangerClient {
             }
         }
         if (event.getAction()!=GLFW.GLFW_PRESS) return;
+        // A press is a single edge. Never consume the global jump binding.
+        if (event.getKey()==GLFW.GLFW_KEY_SPACE
+                && sky.seat(mc.player)==SkyRanger.DRIVER) brakeRequest=sky;
         for (int i=0; i<3; i++) {
             var key = mc.options.keyHotbarSlots[i];
             if (key.matches(event.getKey(),event.getScanCode())) {
@@ -207,8 +216,8 @@ public final class SkyRangerClient {
         boolean reload = false, radar = false, lock = false;
         boolean missile = false;
         while (MISSILE.consumeClick()) missile = true;
-        boolean parking=false;
-        while (PARKING.consumeClick()) parking=true;
+        boolean parking=sky!=null && brakeRequest==sky;
+        brakeRequest=null;
         while (RELOAD.consumeClick()) reload = true;
         while (RADAR.consumeClick()) radar = true;
         while (LOCK.consumeClick()) lock = true;
@@ -271,6 +280,8 @@ public final class SkyRangerClient {
 
     @SubscribeEvent public static void seatbelt(net.neoforged.neoforge.client.event.MovementInputUpdateEvent event) {
         var player=event.getEntity();
+        if (player.getVehicle() instanceof SkyRanger v && v.seat(player)==SkyRanger.DRIVER)
+            event.getInput().jumping=false;
         if (player.getVehicle() instanceof SkyRanger sky && sky.belted(sky.seat(player))
                 && event.getInput().shiftKeyDown) {
             event.getInput().shiftKeyDown=false;
@@ -391,6 +402,14 @@ public final class SkyRangerClient {
         }
         int role = sky.seat(mc.player);
         if (role==SkyRanger.DRIVER) SkyDashboard.hud(g,sky);
+        if (inside(sky) && sky instanceof dev.kvn.Pantsir truck) {
+            int door=truck.lookedAtDoor(mc.player);
+            if (door!=0) {
+                var label=Component.translatable(truck.doorAngle(door,1)!=0 ? "kvn.sky.close" : "kvn.sky.open");
+                g.fill(cx-1,cy-1,cx+1,cy+1,0xffffffff);
+                g.drawString(mc.font,label,cx-mc.font.width(label)/2,cy+19,0xffffffff,false);
+            }
+        }
         if (role == 0 || inside(sky)) return;
         if (role==SkyRanger.GUNNER && sky instanceof dev.kvn.Pantsir truck) {
             var text=Component.translatable("kvn.pantsir.tubes",MISSILE.getTranslatedKeyMessage(),truck.missiles());

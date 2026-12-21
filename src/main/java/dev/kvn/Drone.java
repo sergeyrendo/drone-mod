@@ -309,13 +309,15 @@ public class Drone extends Entity {
             if (hit == null) return false;
         } else return false;
 
+        if (this instanceof Hornet hornet && hornet.impact(hit, source, amount)) return true;
         var part = hit.box();
         if (part.part == OrientedBox.Part.POD) {
             detonate(server, part.index, hit.point(), source.getEntity());
         } else if (part.part == OrientedBox.Part.BLADE) {
             breakRotor(part.index);
             Vec3 p = hit.point();
-            server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
+            if (!(this instanceof Hornet))
+                server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
             server.playSound(null, p.x, p.y, p.z, SoundEvents.ITEM_BREAK, SoundSource.NEUTRAL, 1, 0.8f);
         }
         return true;

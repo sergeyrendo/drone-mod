@@ -1,5 +1,10 @@
 {
-  "key.kvn.pantsir.parking": "Панцирь-С1 — ручник",
+  "subtitles.kvn.pantsir_door_open": "Открывается дверь «Панциря»",
+  "subtitles.kvn.pantsir_shell": "Разрывается снаряд «Панциря»",
+  "kvn.sky.parking": "%s — ручник",
+  "kvn.sky.optic.overheat": "ПЕРЕГРЕВ",
+  "kvn.sky.brake_on": "Ручник затянут",
+  "kvn.sky.brake_off": "Ручник отпущен",
   "kvn.pantsir.brake_on": "Стояночный тормоз включён",
   "kvn.pantsir.brake_off": "Стояночный тормоз отпущен",
   "subtitles.kvn.pantsir_parking": "Срабатывает ручник",

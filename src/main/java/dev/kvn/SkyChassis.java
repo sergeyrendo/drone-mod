@@ -18,7 +18,7 @@ final class SkyChassis {
     private final Vector3d force=new Vector3d(), torque=new Vector3d(), arm=new Vector3d();
     private final Vector3d speed=new Vector3d(), tmp=new Vector3d(), reaction=new Vector3d();
     private final Quaterniond change=new Quaterniond();
-    boolean grounded;
+    boolean grounded, parked;
     double groundSpeed, turn, total;
     private double powerDemand;
 
@@ -98,6 +98,15 @@ final class SkyChassis {
     }
 
     private void power(int throttle,int steer,double wet,double[] grip) {
+        if (parked) {
+            powerDemand=0;
+            // Lock the drive sprockets. Only ground contact can brake the body.
+            for (int side=0;side<2;side++) {
+                belt[side]-=Math.clamp(belt[side],-DT*32,DT*32);
+                travel[side]+=belt[side]*DT;
+            }
+            return;
+        }
         double hill=Math.max(0,throttle*forward.y-0.04);
         double limit=(throttle>=0 ? P.top : -P.reverse)/(1+hill*9);
         boolean brake=throttle*groundSpeed< -0.12;
@@ -107,6 +116,19 @@ final class SkyChassis {
         if (a*groundSpeed>0) a=Math.clamp(a,-available,available);
         powerDemand+=Math.clamp(a-powerDemand,-DT*12,DT*12);
         double yaw=steer*0.54/(1+Math.abs(groundSpeed)*0.046);
+        // On low-grip surfaces request a wider turn before the belts saturate.
+        // Steering still comes exclusively from forces at loaded contacts.
+        if (steer!=0 && grip!=null && Math.abs(groundSpeed)>1) {
+            double weight=0,traction=0;
+            for (int i=1;i<load.length;i++) {
+                weight+=load[i];
+                traction+=load[i]*grip[i];
+            }
+            if (weight>0) {
+                double limitYaw=0.90*G*traction/(weight*Math.abs(groundSpeed));
+                yaw=Math.clamp(yaw,-limitYaw,limitYaw);
+            }
+        }
         for (int side=0;side<2;side++) {
             double x=side==0 ? GAUGE : -GAUGE;
             double target=groundSpeed-x*yaw+powerDemand/7;
@@ -126,7 +148,7 @@ final class SkyChassis {
         }
     }
 
-    private void contact(int side,int i,double[] floor,double[] grip) {
+    private void contact(int side,int i,double[] floor,double[] grip,double sideSlip) {
         int id=side*9+i;
         double x=side==0 ? GAUGE : -GAUGE;
         double z=(i-4)*PITCH;
@@ -164,10 +186,12 @@ final class SkyChassis {
         total+=normal;
         double mu=grip==null ? P.grip : grip[id];
         double longitudinal=speed.dot(forward);
-        double lateral=speed.dot(right);
-        double drag=Math.abs(turn)>0.01 ? 1.45 : 2.5;
         double along=(belt[side]-longitudinal)*7/G;
-        double across=-Math.clamp(lateral*drag,-1.3,1.3)/G;
+        // Track ends must scrub in opposite directions during a pivot. Only
+        // the shared translation gets the stronger lateral grip of both belts.
+        double drag=Math.abs(turn)>0.01 ? 1.45 : 2.5;
+        double scrub=parked ? speed.dot(right)*7 : Math.clamp(speed.dot(right)*drag,-1.3,1.3);
+        double across=-(scrub+sideSlip*mu)/G;
         double scale=normal*Math.min(1,mu/Math.max(1e-9,Math.hypot(along,across)));
         reaction.set(forward).mul(along*scale).fma(across*scale,right);
         reaction.y=normal;
@@ -227,10 +251,26 @@ final class SkyChassis {
         force.set(0,-P.mass*G,0);
         torque.zero();
         total=0;
+        if (parked) throttle=steer=0;
         power(throttle,steer,wet,grip);
+        // During a side impact or a drop there is no second belt to brace
+        // against. Ramp up lateral grip as both tracks take the weight.
+        double left=0,rightLoad=0;
+        for (int i=1;i<=7;i++) {
+            left+=load[9+i];
+            rightLoad+=load[i];
+        }
+        double support=Math.min(1,Math.min(left,rightLoad)/(P.mass*G*.2));
         Arrays.fill(load,0);
+        // Project onto the horizontal transverse axis so a vertical landing
+        // or suspension stroke cannot act as a steering input. Blend in with
+        // speed to preserve low-speed pivots and broadside vehicle pushes.
+        double h=Math.hypot(forward.x,forward.z);
+        double drift=h>1e-6 ? (velocity.z*forward.x-velocity.x*forward.z)/h : 0;
+        double speed=h>1e-6 ? Math.abs(velocity.x*forward.x+velocity.z*forward.z)/h : 0;
+        double sideSlip=drift*18*speed/(speed+1.5)*support;
         for (int side=0;side<2;side++) {
-            for (int i=1;i<=7;i++) contact(side,i,floor,grip);
+            for (int i=1;i<=7;i++) contact(side,i,floor,grip,sideSlip);
             tension(side*9+1);
         }
         grounded=total>0;

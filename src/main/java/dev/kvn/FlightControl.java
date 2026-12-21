@@ -33,6 +33,7 @@ public final class FlightControl {
     static final Type<SkyRadar.Sweep> SWEEP = payload("sweep");
     static final Type<SkyBurst> SKY_BURST = payload("sky_burst");
     static final Type<GrenadeBurst> GRENADE_BURST = payload("grenade_burst");
+    static final Type<HornetBurst> HORNET_BURST = payload("hornet_burst");
 
     private static <T extends CustomPacketPayload> Type<T> payload(String name) {
         return new Type<>(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name));
@@ -346,7 +347,9 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("23");
+        var registrar = event.registrar("25");
+        registrar.playToClient(HORNET_BURST, StreamCodec.ofMember(HornetBurst::write, HornetBurst::read),
+                (burst, ctx) -> dev.kvn.client.HornetDebris.play(burst));
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
             if (ctx.player().level().getEntity(packet.id()) instanceof Drone drone) drone.receive(packet.values());
         });

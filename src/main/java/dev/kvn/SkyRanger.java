@@ -43,6 +43,8 @@ public class SkyRanger extends Entity {
     // 0 = off, -1 = search, positive = server-selected contact.
     private static final EntityDataAccessor<Integer> RADAR = integer();
     private static final EntityDataAccessor<Integer> SIGHT = integer();
+    // SkyCabin uses the lower four bits. Keep the latch independent of pedals.
+    private static final byte PARKED=16;
     private static final EntityDataAccessor<Byte> DRIVER_INPUT =
             SynchedEntityData.defineId(SkyRanger.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> SPEED_KMH =
@@ -117,7 +119,7 @@ public class SkyRanger extends Entity {
         builder.define(LINKS,new Vector3f());
         builder.define(HULL, new Vector3f());
         builder.define(GUN, new Vector3f());
-        builder.define(AMMO, CAPACITY);
+        builder.define(AMMO, capacity());
         builder.define(RELOAD, 0);
         builder.define(HATCHES, 0);
         builder.define(BELTS, 0);
@@ -350,6 +352,16 @@ public class SkyRanger extends Entity {
     public boolean belted(int role) { return role>=DRIVER && role<=COMMANDER && (entityData.get(BELTS)&(1<<role))!=0; }
     public boolean braking() { return (entityData.get(DRIVER_INPUT)&8)!=0; }
 
+    public boolean parkingBrake() { return (entityData.get(DRIVER_INPUT)&PARKED)!=0; }
+
+    void toggleParking(ServerPlayer driver) {
+        entityData.set(DRIVER_INPUT,parkingBrake() ? (byte)0 : PARKED);
+        rest=0;
+        playSound(SoundEvents.LEVER_CLICK,0.55f,parkingBrake() ? 0.85f : 1.15f);
+        driver.displayClientMessage(Component.translatable(parkingBrake() ?
+                "kvn.sky.brake_on" : "kvn.sky.brake_off"),true);
+    }
+
     void controls(ServerPlayer sender, FlightControl.Crew input) {
         if (sender.getVehicle() != this || !sender.isAlive() || sender.isSpectator()) return;
         int role = seat(sender);
@@ -374,7 +386,12 @@ public class SkyRanger extends Entity {
             }
             return;
         }
-        if (input.hatch()) toggleHatch(role);
+        if (input.hatch()) {
+            if (this instanceof Pantsir truck && input.interior()) {
+                int door=truck.lookedAtDoor(sender);
+                if (door!=0) toggleHatch(door);
+            } else toggleHatch(role);
+        }
         if (role == GUNNER || role == COMMANDER) {
             if (input.radar()) {
                 entityData.set(RADAR,radarOn() ? 0 : -1);
@@ -402,7 +419,7 @@ public class SkyRanger extends Entity {
             }
         }
         if (role == DRIVER) {
-            if (input.parking() && this instanceof Pantsir p) p.toggleParking(sender);
+            if (input.parking()) toggleParking(sender);
             throttle = Mth.clamp(input.throttle(), -1, 1);
             steer = Mth.clamp(input.steer(), -1, 1);
             driveUntil = tickCount + 5;
@@ -424,9 +441,11 @@ public class SkyRanger extends Entity {
     }
 
     public int ammo() { return entityData.get(AMMO); }
-    boolean needsReload() { return ammo()<CAPACITY; }
-    void reloaded() { entityData.set(AMMO,CAPACITY); }
+    public int capacity() { return CAPACITY; }
+    boolean needsReload() { return ammo()<capacity(); }
+    void reloaded() { entityData.set(AMMO,capacity()); }
     public boolean canFire() { return reload()==0 && ammo()>0; }
+    int shotCount() { return Math.min(ammo(),1); }
     public void beginRecoil(float partial) {
         shotTick=tickCount;
         shotPartial=partial;
@@ -615,7 +634,7 @@ public class SkyRanger extends Entity {
         }
         if (fireUntil <= tickCount || tickCount < nextShot || !canFire()) return;
         nextShot = tickCount + 2;
-        int count=Math.min(ammo(),this instanceof Pantsir ? 4 : 1);
+        int count=shotCount();
         entityData.set(AMMO, ammo() - count);
         if (this instanceof Pantsir truck) truck.salvo((ServerLevel)level(),gunner,count,solution);
         else cannon.fire((ServerLevel) level(), this, gunner, camera(GUNNER,1), barrelDirection(1));
@@ -887,9 +906,10 @@ public class SkyRanger extends Entity {
             return;
         }
         ready();
-        if (tickCount>=driveUntil || occupant(DRIVER)==null) throttle=steer=0;
+        body.parked=parkingBrake();
+        if (body.parked || tickCount>=driveUntil || occupant(DRIVER)==null) throttle=steer=0;
         entityData.set(ENGINE_LOAD,NativeCommon.engineLoad(drive.speed,throttle,steer));
-        entityData.set(DRIVER_INPUT,SkyCabin.input(steer,throttle,drive.speed));
+        entityData.set(DRIVER_INPUT,body.parked ? PARKED : SkyCabin.input(steer,throttle,drive.speed));
         if (rest>=12 && throttle==0 && steer==0 && tickCount%8!=0 && body.velocity.lengthSquared()<1e-8) {
             setDeltaMovement(Vec3.ZERO);
             return;
@@ -949,28 +969,47 @@ public class SkyRanger extends Entity {
         var base=point(prior.transform(SkyChassis.P.com,new org.joml.Vector3d()).negate().add(start));
         var shape=new SkyArmor(this,1,base,new Quaternionf(prior));
         var motion=point(body.origin).subtract(base);
+        // Section iteration order is unrelated to the order of impacts.
+        SkyRanger hit=null;
+        SkyArmor turned=null;
+        double first=1;
+        boolean turnBlocked=false;
+        var hitPoint=new org.joml.Vector3d();
+        var normal=new org.joml.Vector3d();
         for (var entity:nearby) {
             var other=(SkyRanger)entity;
             var target=other.armor();
             var contact=new org.joml.Vector3d();
-            double t=shape.driveContact(target,motion,contact);
-            boolean rotate=t>=1 && new SkyArmor(this,1,point(body.origin),new Quaternionf(body.rotation))
-                    .driveContact(target,Vec3.ZERO)<1 && shape.driveContact(target,Vec3.ZERO)==1;
-            if (!rotate && t>=1) continue;
+            var surface=new org.joml.Vector3d();
+            double t=shape.driveContact(target,motion,contact,other instanceof Pantsir ? surface : null);
+            boolean rotate=t>=1;
+            if (rotate) {
+                if (Math.abs(prior.dot(body.rotation))>=1-1e-14) continue;
+                if (turned==null) turned=new SkyArmor(this,1,point(body.origin),new Quaternionf(body.rotation));
+                if (turned.driveContact(target,Vec3.ZERO)>=1 || shape.driveContact(target,Vec3.ZERO)<1) continue;
+                t=0;
+            }
+            if (t>=first) continue;
             var center=other.position().add(OrientedBox.rotate(other.orientation(1),other.massCenter()));
             var otherCenter=new org.joml.Vector3d(center.x,center.y,center.z);
-            var n=start.sub(otherCenter,new org.joml.Vector3d()).normalize();
+            var n=other instanceof Pantsir && !rotate ? surface : start.sub(otherCenter,new org.joml.Vector3d()).normalize();
             if (!n.isFinite()) continue;
             if (Math.abs(n.y)<0.28) n.set(n.x,0,n.z).normalize();
             if (motion.dot(point(n))>=0 && !rotate) continue;
-            if (rotate || other instanceof Pantsir) start.lerp(otherCenter,0.5,contact);
-            if (other instanceof Pantsir p) p.truck.collide(p,body,point(contact),point(n).reverse());
-            else body.collide(other.collisionBody(),contact,n);
-            body.center.lerp(start,rotate?1:1-Math.max(0,t-0.00001));
-            if (rotate) body.rotation.set(prior);
-            body.axes();
-            break;
+            if (rotate) start.lerp(otherCenter,0.5,contact);
+            hit=other;
+            hitPoint.set(contact);
+            normal.set(n);
+            first=t;
+            turnBlocked=rotate;
+            if (first==0) break;
         }
+        if (hit==null) return;
+        if (hit instanceof Pantsir p) p.truck.collide(p,body,point(hitPoint),point(normal).reverse());
+        else body.collide(hit.collisionBody(),hitPoint,normal);
+        body.center.lerp(start,1-Math.max(0,first-0.00001));
+        if (turnBlocked) body.rotation.set(prior);
+        body.axes();
     }
 
     boolean foliage(AABB box) {
@@ -996,12 +1035,13 @@ public class SkyRanger extends Entity {
 
     void writeWeapon(CompoundTag tag) {
         tag.putInt("Ammo", ammo());
-        tag.putInt("AmmoCapacity",CAPACITY);
+        tag.putInt("AmmoCapacity",capacity());
         tag.putInt("Reload", reload());
     }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putInt("Hatches",entityData.get(HATCHES));
+        tag.putBoolean("ParkingBrake",parkingBrake());
         writeWeapon(tag);
         tag.putFloat("Traverse", gun.x);
         tag.putFloat("Elevation", gun.y);
@@ -1017,9 +1057,11 @@ public class SkyRanger extends Entity {
             int rounds=tag.getInt("Ammo");
             // Only the original 35-round feed lacks both format markers.
             // A nearly empty 256-round belt must stay empty across save/load.
-            if (!tag.contains("AmmoCapacity") && !tag.contains("BarrelHeat") && rounds>=0 && rounds<=35)
+            if (!(this instanceof Pantsir) && !tag.contains("AmmoCapacity") && !tag.contains("BarrelHeat") && rounds>=0 && rounds<=35)
                 rounds+=CAPACITY-35;
-            entityData.set(AMMO,Mth.clamp(rounds,0,CAPACITY));
+            // Upgrade full legacy belts once. Preserve partial and empty loads.
+            if (tag.getInt("AmmoCapacity")==CAPACITY && rounds==CAPACITY) rounds=capacity();
+            entityData.set(AMMO,Mth.clamp(rounds,0,capacity()));
         }
         entityData.set(RELOAD, Mth.clamp(tag.getInt("Reload"), 0, RELOAD_TICKS));
     }
@@ -1028,6 +1070,7 @@ public class SkyRanger extends Entity {
         currentLids = lastLids = tag.getInt("Hatches");
         entityData.set(HATCHES,currentLids);
         readWeapon(tag);
+        if (!(this instanceof Pantsir)) entityData.set(DRIVER_INPUT,tag.getBoolean("ParkingBrake") ? PARKED : (byte)0);
         gun = new Vector3f(tag.getFloat("Traverse"),Mth.clamp(tag.getFloat("Elevation"),MIN_ELEVATION,MAX_ELEVATION),
                 tag.getFloat("Scanner"));
         entityData.set(GUN, gun);

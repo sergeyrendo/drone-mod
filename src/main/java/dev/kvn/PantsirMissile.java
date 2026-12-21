@@ -3,6 +3,8 @@ package dev.kvn;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -15,26 +17,55 @@ import net.minecraft.world.phys.Vec3;
 
 /** Server-authoritative projectile. The client interpolates positions and draws the trail. */
 public final class PantsirMissile extends Projectile {
-    public static final float POWER=4f;
+    public static final float POWER=8f;
+    public static final float SCALE=0.87f/16f, LENGTH=53.54f*SCALE;
+    private static final int EXIT_TICKS=5;
+    private static final EntityDataAccessor<Long> RAIL=
+            SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
+    private int tube;
     private Pantsir launcher;
     private Entity target;
-    private Vec3 course, destination, aim;
-    private int steps, age;
+    private Vec3 course, destination, aim, previousContact;
+    private int age;
     private double distance;
 
     public PantsirMissile(EntityType<? extends PantsirMissile> type,Level level) { super(type,level); }
 
-    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {}
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(RAIL,0L); }
 
-    void launch(Pantsir vehicle,ServerPlayer gunner,Vec3 start,Vec3 direction,Entity contact) {
+    void launch(Pantsir vehicle,ServerPlayer gunner,int slot,Pantsir.Tube socket,Entity contact) {
         launcher=vehicle;
+        tube=slot;
         target=contact;
-        course=direction.normalize();
-        aim=SkySight.trace(vehicle,vehicle.camera(SkyRanger.GUNNER,1),vehicle.barrelDirection(1)).point();
+        course=socket.axis();
+        if (target==null) aim=SkySight.trace(vehicle,vehicle.camera(SkyRanger.GUNNER,1),vehicle.barrelDirection(1)).point();
         setOwner(gunner);
-        setPos(start);
+        setPos(socket.at(extension(0)));
         orient(course);
-        setDeltaMovement(course.scale(0.32));
+        xRotO=getXRot();
+        yRotO=getYRot();
+        setDeltaMovement(course.scale(extension(1)-extension(0)));
+        syncRail();
+    }
+
+    private void syncRail() {
+        entityData.set(RAIL,age>EXIT_TICKS ? 0L : ((long)launcher.getId()<<32) | tube<<8 | age);
+    }
+
+    private static double extension(float t) {
+        return (LENGTH+0.06)*Math.pow(Math.max(0,t)/EXIT_TICKS,1.65)-0.06;
+    }
+
+    // While inside the tube the owner's interpolated rack is the render frame.
+    // Interpolating two independently networked entities would show a gap.
+    public Pantsir.Tube rail(float t) {
+        long rail=entityData.get(RAIL);
+        return rail!=0 && level().getEntity((int)(rail>>>32)) instanceof Pantsir truck
+                ? truck.tube((int)(rail>>>8)&15,t) : null;
+    }
+
+    public double exposed(float t) {
+        return extension((entityData.get(RAIL)&255)-1+t);
     }
 
     private void orient(Vec3 direction) {
@@ -44,18 +75,28 @@ public final class PantsirMissile extends Projectile {
 
     @Override public void lerpTo(double x,double y,double z,float yaw,float pitch,int count) {
         destination=new Vec3(x,y,z);
-        steps=Math.clamp(count,1,2);
         setRot(yaw,pitch);
+    }
+
+    // Estimate the next few positions in game ticks. Use sampled displacement
+    // for aircraft moved with setPos and ignore discontinuities after teleports.
+    private Vec3 intercept(Vec3 start,double speed) {
+        Vec3 center=SkyRadar.center(target,1);
+        var step=previousContact==null ? target.getDeltaMovement() : center.subtract(previousContact);
+        previousContact=center;
+        if (step.lengthSqr()>25) return center;
+        double ticks=Mth.clamp(center.distanceTo(start)/speed-1,0,10);
+        return center.add(step.scale(ticks));
     }
 
     @Override public void tick() {
         super.tick();
         if (!(level() instanceof ServerLevel server)) {
-            if (steps>0) {
-                Vec3 next=position().lerp(destination,1.0/steps--);
-                var motion=next.subtract(position());
+            if (destination!=null) {
+                var motion=destination.subtract(position());
                 if (motion.lengthSqr()>1e-6) orient(motion.normalize());
-                setPos(next);
+                setPos(destination);
+                destination=null;
             }
             return;
         }
@@ -64,31 +105,48 @@ public final class PantsirMissile extends Projectile {
             return;
         }
         var start=position();
-        // Leave the container along its own axis before following a radar contact.
-        if (age>2 && target==null) {
-            var toward=aim.subtract(start);
-            if (toward.dot(course)>0) course=course.lerp(toward.normalize(),0.42).normalize();
-        }
-        if (age>2 && target!=null) {
-            if (!target.isAlive() || target.level()!=server || target.isSpectator() || target.isInvisible()) target=null;
-            else {
-                var toward=SkyRadar.center(target,1).subtract(start);
-                if (toward.lengthSqr()>1e-6 && toward.normalize().dot(course)>0)
-                    course=course.lerp(toward.normalize(),0.32).normalize();
+        Vec3 next;
+        boolean attached=age<EXIT_TICKS && !launcher.isRemoved();
+        if (attached) {
+            var socket=launcher.tube(tube,1);
+            course=socket.axis();
+            next=socket.at(extension(age+1));
+            if (target!=null) previousContact=SkyRadar.center(target,1);
+        } else {
+            double speed=Math.min(5.5,1.1+Math.max(0,age-EXIT_TICKS)*0.43);
+            if (target!=null && (!target.isAlive() || target.level()!=server || target.isSpectator())) target=null;
+            Vec3 goal=target!=null ? intercept(start,speed) : aim;
+            if (goal!=null) {
+                Vec3 toward=goal.subtract(start);
+                double range=toward.length();
+                if (range>1e-5 && (target!=null || toward.dot(course)>0)) {
+                    Vec3 wish=toward.scale(1/range);
+                    double alignment=wish.dot(course);
+                    if (target!=null && range<=speed*1.5) {
+                        course=wish;
+                        speed=Math.min(speed,range);
+                    } else {
+                        if (alignment< -0.85) wish=Math.abs(course.y)>0.9 ? new Vec3(1,0,0) : new Vec3(0,1,0);
+                        course=course.lerp(wish,target==null ? 0.42 : 0.5).normalize();
+                        if (alignment<0.55) speed=Math.min(speed,1.25);
+                    }
+                } else if (target==null) aim=null;
             }
+            next=start.add(course.scale(speed));
         }
-        double speed=Math.min(5.5,0.32+age*0.43);
-        Vec3 next=start.add(course.scale(speed));
         if (!server.getWorldBorder().isWithinBounds(BlockPos.containing(next))) {
             discard();
             return;
         }
         if (age%4==0) launcher.cannon.route.request(server,launcher,start,start.add(course.scale(64)));
+        if (distance>24) SkyRoute.follow(server,this,next);
         if (!SkyRoute.ready(server,start,next)) {
             launcher.cannon.route.request(server,launcher,start,next);
             return;
         }
         var hit=SkySight.segment(launcher,start,next,true);
+        if (hit==null && !attached && target!=null && SkyRadar.center(target,1).distanceToSqr(next)<0.04)
+            hit=new SkySight.Hit(next,target,null);
         if (hit!=null) {
             burst(server,hit);
             discard();
@@ -97,8 +155,9 @@ public final class PantsirMissile extends Projectile {
         orient(course);
         setDeltaMovement(next.subtract(start));
         setPos(next);
-        distance+=speed;
+        distance+=start.distanceTo(next);
         age++;
+        if (age<=EXIT_TICKS+1) syncRail();
     }
 
     private void burst(ServerLevel level,SkySight.Hit hit) {
@@ -106,13 +165,18 @@ public final class PantsirMissile extends Projectile {
         var gunner=getOwner() instanceof ServerPlayer player ? player : null;
         if (gunner==null || gunner.level()!=level || !level.mayInteract(gunner,BlockPos.containing(hit.point()))
                 || hit.block()!=null && !level.mayInteract(gunner,hit.block().getBlockPos())) return;
+        setPos(p);
         FlightControl.broadcast(level,launcher,new SkyBurst(SkyBurst.key(launcher,-getId()),
-                SkyBurst.Kind.MISSILE_BLAST,p,course.reverse()));
-        var blast=level.explode(this,level.damageSources().explosion(this,gunner),null,p.x,p.y,p.z,
+                hit.entity() instanceof Hornet h && !h.isInvulnerable()
+                        ? SkyBurst.Kind.HORNET_MISSILE : SkyBurst.Kind.MISSILE_BLAST,p,course.reverse()));
+        var damage=new PantsirDamage(this,gunner,hit.entity());
+        var blast=level.explode(this,damage,damage.calculator(),p.x,p.y,p.z,
                 POWER,false,Level.ExplosionInteraction.TNT,false,ParticleTypes.EXPLOSION,
                 ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
-        if (hit.entity() instanceof Drone drone && !drone.isInvulnerable() && drone.isAlive()) {
+        if (hit.entity() instanceof Hornet hornet && !hornet.isInvulnerable()) {
+            hornet.shatter();
+        } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable() && drone.isAlive()) {
             FlightControl.crashed(level,drone);
             drone.discard();
         }

@@ -1,5 +1,10 @@
 {
-  "key.kvn.pantsir.parking": "Pantsir-S1 — parking brake",
+  "subtitles.kvn.pantsir_door_open": "Pantsir door opens",
+  "subtitles.kvn.pantsir_shell": "Pantsir shell explodes",
+  "kvn.sky.parking": "%s — parking brake",
+  "kvn.sky.optic.overheat": "OVERHEAT",
+  "kvn.sky.brake_on": "Parking brake engaged",
+  "kvn.sky.brake_off": "Parking brake released",
   "kvn.pantsir.brake_on": "Parking brake engaged",
   "kvn.pantsir.brake_off": "Parking brake released",
   "subtitles.kvn.pantsir_parking": "Parking brake hisses",

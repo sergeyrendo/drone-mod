@@ -141,16 +141,21 @@ final class SkyOptics {
         int el=Math.round(sky.elevation(partial));
         String angle=(el>0?"+":"")+el+"°";
         String ammo=sky.reload()>0 ? Component.translatable("kvn.sky.optic.reload").getString()
-                : sky.ammo()+" / "+SkyRanger.CAPACITY;
+                : sky.ammo()+" / "+sky.capacity();
         String power=(Math.round(zoom(partial)*10)/10f)+"×";
         g.drawString(font,power,cx-span,cy-17,line);
         g.drawString(font,angle,cx+span-font.width(angle),cy-17,line);
         if (range>0) g.drawString(font,Component.translatable("kvn.sky.range",range),cx-span,cy+10,line);
         g.drawCenteredString(font,ammo,cx,y,loaded?INK:AMBER);
         int fill=sky.reload()>0 ? 44*(SkyRanger.RELOAD_TICKS-sky.reload())/SkyRanger.RELOAD_TICKS
-                : 44*sky.ammo()/SkyRanger.CAPACITY;
+                : 44*sky.ammo()/sky.capacity();
         g.fill(cx-23,y+10,cx+23,y+14,shade);
         g.fill(cx-22,y+11,cx-22+fill,y+13,loaded?GREEN:AMBER);
+        if (sky instanceof dev.kvn.Pantsir truck && truck.heat()>0) {
+            g.fill(cx-23,y+15,cx+23,y+19,shade);
+            g.fill(cx-22,y+16,cx-22+Math.round(44*truck.heat()),y+18,truck.overheated()?0xffff4527:AMBER);
+            if (truck.overheated()) g.drawCenteredString(font,Component.translatable("kvn.sky.optic.overheat"),cx,y+21,AMBER);
+        }
     }
 
     static void draw(GuiGraphics g,SkyRanger sky,Vec3 target,float partial,float projection,boolean optics) {
@@ -182,6 +187,7 @@ final class SkyOptics {
                 default -> "follow";
             };
             if (sky.reload()>0 || sky.ammo()==0) status = "reload";
+            if (sky instanceof dev.kvn.Pantsir truck && truck.overheated()) status="overheat";
             var message = Component.translatable("kvn.sky.optic."+status);
             int left = Math.max(5,scaleX-77);
             int width = Math.max(52,mc.font.width(message)+10);
