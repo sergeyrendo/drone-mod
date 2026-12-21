@@ -27,6 +27,55 @@ public final class NativeClientTest {
         soundAndTerrain();
         blastSmoke();
         dustAndPowder();
+        fires();
+    }
+
+    private static void fires() throws IOException {
+        assert FireDetail.fade(0, 0) == 0;
+        for (int range : new int[]{8, 24, 32, 64, 144}) {
+            assert FireDetail.fade(0, range) == 1;
+            float last = 1;
+            for (int d = 0; d <= range + 1; d++) {
+                float fade = FireDetail.fade(d*d, range);
+                assert fade >= 0 && fade <= last;
+                assert (fade > 0) == (d < range);
+                last = fade;
+            }
+        }
+        assert FireDetail.tongues(7, 0) == 4;
+        assert FireDetail.tongues(7, 32*32) == 2;
+        assert FireDetail.tongues(7, 80*80) == 1;
+        assert FireDetail.tongues(1, 0) == 1;
+        assert FireDetail.budget(ParticleStatus.ALL, 240) == 240;
+        assert FireDetail.budget(ParticleStatus.DECREASED, 240) == 120;
+        assert FireDetail.budget(ParticleStatus.MINIMAL, 240) == 60;
+
+        for (String tile : new String[]{"log_%da", "log_%db", "log_top_%d", "planks_%da", "planks_%db"}) {
+            int previous = Integer.MAX_VALUE;
+            for (int stage = 0; stage < 3; stage++) {
+                String path = "/assets/firesystem/textures/block/charred_" + tile.formatted(stage) + ".png";
+                try (var stream = NativeClientTest.class.getResourceAsStream(path)) {
+                    assert stream != null : path;
+                    var png = javax.imageio.ImageIO.read(stream);
+                    assert png.getWidth() == 16 && png.getHeight() == 16 : path;
+                    int amount = 0;
+                    int ash = 0, charred = 0;
+                    for (int i = 0; i < 256; i++) {
+                        int rgb = png.getRGB(i & 15, i >> 4);
+                        assert rgb >>> 24 == 255;
+                        amount += (rgb >>> 8) & 255;
+                        if ((rgb & 255) >= 100) ash++;
+                        if ((rgb >>> 16 & 255) < 30) charred++;
+                    }
+                    if (stage == 2) {
+                        assert ash > 0 && ash < 40 : path;
+                        if (tile.equals("log_%da") || tile.equals("planks_%db")) assert charred >= 4 : path;
+                    }
+                    assert amount < previous && amount > 32 * 256 : path;
+                    previous = amount;
+                }
+            }
+        }
     }
 
     private static void dustAndPowder() {

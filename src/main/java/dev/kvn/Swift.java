@@ -66,6 +66,9 @@ public final class Swift extends Drone {
     @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.SWIFT.get()); }
     public ItemStack battery() { return entityData.get(BATTERY); }
     public ItemStack payload() { return entityData.get(PAYLOAD); }
+    public boolean directionalPayload() {
+        return payload().getItem() instanceof Pod pod && pod.kind.shaped();
+    }
     @Override boolean signal() { return !battery().isEmpty() && flight.battery > 0; }
 
     @Override protected double flightMass() {

@@ -1,0 +1,232 @@
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+
+// Original 16x16 timber tiles. Reuse the grain at every burn stage so that
+// existing logs keep their axis, growth rings and cracks as they darken.
+def tiles = [
+        log: '''
+3421542303452132
+3521542343452143
+3521532342451143
+3421432302351144
+4322431502341243
+4323421541341243
+4313421541342243
+4314421541343153
+3314521440243154
+3214521440243154
+3214421341233143
+3214322341233143
+4313422301343142
+4413422301452242
+3421523201452232
+3421542303452132'''.trim().readLines(),
+        planks: '''
+4556551415544555
+3434431244322334
+4322331343344433
+1111100111111121
+5544555655441555
+3444333444431333
+2333443233421343
+1111011211110111
+5455145555655455
+4433134344543334
+3232144432333443
+0111011110111111
+4556554455155554
+3344344443133454
+4433332224134433
+1110111111011112'''.trim().readLines(),
+        log_top: '''
+2322332222332232
+3445555445555443
+2453333333333542
+2534555555544352
+2535343333354352
+2535345544435352
+2435343224535352
+2435342534535352
+2535343234535352
+2535344444535342
+2535433333455342
+2534545545544352
+2533333433333552
+2455555345555442
+3344444444444433
+2322332222332232'''.trim().readLines(),
+        log_b: '''
+2154213431452324
+2154313431452324
+2144313431451324
+3143212431441324
+3243212431431324
+3243213420431423
+3244213420431423
+3145313530421423
+3145313531421424
+2144313431521324
+2144213431521324
+2143212431531324
+2143212431532324
+2153213421432324
+2154213421442324
+2154213431452324'''.trim().readLines(),
+        planks_b: '''
+5455554455155455
+3434443334133334
+2333433443134443
+1111110111011111
+5545145555455554
+3444133444344333
+4332134333443344
+1111011111011111
+5544555555455155
+4443333433334134
+3333444322344133
+1011111111111011
+4555554145544555
+3343343134444333
+4322433123333444
+1111111011110111'''.trim().readLines()
+]
+def palettes = [
+        [0x352720, 0x49352b, 0x624532, 0x78563e, 0x8a6749, 0x997756, 0xac8966],
+        [0x28201e, 0x372b26, 0x4a382f, 0x594437, 0x6c5443, 0x806957, 0x927965],
+        [0x201d1c, 0x2a2524, 0x38312d, 0x453c36, 0x564b43, 0x655c54, 0x796f65]
+]
+
+// Pin the heaviest damage to one variant. Alternate it with small checks so
+// a whole wall does not get the same hole in the middle of every block.
+def scars = [
+        log: '''
+..........:.....
+..:......::.....
+..i..:...x...:..
+..x......x:.....
+..:.i..:x*i..i..
+....:..x##xi.:..
+....:..i#@#x....
+.:..x.x#@@@#i...
+...:*..x#@@i....
+...ix...*#xi....
+...:....ix:..:..
+....:....:...i..
+....i....:...:..
+....:......:....
+...........i....
+..:.............'''.trim().readLines(),
+        log_b: '''
+..:.........x:..
+..:....:....i...
+...:...i........
+...x..:x....:...
+..:x..::....:...
+...i......:.x...
+.:.:......i.:...
+...:.....:x.:...
+...:......x.*...
+.........:xi:...
+....:.....:xi...
+....x:.....x:...
+....ix:....:....
+....:x*...:.....
+..:..i....i.....
+..:..:....:.....'''.trim().readLines(),
+        planks: '''
+...:............
+...:......:ii:..
+..:xi:.....::...
+.....:...xx:....
+...:..:i..:.....
+......:...:...:.
+..::......::....
+.ixx:..i..:x:...
+..:.......:i*xi.
+.......:....::..
+..:xi..:........
+...:...:..i:::..
+.......::.......
+....:...i....:..
+....i:.......i..
+................'''.trim().readLines(),
+        planks_b: '''
+.............:..
+....:...:....i..
+....i...i....:..
+..::x......:....
+..:...:ii:xxi...
+.....:ix##*..:..
+..:..x#@@@#x::..
+.:ix##@@@@##xx:.
+..:i*#@@#xi*:...
+...:i#xxi:......
+..:...:......::.
+..i.......:..x..
+..:......:xi.:..
+......:...:.....
+...::i:.........
+................'''.trim().readLines(),
+        log_top: '''
+...:............
+..:i:...:....:..
+...:...:i...ix..
+....:.:....:x:..
+.....i....:x:...
+.........i#x....
+........:xi:....
+....:....:......
+...:x..:....:...
+...ix:....:xi...
+..:......::.....
+..:.....i....:..
+...xi...:...:x..
+....:.......i:..
+........:.......
+........:.......'''.trim().readLines()
+]
+// Dust, flaky ash, pale hot edge, split grain, charcoal and the deep recess.
+// A null keeps the underlying grain. These are opaque texels on solid blocks.
+def patina = [
+        [':':null, 'i':null,     '*':0x9c8a72, 'x':null,     '#':0x524033, '@':0x382d26],
+        [':':null, 'i':0x897d70, '*':0xb2a592, 'x':0x40332b, '#':0x2e2824, '@':0x211d1a],
+        [':':0x534f49, 'i':0x938b7f, '*':0xbfb6a8, 'x':0x2c2927, '#':0x201e1d, '@':0x100f10]
+]
+def output = layout.buildDirectory.dir('generated/charredWood')
+def wood = tasks.register('generateCharredWood') {
+    inputs.property('tiles', tiles)
+    inputs.property('palettes', palettes)
+    inputs.property('scars', scars)
+    inputs.property('patina', patina)
+    outputs.dir(output)
+    doLast {
+        def folder = output.get().dir('assets/firesystem/textures/block').asFile
+        folder.mkdirs()
+        tiles.each { name, rows ->
+            assert rows.size() == 16 && rows.every { it.size() == 16 }
+            def mask = scars[name]
+            assert mask.size() == 16 && mask.every { it ==~ /[.:i*x#@]{16}/ }
+            def type = name.replace('_b', '')
+            def variant = name == 'log_top' ? '' : name.endsWith('_b') ? 'b' : 'a'
+            palettes.eachWithIndex { colors, stage ->
+                def tile = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB)
+                rows.eachWithIndex { row, y ->
+                    for (int x = 0; x < 16; x++) {
+                        def grain = row[x].toInteger()
+                        def scar = mask[y][x]
+                        def coat = patina[stage][scar]
+                        // Vary ash along the original grain, including plank joints.
+                        def tint = scar in ['i', ':'] ? (grain - 3) * 0x050505 : 0
+                        if (stage > 0 && scar == '@' && (y == 15 || mask[y + 1][x] != '@')) {
+                            // The lower lip catches light inside the burnt recess.
+                            tint = 0x0c0a08
+                        }
+                        tile.setRGB(x, y, coat == null ? colors[grain] : coat + tint)
+                    }
+                }
+                ImageIO.write(tile, 'png', new File(folder, "charred_${type}_${stage}${variant}.png"))
+            }
+        }
+    }
+}
+sourceSets.main.resources.srcDir(wood)

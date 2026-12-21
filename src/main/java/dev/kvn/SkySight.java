@@ -15,6 +15,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import ru.player.firesystem.api.FireSystemApi;
 import ru.player.firesystem.fire.FireConfig;
 import ru.player.firesystem.fire.FireMaterials;
@@ -26,9 +28,13 @@ final class SkySight {
     private static final float SHELL_POWER = 0.3f * 4.0f; // 30% of vanilla TNT
     private static final int WAVE_RADIUS = 5;
     private static final Direction[] FACES=Direction.values();
-    record Hit(Vec3 point, Entity entity, BlockHitResult block) {}
+    record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied) {
+        Hit(Vec3 point,Entity entity,BlockHitResult block) { this(point,entity,block,false); }
+    }
     private final List<Round> rounds = new ArrayList<>();
-    private Explosion detonated;
+    // Voxel Trauma hooks the four-argument segment method, including its
+    // local point and entity. Supply the physical round's clip context per gun.
+    private SkyBallistics.Path shotPath;
     final SkyRoute route = new SkyRoute();
 
     static Hit trace(SkyRanger sky, Vec3 start, Vec3 direction) {
@@ -40,12 +46,17 @@ final class SkySight {
         return hit == null ? new Hit(end,null,null) : hit;
     }
 
+    private ClipContext clipContext(SkyRanger sky,Vec3 start,Vec3 end) {
+        if (shotPath!=null && shotPath.getFrom()==start && shotPath.getTo()==end) return shotPath;
+        return new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky);
+    }
+
     // First impact along this tick's segment, including an aircraft crossing
     // between ticks. Clip in its moving frame and convert the fraction back
     // to world space before comparing with the nearest block.
     private static Hit segment(SkyRanger sky, Vec3 start, Vec3 end, boolean moving) {
         var level = sky.level();
-        var block = level.clip(new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky));
+        var block=level.clip(sky.cannon.clipContext(sky,start,end));
         Vec3 point = block.getLocation();
         Entity target = null;
         for (var entity : level.getEntities(sky, new AABB(start, point).inflate(moving ? 5 : 1.5),
@@ -66,6 +77,36 @@ final class SkySight {
                 new Hit(point,target,target==null ? block : null);
     }
 
+    private static Hit shotSegment(ServerLevel level,SkyRanger sky,Player gunner,Vec3 start,Vec3 end,boolean moving) {
+        var path=new SkyBallistics.Path(start,end,sky,true);
+        var previous=sky.cannon.shotPath;
+        Hit hit;
+        try {
+            sky.cannon.shotPath=path;
+            hit=segment(sky,start,end,moving);
+        } finally {
+            sky.cannon.shotPath=previous;
+        }
+        if (path.crossed!=null) {
+            double stop=hit==null ? Double.POSITIVE_INFINITY : start.distanceToSqr(hit.point());
+            for (var timber:path.crossed) {
+                if (start.distanceToSqr(timber.getLocation())>=stop) break;
+                var pos=timber.getBlockPos();
+                var state=level.getBlockState(pos);
+                if (state.isAir()) continue; // neighbour update, e.g. a bamboo stalk
+                if (!SkyBallistics.timber(state) || !ShellBlast.canBreak(level,pos,state)
+                        || (gunner!=null && (!level.mayInteract(gunner,pos) || NeoForge.EVENT_BUS
+                            .post(new BlockEvent.BreakEvent(level,pos,state,gunner)).isCanceled()))
+                        || level.getBlockState(pos)!=state || !level.destroyBlock(pos,true,sky)) {
+                    return new Hit(timber.getLocation(),null,timber,true);
+                }
+            }
+        }
+        if (hit!=null && hit.block()!=null && gunner!=null && !level.mayInteract(gunner,hit.block().getBlockPos()))
+            return new Hit(hit.point(),null,hit.block(),true);
+        return hit;
+    }
+
     static int clearance(SkyRanger sky,Vec3 pivot,Vec3 direction,double ticks) {
         Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
         Vec3 velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
@@ -74,7 +115,7 @@ final class SkySight {
         Vec3 start = pivot;
         for (int age=0;age<=Math.ceil(ticks);age++) {
             var end = SkyBallistics.position(muzzle,velocity,Math.min(ticks,age));
-            if (sky.level().clip(new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky))
+            if (sky.level().clip(SkyBallistics.prediction(start,end,sky))
                     .getType()!=HitResult.Type.MISS) return SkyRanger.BLOCKED;
             start = end;
         }
@@ -83,7 +124,7 @@ final class SkySight {
 
     void fire(ServerLevel level, SkyRanger sky, Player gunner, Vec3 pivot, Vec3 direction) {
         Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
-        var obstruction = segment(sky,pivot,muzzle,false);
+        var obstruction = shotSegment(level,sky,gunner,pivot,muzzle,false);
         if (obstruction != null) muzzle = obstruction.point();
         var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
         long id = SkyBurst.key(sky,sky.tickCount);
@@ -134,7 +175,7 @@ final class SkySight {
                     route.request(level,sky,from,to);
                     return false;
                 }
-                Hit hit=segment(sky,from,to,true);
+                Hit hit=shotSegment(level,sky,gunner,from,to,true);
                 age++;
                 // Resolve collisions on the last segment before the range fuze.
                 // An empty hit denotes a detonation in free air.
@@ -157,7 +198,6 @@ final class SkySight {
         var blast=event.getExplosion();
         if (!(blast.getDirectSourceEntity() instanceof SkyRanger sky)
                 || !(event.getLevel() instanceof ServerLevel level)) return;
-        sky.cannon.detonated=blast;
         var p=blast.center();
         // The outer pressure pulse adds motion only. Let vanilla handle
         // damage and the stronger inner knockback once.
@@ -176,6 +216,7 @@ final class SkySight {
         }
         if (!blast.interactsWithBlocks()) return;
         var affected=event.getAffectedBlocks();
+        if (blast instanceof ShellBlast shell) shell.include(affected);
         for (var pos:BlockPos.withinManhattan(BlockPos.containing(p),WAVE_RADIUS,WAVE_RADIUS,WAVE_RADIUS)) {
             if (pos.distToCenterSqr(p)>WAVE_RADIUS*WAVE_RADIUS || !level.hasChunkAt(pos)
                     || !level.getWorldBorder().isWithinBounds(pos)) continue;
@@ -194,6 +235,7 @@ final class SkySight {
         // Sample the surface before the explosion removes it. One packet drives
         // the SnAssets effect instead of also sending the vanilla smoke cloud.
         FlightControl.broadcast(level,sky,SkyBurst.impact(level,id,hit,flight));
+        if (hit.denied()) return;
         // Put the origin just outside the struck face so adjacent windows
         // and entities are not shielded by the impact block itself.
         Vec3 p=hit.block()==null ? hit.point() : hit.point().relative(hit.block().getDirection(),0.015);
@@ -202,14 +244,15 @@ final class SkySight {
         // AFS also listens for vanilla TNT. Give the shell exactly one fire
         // path, with the real pre-blast material and surviving contact face.
         FireSystemApi.withoutVanillaExplosionFire(()->{
-            sky.cannon.detonated=null;
-            var blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
+            Explosion blast;
+            if (block!=null) {
+                var shell=new ShellBlast(level,sky,gunner,p,SHELL_POWER,block.getBlockPos());
+                if (shell.detonate(level,block,flight) && fuel) ignite(level,block);
+                blast=shell;
+            } else blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
                     p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
                     ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
-            boolean wentOff=sky.cannon.detonated==blast;
-            sky.cannon.detonated=null;
             blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
-            if (wentOff && fuel && blast.interactsWithBlocks()) ignite(level,block);
         });
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
         // without triggering the drone's own secondary warhead.

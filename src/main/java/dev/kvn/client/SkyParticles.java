@@ -572,7 +572,7 @@ public final class SkyParticles {
             stopped = next!=predicted;
             var player = Minecraft.getInstance().player;
             if (player!=null && level.hasChunkAt(BlockPos.containing(next))) {
-                var block = level.clip(new ClipContext(from,next,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player));
+                var block = level.clip(SkyBallistics.prediction(from,next,player));
                 if (block.getType()!=HitResult.Type.MISS) {
                     next=block.getLocation();
                     stopped=true;

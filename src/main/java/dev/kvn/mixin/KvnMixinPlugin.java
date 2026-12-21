@@ -11,6 +11,9 @@ import java.util.Set;
 /** Sodium replaces setupRender and its section dispatcher before our camera hooks run. */
 public final class KvnMixinPlugin implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target, String mixin) {
+        if (mixin.endsWith(".TraumaSwiftMixin")) {
+            return LoadingModList.get().getModFileById("voxeltrauma") != null;
+        }
         if (mixin.endsWith(".CameraTerrainMixin") || mixin.endsWith(".CameraSectionMixin")) {
             return LoadingModList.get().getModFileById("sodium")==null;
         }

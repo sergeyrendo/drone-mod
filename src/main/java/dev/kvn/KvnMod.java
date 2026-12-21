@@ -62,6 +62,9 @@ public final class KvnMod {
     }
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
     private static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(Registries.ENTITY_TYPE, ID);
+    public static final Supplier<EntityType<FallingDoor>> FALLING_DOOR = ENTITIES.register("falling_door",
+            () -> EntityType.Builder.<FallingDoor>of(FallingDoor::new, MobCategory.MISC)
+                    .sized(0.2f, 0.2f).clientTrackingRange(10).updateInterval(1).noSummon().build("kvn:falling_door"));
     public static final Supplier<EntityType<SkyRanger>> SKYRANGER_ENTITY = ENTITIES.register("skyranger_35",
             () -> EntityType.Builder.<SkyRanger>of(SkyRanger::new, MobCategory.MISC)
                     .sized(3.5f, 3.4f).clientTrackingRange(14).updateInterval(1).build("kvn:skyranger_35"));

@@ -54,6 +54,7 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
 
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(KvnMod.SKYRANGER_ENTITY.get(), SkyRangerModel::new);
+        event.registerEntityRenderer(KvnMod.FALLING_DOOR.get(), FallingDoorRenderer::new);
     }
 
     @SubscribeEvent public static void controls(RegisterKeyMappingsEvent event) {

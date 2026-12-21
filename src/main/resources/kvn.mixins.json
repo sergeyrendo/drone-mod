@@ -5,6 +5,7 @@
   "plugin": "dev.kvn.mixin.KvnMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "TraumaSwiftMixin",
     "SkyCollisionMixin",
     "SkyLookupMixin",
     "SkySectionMixin",
@@ -12,6 +13,10 @@
     "ChunkWatchMixin"
   ],
   "client": [
+    "BlockFireMixin",
+    "FireLightingMixin",
+    "FireSmokeMixin",
+    "FireScorchMixin",
     "CameraPositionMixin",
     "CameraTransparencyMixin",
     "SkyDebugMixin",
