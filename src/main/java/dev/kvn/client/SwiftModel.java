@@ -65,7 +65,7 @@ final class SwiftModel extends EntityRenderer<Swift> {
             double x = 0.5 + rotor.x() * Swift.UNIT, z = 0.5 + rotor.z() * Swift.UNIT;
             pose.pushPose();
             pose.translate(x, 0, z);
-            pose.mulPose(Axis.YP.rotation(rotor.sign() * drone.rotorAngle(partial)));
+            pose.mulPose(Axis.YP.rotation(rotor.sign() * drone.rotorAngle(i, partial)));
             pose.translate(-x, 0, -z);
             renderer.renderQuadList(pose, vertices, parts.get(i + 1), ItemStack.EMPTY, light, OverlayTexture.NO_OVERLAY);
             pose.popPose();

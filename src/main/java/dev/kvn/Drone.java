@@ -45,8 +45,7 @@ public class Drone extends Entity {
     private Quaternionf previous = new Quaternionf(), current = new Quaternionf();
     private int powerChange, turn;
     private float pitchDelta, rollDelta;
-    private float yawRate, motorPower;
-    private static final EntityDataAccessor<Float> ROTOR = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Long> ROTOR = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Integer> BROKEN_ROTORS = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Boolean> NETTED = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Optional<BlockPos>> ANCHOR =
@@ -58,8 +57,6 @@ public class Drone extends Entity {
     private static final EntityDataAccessor<Integer> WINDING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     public static final int JAM_DEGREES = 720;
     private float cableYaw, cablePitch, cableRoll;
-    // Phase and interpolation step on the client, phase and motor power on the server.
-    private final float[] rotorState = new float[2];
     private int lastShotId, lastShotTick = -1;
     protected int lastInput;
     private Vec3 target;
@@ -89,9 +86,9 @@ public class Drone extends Entity {
         return pilot == player;
     }
 
-    // Mavic and fibre links never broadcast an interceptable video channel.
+    // Chuyka receives Swift's video while the X4 is installed, even before takeoff.
     public boolean analogVideo() {
-        return isAlive() && !netted() && this instanceof Hornet hornet && hornet.flightTicks() >= 0;
+        return this instanceof Swift && isAlive() && !netted() && signal();
     }
 
     int videoChannel() {
@@ -122,7 +119,6 @@ public class Drone extends Entity {
         resetInput();
         if (!resume) {
             entityData.set(POWER, lostControl() ? 0 : 50);
-            motorPower = power();
         }
         lastInput = tickCount;
     }
@@ -133,13 +129,13 @@ public class Drone extends Entity {
         if (damaged()) return;
         powerChange = Integer.signum(power);
         turn = Integer.signum(yaw);
-        pitchDelta += pitch;
-        rollDelta += roll;
+        pitchDelta = Mth.clamp(pitchDelta + pitch, -180, 180);
+        rollDelta = Mth.clamp(rollDelta + roll, -180, 180);
     }
 
     private void resetInput() {
         powerChange = turn = 0;
-        yawRate = 0;
+        sticks = null;
         pitchDelta = rollDelta = 0;
     }
 
@@ -180,12 +176,18 @@ public class Drone extends Entity {
 
     // Pairing a controller is allowed before wiring. Starting a live session requires the socket.
     boolean signal() {
-        return getType() != KvnMod.FLYING_DRONE.get() || port() != null;
+        return flight.battery > 0 && (getType() != KvnMod.FLYING_DRONE.get() || port() != null);
+    }
+
+    void loadCharge(ItemStack stack) {
+        double charge = StackData.read(stack).getDouble("Charge");
+        flight.battery = StackData.contains(stack, "Charge") && Double.isFinite(charge)
+                ? Mth.clamp(charge, 0., 1.) : 1;
     }
 
     boolean checkSignal(ServerPlayer player) {
         if (signal()) return true;
-        player.displayClientMessage(Component.translatable(this instanceof Swift
+        player.displayClientMessage(Component.translatable(flight.battery <= 0 ? "kvn.flight.depleted" : this instanceof Swift
                 ? "kvn.swift.no_battery" : "hint.kvn.fiber"), true);
         return false;
     }
@@ -222,6 +224,7 @@ public class Drone extends Entity {
             var port = port();
             if (port != null) port.release();
         }
+        flight.close();
         super.remove(reason);
     }
 
@@ -246,56 +249,38 @@ public class Drone extends Entity {
         return entityData.get(NETTED);
     }
 
-    private Vec3 netSpin = Vec3.ZERO;
-    private NetBody.Rest netRest;
-
     void catchInNet(Vec3 impact, Vec3 incoming) {
-        if (this instanceof Mavic m && !lostControl()) {
-            entityData.set(ROTATION, MavicCamera.body(m, getYRot(), 1));
-        }
         entityData.set(NETTED, true);
         resetInput();
-        motorPower = rotorState[1] = 0;
         entityData.set(POWER, 0);
         Vec3 arm = impact.subtract(new Airframe(this, 1).bounds().getCenter());
         Vec3 v = getDeltaMovement();
         var result = new double[6];
+        var q = entityData.get(ROTATION);
         FlightPhysics.catchNet(new double[]{
-                v.x, v.y, v.z, incoming.x, incoming.y, incoming.z, arm.x, arm.y, arm.z
+                v.x, v.y, v.z, incoming.x, incoming.y, incoming.z, arm.x, arm.y, arm.z,
+                this instanceof Mavic ? 1 : this instanceof Hornet ? 2 : this instanceof Swift ? 3 : 0,
+                this instanceof Swift s && s.payload().getItem() instanceof Swift.Pod pod ? pod.mass : 0,
+                this instanceof Mavic m ? m.layout() : -1,
+                q.x, q.y, q.z, q.w, flight.out[6], flight.out[7], flight.out[8]
         }, result);
-        netSpin = FlightPhysics.spin(result);
+        var spin = FlightPhysics.spin(result);
+        flight.out[6] = spin.x; flight.out[7] = spin.y; flight.out[8] = spin.z;
+        flight.restore = true;
         setDeltaMovement(FlightPhysics.velocity(result));
         hasImpulse = true;
     }
 
-    private void tumble(Vec3 velocity) {
-        if (netRest != null && velocity.lengthSqr() == 0 && netSpin.lengthSqr() == 0 && netRest.unchanged(this)) return;
-        var body = new NetBody(this, velocity, netSpin);
-        netRest = body.rest;
-        Vec3 travel = body.position.subtract(position());
-        entityData.set(ROTATION, body.rotation);
-        netSpin = body.spin;
-        horizontalCollision = body.horizontal;
-        verticalCollision = body.vertical;
-        setOnGround(body.grounded);
-        setPos(body.position);
-        payOut(travel);
-        setDeltaMovement(body.velocity);
-        checkInsideBlocks();
-        if (body.impact > .24) {
-            level().playSound(null, blockPosition(), SoundEvents.WOOL_FALL, SoundSource.NEUTRAL, 0.8f, 0.7f);
-        }
-    }
-
     private void windCable(double[] step) {
-        if (cableAnchor().isEmpty()) return;
-        cableYaw = (float) step[12];
-        cablePitch = (float) step[13];
-        cableRoll = (float) step[14];
-        entityData.set(WINDING, Mth.clamp((int) step[15], -JAM_DEGREES, JAM_DEGREES));
+        if (cableAnchor().isEmpty() || tangled() || netted()) return;
+        cableYaw -= (float) step[49];
+        cablePitch += (float) step[48];
+        cableRoll += (float) step[50];
+        float twist = Math.abs(cableYaw) > Math.abs(cablePitch) ? cableYaw : cablePitch;
+        if (Math.abs(cableRoll) > Math.abs(twist)) twist = cableRoll;
+        entityData.set(WINDING, Mth.clamp((int)(twist / 5) * 5, -JAM_DEGREES, JAM_DEGREES));
         if (tangled()) {
-            stall(cableRotor());
-            rotorState[1] = 0;
+            stall();
             level().playSound(null, blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE, SoundSource.NEUTRAL, 1, 0.55f);
         }
     }
@@ -338,48 +323,20 @@ public class Drone extends Entity {
 
     private void breakRotor(int index) {
         if (brokenRotor(index)) return;
-        // The Mavic gimbal can look straight down while the frame is level.
-        if (this instanceof Mavic m && damaged() && !lostControl()) {
-            entityData.set(ROTATION, MavicCamera.body(m, getYRot(), 1));
-        }
         entityData.set(BROKEN_ROTORS, entityData.get(BROKEN_ROTORS) | (1 << index));
-        if (lostControl()) stall(index);
+        if (lostControl()) stall();
     }
 
-    private void stall(int index) {
+    private void stall() {
         resetInput();
         entityData.set(POWER, 0);
-        if (onGround() || this instanceof Hornet) return;
-        var rotor = Airframe.rotor(this, index);
-        Vec3 side = OrientedBox.rotate(entityData.get(ROTATION), new Vec3(rotor.x(), 0, rotor.z()).normalize());
-        double kick = this instanceof Mavic ? 0.38 : 0.14;
-        setDeltaMovement(getDeltaMovement().add(side.x * kick, 0, side.z * kick));
+        // Failed rotors lose their own thrust in Rust. Remaining rotors coast down.
     }
 
-    protected Vec3 spinOut(Vec3 velocity) {
-        // Opposite corners balance the bank. Adjacent losses pull toward their common side.
-        int x = 0, z = 0, spin = 0;
-        for (int i = 0; i < 4; i++) {
-            if (!brokenRotor(i) && !(tangled() && i == cableRotor())) continue;
-            var rotor = Airframe.rotor(this, i);
-            x += rotor.x() > 0 ? 1 : -1;
-            z += rotor.z() > 0 ? 1 : -1;
-            spin += rotor.sign();
-        }
-        var q = entityData.get(ROTATION);
-        var step = new double[8];
-        FlightPhysics.damaged(new double[]{
-                velocity.x, velocity.y, velocity.z, q.x, q.y, q.z, q.w, getYRot(), yawRate,
-                x, z, spin, this instanceof Mavic ? 1 : 0, onGround() ? 1 : 0
-        }, step);
-        yawRate = (float) step[7];
-        setYRot(getYRot() + yawRate);
-        entityData.set(ROTATION, FlightPhysics.rotation(step));
-        return FlightPhysics.velocity(step);
-    }
+    public float rotorAngle(float partial) { return rotorAngle(0, partial); }
 
-    public float rotorAngle(float partial) {
-        return level().isClientSide ? rotorState[0] + rotorState[1] * partial : entityData.get(ROTOR);
+    public float rotorAngle(int index, float partial) {
+        return level().isClientSide ? phase[index] + rotorStep[index] * partial : (float) flight.out[38 + index];
     }
 
     public float noseAngle() {
@@ -415,110 +372,170 @@ public class Drone extends Entity {
         // Actual link failure, cable loss and other aircraft keep their own failsafes.
         holdingThrottle = valid && !pilot.isSpectator() && !damaged() && getType() == KvnMod.FLYING_DRONE.get();
         pilot = null;
-        if (holdingThrottle) resetInput();
-        else disconnect();
+        resetInput();
+        if (!holdingThrottle) disconnect();
     }
 
-    @Override
-    public void tick() {
+    protected final NativeFlight flight = new NativeFlight();
+    private FlightControl.Keys sticks;
+    private double[] tickGeometry;
+    private final float[] phase = new float[4], rotorStep = new float[4];
+    private int lastFrame = -100, predictionTick = -100;
+    private Quaternionf predictedRotation;
+    private Vec3 predictedPosition;
+
+    public double[] telemetry() { return flight.out; }
+
+    void controls(FlightControl.Keys packet) { sticks = packet; }
+
+    void receive(float[] frame) {
+        for (int i = 0; i < frame.length; i++) flight.out[i] = frame[i];
+        lastFrame = tickCount;
+    }
+
+    // One lookahead tick from the last authoritative pose. Never send a pose
+    // back to the server. Correction is blended in render space on client ticks.
+    public void predict(FlightControl.Keys keys) {
+        if (!level().isClientSide || tickCount - lastFrame > 4 || lostControl()
+                || flight.out[29] == 0 || this instanceof Hornet h && h.flightTicks() < 0) return;
+        Vec3 base = steps > 0 ? target : position();
+        var result = flight.predict(this, keys, entityData.get(ROTATION), base);
+        if (result == null) return;
+        predictedPosition = NativeFlight.vector(result, 31);
+        predictedRotation = NativeFlight.attitude(result);
+        predictionTick = tickCount;
+    }
+
+    private void updateClient() {
+        long packed = entityData.get(ROTOR);
+        for (int i = 0; i < 4; i++) {
+            float end = ((packed >>> (i * 16)) & 255) * Mth.TWO_PI / 256;
+            float rpm = ((packed >>> (i * 16 + 8)) & 255) * 80;
+            float start = phase[i] + rotorStep[i];
+            phase[i] = start % Mth.TWO_PI;
+            float estimate = rpm * Mth.TWO_PI / 1200;
+            rotorStep[i] = end - phase[i] + Mth.TWO_PI * Math.round((estimate - end + phase[i]) / Mth.TWO_PI);
+        }
+        previous = current;
+        boolean predicted = tickCount - predictionTick <= 1 && predictedRotation != null && !lostControl();
+        current = predicted ? new Quaternionf(current).slerp(predictedRotation, .72f) : entityData.get(ROTATION);
+        yRotO = getYRot() - Mth.wrapDegrees(getYRot() - lastYaw);
+        xRotO = lastPitch;
+        lastYaw = getYRot();
+        lastPitch = getXRot();
+        if (predicted) {
+            setPos(position().lerp(predictedPosition, position().distanceToSqr(predictedPosition) > 64 ? 1 : .65));
+            if (steps > 0) steps--;
+        } else if (steps > 0) {
+            setPos(position().lerp(target, 1f / steps--));
+        }
+    }
+
+    @Override public void tick() {
         super.tick();
         if (level().isClientSide) {
-            FlightPhysics.interpolateRotor(rotorState, entityData.get(ROTOR));
-            previous = current;
-            current = entityData.get(ROTATION);
-            yRotO = getYRot() - Mth.wrapDegrees(getYRot() - lastYaw);
-            xRotO = lastPitch;
-            lastYaw = getYRot();
-            lastPitch = getXRot();
-            if (steps > 0) {
-                float fraction = 1f / steps--;
-                setPos(position().lerp(target, fraction));
-            }
+            updateClient();
             return;
         }
-
         BlockPos anchor = cableAnchor().orElse(null);
         if (anchor != null && level().hasChunkAt(anchor) && port() == null) clearFiber();
         updatePilot();
         if (isRemoved()) return;
-        Vec3 velocity;
-        if (netted()) {
-            velocity = getDeltaMovement();
-        } else {
-            velocity = lostControl() ? spinOut(getDeltaMovement())
-                    : flightVelocity(getDeltaMovement(), pilot != null || holdingThrottle);
+        Vec3 velocity = getDeltaMovement();
+        if (!Double.isFinite(velocity.lengthSqr()) || velocity.lengthSqr() > 100) {
+            com.mojang.logging.LogUtils.getLogger().warn("Discarding invalid external velocity {} on {}", velocity, getUUID());
+            setDeltaMovement(Vec3.ZERO);
+            velocity = Vec3.ZERO;
         }
         int refresh = this instanceof Hornet ? 5 : 10;
         if (!(this instanceof Mavic) && (!onGround() || velocity.y > 0) && tickCount % refresh == 1) {
             DroneView.loadFlightPath(this, velocity);
         }
-        if (getY() + velocity.y > level().getMaxBuildHeight() - 1) {
-            velocity = velocity.with(Direction.Axis.Y, Math.min(0, velocity.y));
-        }
-        if (this instanceof Hornet) {
-            // Test only the space needed by this move. Waiting for terrain must not
-            // erase airspeed or allow the wings to cross an ungenerated chunk.
-            if (!DroneView.ready(this, velocity)) {
-                DroneView.loadFlightPath(this, velocity);
-                return;
-            }
-        } else if (!level().hasChunkAt(blockPosition().offset(Mth.floor(velocity.x * 3), 0, Mth.floor(velocity.z * 3)))) {
-            velocity = new Vec3(0, velocity.y, 0);
-        }
-        setDeltaMovement(velocity);
-        FlightPhysics.motor(rotorState, entityData.get(ROTOR), power(), this instanceof Mavic);
-        entityData.set(ROTOR, rotorState[0]);
-        if (netted()) {
-            tumble(velocity);
+        // Pause the simulation with its momentum intact at unloaded chunk boundaries.
+        if (!DroneView.ready(this, velocity)) {
+            DroneView.loadFlightPath(this, velocity);
             return;
         }
-        if (velocity.lengthSqr() == 0) return;
-        Airframe hull = new Airframe(this, 1);
-        Vec3 travel = hull.move(this, velocity);
-        boolean xHit = Math.abs(travel.x - velocity.x) > 1e-7;
-        boolean zHit = Math.abs(travel.z - velocity.z) > 1e-7;
-        horizontalCollision = xHit || zHit;
-        verticalCollision = Math.abs(travel.y - velocity.y) > 1e-7;
-        setOnGround(verticalCollision && velocity.y < 0);
-        setPos(position().add(travel));
+        if (this instanceof Hornet h && h.flightTicks() < 0 && !netted()) return;
+        boolean entityHits = this instanceof Hornet || !(this instanceof Mavic)
+                && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED;
+        var hull = flight.contacts.capture(this, velocity, position(), entityHits);
+        tickGeometry = flight.contacts.geometry();
+        Vec3 next;
+        try {
+            next = flightVelocity(velocity, pilot != null || holdingThrottle);
+        } finally {
+            tickGeometry = null;
+        }
+        var state = flight.out;
+        Vec3 position = NativeFlight.vector(state, 31);
+        Vec3 travel = position.subtract(position());
+        horizontalCollision = state[42] != 0;
+        verticalCollision = state[43] != 0;
+        setOnGround(state[44] != 0);
+        setPos(position);
+        setDeltaMovement(next);
         payOut(travel);
-        setDeltaMovement(xHit ? 0 : velocity.x, verticalCollision ? 0 : velocity.y, zHit ? 0 : velocity.z);
         checkInsideBlocks();
+        if (netted()) {
+            if (state[45] > 4.8) level().playSound(null, blockPosition(), SoundEvents.WOOL_FALL, SoundSource.NEUTRAL, .8f, .7f);
+            return;
+        }
+        for (int i = 0; i < 4; i++) if (((int) state[51] & (1 << i)) != 0) breakRotor(i);
+        if (pilot != null) FlightControl.instruments(pilot, this);
         afterMove(hull, travel, velocity);
     }
 
     protected double flightMass() { return 1.5; }
 
-    protected Vec3 flightVelocity(Vec3 velocity, boolean powered) {
-        if (!powered) {
-            if (onGround()) levelFrame();
-            return FlightPhysics.fall(velocity, onGround(), flightMass());
-        }
+    protected void command(double[] input, boolean powered, FlightControl.Keys keys) {
+        if (!powered || lostControl()) return;
+        input[15] = keys != null && keys.analog() ? (keys.throttleStick() + 1) * .5
+                : Mth.clamp(power() + powerChange, 0, 100) * .01;
+        input[16] += pitchDelta / 18.;
+        input[17] += turn;
+        input[18] += rollDelta / 18.;
+        pitchDelta = rollDelta = 0;
+    }
+
+    protected void afterFlight(double[] state) {
+        windCable(state);
+    }
+
+    protected final Vec3 flightVelocity(Vec3 velocity, boolean connected) {
         if (tickCount - lastInput > 6) resetInput();
-        Quaternionf q = entityData.get(ROTATION);
-        var step = new double[16];
-        FlightPhysics.fpv(new double[]{
-                velocity.x, velocity.y, velocity.z, q.x, q.y, q.z, q.w,
-                power(), powerChange, motorPower, yawRate, turn, pitchDelta, rollDelta,
-                cableYaw, cablePitch, cableRoll, flightMass()
-        }, step);
-        entityData.set(ROTATION, FlightPhysics.rotation(step));
-        entityData.set(POWER, (int) step[7]);
-        motorPower = (float) step[8];
-        yawRate = (float) step[9];
-        setYRot(getYRot() + yawRate);
-        pitchDelta = (float) step[10];
-        rollDelta = (float) step[11];
-        windCable(step);
-        // A newly jammed rotor applies its own impulse instead of this tick's thrust.
-        return tangled() ? FlightPhysics.fall(getDeltaMovement(), false, flightMass()) : FlightPhysics.velocity(step);
+        flight.prepare(this, velocity, entityData.get(ROTATION), connected && !lostControl(), sticks);
+        command(flight.in, connected, sticks);
+        if (lostControl()) flight.in[3] = 0;
+        if (!flight.tick(tickGeometry)) {
+            com.mojang.logging.LogUtils.getLogger().error("Invalid flight state for {}, disarming", getUUID());
+            flight.close();
+            java.util.Arrays.fill(flight.out, 0);
+            flight.out[31] = getX(); flight.out[32] = getY(); flight.out[33] = getZ();
+            resetInput();
+            entityData.set(POWER, 0);
+            if (!entityData.get(ROTATION).isFinite()) levelFrame();
+            return Vec3.ZERO;
+        }
+        double[] state = flight.out;
+        entityData.set(ROTATION, NativeFlight.attitude(state));
+        entityData.set(POWER, (int) Math.round(state[47]));
+        setYRot((float) state[10]);
+        if (!(this instanceof Mavic)) setXRot((float) state[9]);
+        long packed = 0;
+        for (int i = 0; i < 4; i++) {
+            long angle = Math.round(state[38 + i] * 256 / Mth.TWO_PI) & 255;
+            long rpm = Math.min(255, Math.round(state[12 + i] / 80));
+            packed |= (angle | rpm << 8) << (16 * i);
+        }
+        entityData.set(ROTOR, packed);
+        afterFlight(state);
+        return NativeFlight.vector(state, 0).scale(.05);
     }
 
     protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
-        // move() clips speed along the surface normal. Sliding along a wall is safe.
-        boolean hardImpact = horizontalCollision && (hardHit(velocity.x, travel.x) || hardHit(velocity.z, travel.z))
-                || verticalCollision && hardHit(velocity.y, travel.y);
-        if ((hardImpact || (velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED && hull.hitsEntity(this, travel)))
+        boolean hardImpact = flight.out[45] >= IMPACT_SPEED * 20;
+        if ((hardImpact || (hull != null && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED && hull.hitsEntity(this, travel)))
                 && level() instanceof ServerLevel server) {
             detonate(server, 0, position().add(0, 0.3, 0), null);
         }
@@ -529,10 +546,6 @@ public class Drone extends Entity {
         FlightControl.broadcast(server, new GrenadeBurst(point, Grenade.Kind.OFSP_25, java.util.List.of()));
         discard();
         server.explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.BLOCK);
-    }
-
-    private static boolean hardHit(double speed, double distance) {
-        return Math.abs(speed) >= IMPACT_SPEED && Math.abs(speed - distance) > 1e-6;
     }
 
     // Rotation-only packets reuse the current interpolation target in 1.21.1.
@@ -578,7 +591,9 @@ public class Drone extends Entity {
         }
         if (!player.getItemInHand(hand).isEmpty()) return InteractionResult.PASS;
         if (!level().isClientSide && canService(player)) {
-            player.setItemInHand(hand, getPickResult());
+            var packed = getPickResult();
+            if (flight.battery < 1) StackData.update(packed, tag -> tag.putDouble("Charge", flight.battery));
+            player.setItemInHand(hand, packed);
             var port = port();
             if (port != null) {
                 var cable = port.release();
@@ -593,7 +608,7 @@ public class Drone extends Entity {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(ROTATION, new Quaternionf());
         builder.define(POWER, 0);
-        builder.define(ROTOR, 0f);
+        builder.define(ROTOR, 0L);
         builder.define(BROKEN_ROTORS, 0);
         builder.define(NETTED, false);
         builder.define(ANCHOR, Optional.empty());
@@ -607,10 +622,22 @@ public class Drone extends Entity {
         levelFrame();
         entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
         entityData.set(NETTED, tag.getBoolean("Netted"));
-        if (netted() && tag.contains("NetQw")) {
+        flight.close();
+        flight.restore = true;
+        flight.battery = tag.contains("Charge") && Double.isFinite(tag.getDouble("Charge"))
+                ? Mth.clamp(tag.getDouble("Charge"), 0, 1) : 1;
+        if (tag.contains("NetQw")) {
             entityData.set(ROTATION, new Quaternionf(tag.getFloat("NetQx"), tag.getFloat("NetQy"),
                     tag.getFloat("NetQz"), tag.getFloat("NetQw")).normalize());
-            netSpin = new Vec3(tag.getDouble("SpinX"), tag.getDouble("SpinY"), tag.getDouble("SpinZ"));
+            if (!entityData.get(ROTATION).isFinite()) levelFrame();
+            for (int i = 0; i < 3; i++) {
+                double rate = tag.getDouble("Spin" + "XYZ".charAt(i)) * 20;
+                flight.out[6 + i] = Double.isFinite(rate) ? Mth.clamp(rate, -70, 70) : 0;
+            }
+            for (int i = 0; i < 4; i++) {
+                double rpm = tag.getDouble("FlightRPM" + i);
+                flight.out[12 + i] = Double.isFinite(rpm) ? Mth.clamp(rpm, 0, 20000) : 0;
+            }
         }
         // Old saves had a decorative anchor at takeoff, with no modem or spool.
         int meters = tag.getInt("FiberMeters");
@@ -632,17 +659,15 @@ public class Drone extends Entity {
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
-        if (netted()) {
-            tag.putBoolean("Netted", true);
-            Quaternionf q = entityData.get(ROTATION);
-            tag.putFloat("NetQx", q.x);
-            tag.putFloat("NetQy", q.y);
-            tag.putFloat("NetQz", q.z);
-            tag.putFloat("NetQw", q.w);
-            tag.putDouble("SpinX", netSpin.x);
-            tag.putDouble("SpinY", netSpin.y);
-            tag.putDouble("SpinZ", netSpin.z);
-        }
+        if (netted()) tag.putBoolean("Netted", true);
+        tag.putDouble("Charge", flight.battery);
+        Quaternionf q = entityData.get(ROTATION);
+        tag.putFloat("NetQx", q.x);
+        tag.putFloat("NetQy", q.y);
+        tag.putFloat("NetQz", q.z);
+        tag.putFloat("NetQw", q.w);
+        for (int i = 0; i < 3; i++) tag.putDouble("Spin" + "XYZ".charAt(i), flight.out[6 + i] / 20);
+        for (int i = 0; i < 4; i++) tag.putDouble("FlightRPM" + i, flight.out[12 + i]);
         if (entityData.get(BROKEN_ROTORS) != 0) tag.putInt("BrokenRotors", entityData.get(BROKEN_ROTORS));
         cableAnchor().ifPresent(pos -> {
             tag.putLong("FiberAnchor", pos.asLong());

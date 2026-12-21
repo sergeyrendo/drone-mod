@@ -59,6 +59,7 @@ public final class Handheld {
                 Drone drone = type.create(level);
                 if (drone == null) return InteractionResult.FAIL;
                 drone.place(player, base);
+                if (!(drone instanceof Swift)) drone.loadCharge(context.getItemInHand());
                 if (drone instanceof Swift swift && !swift.fits()) return InteractionResult.FAIL;
                 if (drone instanceof Mavic mavic) {
                     mavic.loadItem(context.getItemInHand());

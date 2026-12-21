@@ -95,9 +95,12 @@ pub unsafe fn with_doubles<T>(
     if data.is_null() {
         return None;
     }
-    let result = f(std::slice::from_raw_parts(data, len));
+    // Release the borrowed storage even when the solver unwinds.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        f(std::slice::from_raw_parts(data, len))
+    }));
     jni.ReleaseDoubleArrayElements.unwrap()(env, array, data, JNI_ABORT);
-    Some(result)
+    Some(result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
 }
 
 /// # Safety

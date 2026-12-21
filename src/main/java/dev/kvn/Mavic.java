@@ -25,8 +25,8 @@ import org.joml.Quaternionf;
 public final class Mavic extends Drone {
     public static final int RANGE = 5000;
     private static final EntityDataAccessor<Integer> LOAD = SynchedEntityData.defineId(Mavic.class, EntityDataSerializers.INT);
-    private static final EntityDataAccessor<Integer> LEAN = SynchedEntityData.defineId(Mavic.class, EntityDataSerializers.INT);
-    private static final int LEAN_TICKS = 80;
+    private static final EntityDataAccessor<Quaternionf> CAMERA = SynchedEntityData.defineId(Mavic.class, EntityDataSerializers.QUATERNION);
+    private Quaternionf previousCamera = new Quaternionf(), currentCamera = new Quaternionf();
     final Drum drum = new Drum();
     private boolean hovering;
     private int forward, right, lift, nextDrop;
@@ -47,19 +47,24 @@ public final class Mavic extends Drone {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(LOAD, -1); // -1 without drum, 0 with empty drum
-        builder.define(LEAN, 0);
+        builder.define(CAMERA, new Quaternionf());
     }
 
     @Override protected boolean lostControl() {
         return netted() || tangled() || Integer.bitCount(brokenRotors()) > 1;
     }
 
-    // Local X/Z point towards the failed motor. The camera can pan independently.
-    Vec3 lean() {
-        int ticks = entityData.get(LEAN);
-        if (ticks == 0 || brokenRotors() == 0 || lostControl()) return Vec3.ZERO;
-        var rotor = Airframe.rotor(this, Integer.numberOfTrailingZeros(brokenRotors()));
-        return new Vec3(rotor.x(), 0, rotor.z()).normalize().scale((double) ticks / LEAN_TICKS);
+    public Quaternionf cameraOrientation(float partial) {
+        return level().isClientSide ? new Quaternionf(previousCamera).slerp(currentCamera, partial)
+                : new Quaternionf(entityData.get(CAMERA));
+    }
+
+    @Override public void tick() {
+        super.tick();
+        if (level().isClientSide) {
+            previousCamera = currentCamera;
+            currentCamera = entityData.get(CAMERA);
+        }
     }
 
     public int load() {
@@ -169,7 +174,6 @@ public final class Mavic extends Drone {
             hovering = false;
             return;
         }
-        if (!damaged()) setDeltaMovement(Vec3.ZERO);
         hovering = level().noCollision(this, getBoundingBox().move(0, -0.01, 0));
         entityData.set(POWER, hovering ? 48 : 0);
     }
@@ -216,46 +220,33 @@ public final class Mavic extends Drone {
             cameraReady = true;
         }
         targetYaw = Mth.wrapDegrees(targetYaw + Mth.clamp(yaw, -90, 90));
-        targetPitch = Mth.clamp(targetPitch - pitch, -30, 90);
+        targetPitch = Mth.clamp(targetPitch - pitch, -35, 90);
     }
 
-    @Override
-    protected Vec3 flightVelocity(Vec3 velocity, boolean powered) {
-        if (powered && tickCount - lastInput > 5) forward = right = lift = 0;
-        if (brokenRotors() != 0) {
-            boolean resting = onGround() && lift <= 0;
-            entityData.set(LEAN, Mth.clamp(entityData.get(LEAN) + (resting ? -4 : 1), 0, LEAN_TICKS));
-            if (resting && !powered) {
-                hovering = false;
-                entityData.set(POWER, 0);
-            }
-        }
-        Vec3 lean = lean();
-        var step = new double[8];
-        FlightPhysics.mavic(new double[]{
-                velocity.x, velocity.y, velocity.z, forward, right, lift, load() > 0 ? 1 : 0,
-                powered ? 1 : 0, hovering ? 1 : 0, cameraReady ? 1 : 0,
-                getYRot(), getXRot(), targetYaw, targetPitch, cameraYaw, lean.x, lean.z
-        }, step);
-        if (cameraReady) {
-            setYRot((float) step[3]);
-            setXRot((float) step[4]);
-            targetYaw = (float) step[5];
-            cameraYaw = (float) step[6];
-            var camera = new Quaternionf().rotationY(-getYRot() * Mth.DEG_TO_RAD);
-            // The gimbal compensates most of the bank but the pilot still sees a slight tilt.
-            if (lean != Vec3.ZERO) MavicCamera.tilt(camera, lean, 5);
-            entityData.set(ROTATION, camera.rotateY((getYRot() - cameraYaw) * Mth.DEG_TO_RAD)
-                    .rotateX(getXRot() * Mth.DEG_TO_RAD));
-        }
-        if (powered) entityData.set(POWER, (int) step[7]);
-        return FlightPhysics.velocity(step);
+    @Override protected void command(double[] input, boolean powered, FlightControl.Keys keys) {
+        if (!powered || tickCount - lastInput > 5) forward = right = lift = 0;
+        input[3] = powered || hovering ? 1 : 0;
+        if (!powered) input[2] = 4;
+        input[16] += forward;
+        input[18] += right;
+        input[19] = keys != null && keys.analog() ? keys.throttleStick() : lift;
+        if (!cameraReady) look(0, 0);
+        if (!powered && !hovering) targetYaw = getYRot() + Mth.clamp(Mth.wrapDegrees(targetYaw - getYRot()), -27, 27);
+        input[23] = targetYaw;
     }
 
-    @Override
-    protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
-        // The camera platform can land and take off again.
-        if (verticalCollision) setDeltaMovement(getDeltaMovement().multiply(1, 0, 1));
+    @Override protected void afterFlight(double[] state) {
+        if (lostControl() || flight.battery <= 0) hovering = false;
+        targetYaw = (float) state[60];
+        cameraYaw += Mth.clamp(Mth.wrapDegrees(targetYaw - cameraYaw), -9, 9);
+        cameraYaw = getYRot() + Mth.clamp(Mth.wrapDegrees(cameraYaw - getYRot()), -27, 27);
+        setXRot(getXRot() + Mth.clamp(targetPitch - getXRot(), -5, 5));
+        entityData.set(CAMERA, flight.battery <= 0 ? new Quaternionf(entityData.get(ROTATION))
+                : MavicCamera.stabilize(entityData.get(ROTATION), cameraYaw, getXRot()));
+    }
+
+    @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
+        // A landing uses the Rust contact impulse and does not detonate the cargo.
     }
 
     @Override
@@ -275,7 +266,6 @@ public final class Mavic extends Drone {
     protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         if (tag.contains("Load") && tag.getInt("Load") >= 0) drum.read(tag, registryAccess());
-        entityData.set(LEAN, Mth.clamp(tag.getInt("MavicLean"), 0, LEAN_TICKS));
         hovering = !lostControl() && tag.getBoolean("Hovering");
         if (hovering) entityData.set(POWER, 48);
     }
@@ -284,7 +274,6 @@ public final class Mavic extends Drone {
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         if (load() >= 0) drum.write(tag, registryAccess());
-        if (entityData.get(LEAN) > 0) tag.putInt("MavicLean", entityData.get(LEAN));
         tag.putBoolean("Hovering", !lostControl() && (hovering || power() > 0 && !onGround()));
     }
 }

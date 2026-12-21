@@ -21,6 +21,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 public final class FlightControl {
+    private static final Type<Instruments> INSTRUMENTS = payload("instruments");
     private static final Type<Keys> KEYS = payload("keys");
     private static final Type<Crew> CREW = payload("crew");
     private static final Type<Window> WINDOW = payload("window");
@@ -109,25 +110,49 @@ public final class FlightControl {
         });
     }
 
-    public record Keys(boolean toggle, boolean channel, int power, int yaw, float pitch, float roll, int lift, boolean drop)
+    public record Keys(boolean toggle, boolean channel, int power, int yaw, float pitch, float roll, int lift, boolean drop,
+                       int mode, float throttleStick, float yawStick, float pitchStick, float rollStick,
+                       float deadzone, float expo, float ratePitch, float rateYaw, float rateRoll)
             implements CustomPacketPayload {
         @Override public Type<Keys> type() { return KEYS; }
 
-        private Keys(FriendlyByteBuf b) {
-            this(b.readBoolean(), b.readBoolean(), b.readByte(), b.readByte(), b.readFloat(), b.readFloat(), b.readByte(), b.readBoolean());
+        public Keys(boolean toggle, boolean channel, int power, int yaw, float pitch, float roll, int lift, boolean drop) {
+            this(toggle, channel, power, yaw, pitch, roll, lift, drop, 0, -2, 0, 0, 0, 0, 0, 1, 1, 1);
         }
 
-        private void write(FriendlyByteBuf b) {
+        boolean analog() { return throttleStick >= -1; }
+
+        private boolean valid() {
+            return Math.abs(power) <= 1 && Math.abs(yaw) <= 1 && Math.abs(lift) <= 1
+                    && Math.abs(pitch) <= 720 && Math.abs(roll) <= 720 && mode >= 0 && mode <= 5
+                    && (throttleStick == -2 || Math.abs(throttleStick) <= 1)
+                    && Math.abs(yawStick) <= 1 && Math.abs(pitchStick) <= 1 && Math.abs(rollStick) <= 1
+                    && deadzone >= 0 && deadzone <= .4f && expo >= 0 && expo <= .95f
+                    && ratePitch >= .1f && ratePitch <= 2 && rateYaw >= .1f && rateYaw <= 2
+                    && rateRoll >= .1f && rateRoll <= 2;
+        }
+
+        private static float axis(FriendlyByteBuf b) { return b.readShort() / 10000f; }
+        private void axis(FriendlyByteBuf b, float value) { b.writeShort(Math.round(value * 10000)); }
+
+        Keys(FriendlyByteBuf b) {
+            this(b.readBoolean(), b.readBoolean(), b.readByte(), b.readByte(), b.readFloat(), b.readFloat(), b.readByte(), b.readBoolean(),
+                    b.readByte(), axis(b), axis(b), axis(b), axis(b), axis(b), axis(b), axis(b), axis(b), axis(b));
+        }
+
+        void write(FriendlyByteBuf b) {
             b.writeBoolean(toggle).writeBoolean(channel).writeByte(power).writeByte(yaw)
-                    .writeFloat(pitch).writeFloat(roll).writeByte(lift).writeBoolean(drop);
+                    .writeFloat(pitch).writeFloat(roll).writeByte(lift).writeBoolean(drop).writeByte(mode);
+            axis(b, throttleStick); axis(b, yawStick); axis(b, pitchStick); axis(b, rollStick);
+            axis(b, deadzone); axis(b, expo); axis(b, ratePitch); axis(b, rateYaw); axis(b, rateRoll);
         }
 
         public void send() {
             PacketDistributor.sendToServer(this);
         }
 
-        private void handle(ServerPlayer player) {
-            if (player == null || !player.isAlive() || player.isSpectator()) return;
+        void handle(ServerPlayer player) {
+            if (!valid() || player == null || !player.isAlive() || player.isSpectator()) return;
             ItemStack stack = VideoDevice.controls(player);
             ItemStack goggles = player.getItemBySlot(EquipmentSlot.HEAD);
             if (previewHand(stack, goggles)) {
@@ -141,6 +166,7 @@ public final class FlightControl {
             ServerLevel level = player.serverLevel();
             if (!toggle) {
                 Drone drone = find(level, stack);
+                if (drone != null && drone.controlledBy(player)) drone.controls(this);
                 if (drone instanceof Mavic craft) craft.input(player, this);
                 else if (drone != null) drone.steer(player, power, yaw, pitch, roll);
                 return;
@@ -286,8 +312,38 @@ public final class FlightControl {
 
     public static void chipa(Chipa.Action action) { PacketDistributor.sendToServer(action); }
 
+    // Only the active pilot needs full precision rates and motor feedback.
+    // Other observers use tracked body rotation and packed rotor phases.
+    private record Instruments(int id, float[] values) implements CustomPacketPayload {
+        @Override public Type<Instruments> type() { return INSTRUMENTS; }
+
+        private void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            for (float value : values) buf.writeFloat(value);
+        }
+
+        private static Instruments read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            float[] values = new float[33];
+            for (int i = 0; i < values.length; i++) values[i] = buf.readFloat();
+            return new Instruments(id, values);
+        }
+    }
+
+    static void instruments(ServerPlayer pilot, Drone drone) {
+        if (pilot.connection == null) return;
+        float[] values = new float[33];
+        for (int i = 0; i < 31; i++) values[i] = (float)drone.telemetry()[i];
+        values[31] = (float)drone.telemetry()[60];
+        values[32] = (float)drone.telemetry()[61];
+        PacketDistributor.sendToPlayer(pilot, new Instruments(drone.getId(), values));
+    }
+
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("21");
+        var registrar = event.registrar("22");
+        registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
+            if (ctx.player().level().getEntity(packet.id()) instanceof Drone drone) drone.receive(packet.values());
+        });
         registrar.playToServer(KEYS, StreamCodec.ofMember(Keys::write, Keys::new),
                 (keys, ctx) -> keys.handle((ServerPlayer) ctx.player()));
         registrar.playToServer(CREW, StreamCodec.of(

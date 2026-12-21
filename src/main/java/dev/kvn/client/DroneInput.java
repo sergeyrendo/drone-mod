@@ -14,7 +14,9 @@ import dev.kvn.Swift;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWGamepadState;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -27,6 +29,8 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -35,15 +39,45 @@ import net.neoforged.fml.common.EventBusSubscriber;
 public final class DroneInput {
     private static boolean pressed;
     private static DroneInput active;
+    private static PilotSettings preferences;
 
-    private final Drone drone;
+    private Drone drone;
+    private final int droneId;
+    private final boolean pilot, mavic, hornet;
     private final float pilotYaw, pilotPitch;
     private static final int PITCH = 0, ROLL = 1, CURSOR_X = 2, CURSOR_Y = 3;
     private final float[] look = new float[4];
+    private final float[] sticks = new float[4];
+    private final GLFWGamepadState pad = GLFWGamepadState.create();
+    private boolean debug, analog;
+    private int mode;
     private boolean drop, attackHeld;
     private boolean thermal;
     private float zoom = 1;
-    static final KeyMapping THERMAL = new KeyMapping("key.kvn.thermal", GLFW.GLFW_KEY_V, "key.categories.kvn");
+    static final KeyMapping THERMAL = key("thermal", GLFW.GLFW_KEY_V);
+    static final KeyMapping MODE = key("mode", GLFW.GLFW_KEY_F6);
+    static final KeyMapping TELEMETRY = key("telemetry", GLFW.GLFW_KEY_F7);
+    private static final KeyMapping FORWARD = key("forward", GLFW.GLFW_KEY_UP);
+    private static final KeyMapping BACK = key("back", GLFW.GLFW_KEY_DOWN);
+    private static final KeyMapping RIGHT = key("right", GLFW.GLFW_KEY_RIGHT);
+    private static final KeyMapping LEFT = key("left", GLFW.GLFW_KEY_LEFT);
+
+    private static KeyMapping key(String action, int code) {
+        return new KeyMapping("key.kvn." + action, code, "key.categories.kvn");
+    }
+
+    static void registerKeys(RegisterKeyMappingsEvent event) {
+        for (var key : new KeyMapping[]{THERMAL, MODE, TELEMETRY, FORWARD, BACK, RIGHT, LEFT}) event.register(key);
+    }
+
+    static PilotSettings settings() {
+        if (preferences == null) preferences = PilotSettings.load();
+        return preferences;
+    }
+
+    static float stick(int axis, float fallback) {
+        return active != null && active.analog ? active.sticks[axis] : fallback;
+    }
 
     static boolean thermal() {
         return active != null && active.thermal;
@@ -56,7 +90,7 @@ public final class DroneInput {
     static float cursorX() { return active == null ? 0 : active.look[CURSOR_X]; }
     static float cursorY() { return active == null ? 0 : active.look[CURSOR_Y]; }
 
-    private boolean optics() { return drone instanceof Mavic || drone instanceof Hornet; }
+    private boolean optics() { return mavic || hornet; }
 
     @SubscribeEvent
     public static void wheel(InputEvent.MouseScrollingEvent event) {
@@ -70,8 +104,14 @@ public final class DroneInput {
         active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDeltaY() * 0.5f, 1, 8);
     }
 
-    private DroneInput(LocalPlayer player, Drone drone) {
+    private DroneInput(LocalPlayer player, Drone drone, int id, boolean pilot) {
         this.drone = drone;
+        this.droneId = id;
+        this.pilot = pilot;
+        var radio = VideoDevice.controls(player);
+        mavic = drone instanceof Mavic || drone == null && radio.is(KvnMod.RC_PRO.get());
+        hornet = drone instanceof Hornet || drone == null && radio.is(KvnMod.LAPTOP.get());
+        mode = mavic ? 4 : 0;
         pilotYaw = player.getYRot();
         pilotPitch = Mth.clamp(player.getXRot(), -75, 75);
     }
@@ -120,7 +160,7 @@ public final class DroneInput {
         if (!event.isUseItem() && !FlightControl.powered(preview ? goggles : hand)) return;
         event.setSwingHand(false);
         event.setCanceled(true);
-        if (event.isAttack() && active != null && active.optics() && active.live(mc) && !active.attackHeld) {
+        if (event.isAttack() && active != null && active.drone != null && active.optics() && active.live(mc) && !active.attackHeld) {
             active.attackHeld = true;
             if (active.drone instanceof Hornet craft) HornetHud.click(craft);
             else active.drop = true;
@@ -150,11 +190,15 @@ public final class DroneInput {
             active = null;
             return;
         }
-        if (active == null || active.drone != drone) {
-            active = new DroneInput(player, drone);
-        } else if (active.live(mc)) {
-            NativeClient.routeLook(active.look, player.getYRot() - active.pilotYaw, player.getXRot() - active.pilotPitch,
-                    active.zoom, drone instanceof Hornet);
+        int id = drone != null ? drone.getId() : StackData.read(VideoDevice.controls(player)).getInt("DroneId");
+        if (active == null || active.droneId != id || active.pilot != radioLink) {
+            active = new DroneInput(player, drone, id, radioLink);
+        } else {
+            active.drone = drone;
+            if (active.live(mc)) {
+                NativeClient.routeLook(active.look, player.getYRot() - active.pilotYaw, player.getXRot() - active.pilotPitch,
+                        active.zoom, active.hornet);
+            }
         }
         player.setYRot(active.pilotYaw);
         player.yRotO = active.pilotYaw;
@@ -163,7 +207,7 @@ public final class DroneInput {
     }
 
     private boolean live(Minecraft mc) {
-        return mc.screen == null && mc.player != null && (optics() || (StackData.has(mc.player.getMainHandItem())
+        return mc.screen == null && mc.isWindowActive() && mc.player != null && (optics() || (StackData.has(mc.player.getMainHandItem())
                 && StackData.read(mc.player.getMainHandItem()).getInt("Screen") == 0));
     }
 
@@ -186,17 +230,53 @@ public final class DroneInput {
         while (THERMAL.consumeClick()) {
             if (active != null && active.optics() && active.live(mc)) active.thermal = !active.thermal;
         }
+        while (TELEMETRY.consumeClick()) {
+            if (active != null && active.pilot && active.live(mc)) active.debug = !active.debug;
+        }
+        while (MODE.consumeClick()) {
+            if (active != null && active.pilot && !active.hornet && active.live(mc)) {
+                active.mode = active.mavic ? 3 + (active.mode - 2) % 3 : (active.mode + 1) % 3;
+                mc.player.displayClientMessage(Component.literal(FlightHud.mode(active.mode)), true);
+            }
+        }
         if (active == null || mc.isPaused()) return;
+        active.sendControls(mc);
+    }
+
+    private void sendControls(Minecraft mc) {
         var keys = mc.options;
-        if (!keys.keyAttack.isDown()) active.attackHeld = false;
-        boolean live = active.live(mc);
-        new FlightControl.Keys(false, false,
+        if (!keys.keyAttack.isDown()) attackHeld = false;
+        boolean live = live(mc);
+        var tuning = settings();
+        analog = live && pilot && tuning.poll(pad, sticks);
+        int forward = live ? axis(FORWARD.isDown(), BACK.isDown()) : 0;
+        int right = live ? axis(RIGHT.isDown(), LEFT.isDown()) : 0;
+        float yaw = analog ? sticks[1] : 0;
+        float pitch = analog ? sticks[2] : 0;
+        float roll = analog ? sticks[3] : 0;
+        if (mavic) {
+            if (right != 0) yaw = right;
+        } else if (!hornet) {
+            if (forward != 0) pitch = forward;
+            if (right != 0) roll = right;
+        }
+        var sample = new FlightControl.Keys(false, false,
                 live ? axis(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0,
                 live ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0,
-                live ? active.look[PITCH] : 0, live ? active.look[ROLL] : 0,
-                live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && active.drop).send();
-        active.drop = false;
-        active.look[PITCH] = active.look[ROLL] = 0;
+                hornet ? forward : live ? look[PITCH] : 0, hornet ? right : live ? look[ROLL] : 0,
+                live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && drop,
+                mode, analog ? sticks[0] : -2, yaw, pitch, roll, tuning.deadzone, tuning.expo,
+                tuning.ratePitch, tuning.rateYaw, tuning.rateRoll);
+        if (pilot && drone != null) drone.predict(sample);
+        sample.send();
+        drop = false;
+        look[PITCH] = look[ROLL] = 0;
+    }
+
+    @SubscribeEvent
+    public static void instruments(RenderGuiEvent.Post event) {
+        if (active != null && active.debug && active.drone != null && active.live(Minecraft.getInstance()))
+            FlightHud.draw(event.getGuiGraphics(), active.drone, active.analog);
     }
 
     private static int axis(boolean positive, boolean negative) {

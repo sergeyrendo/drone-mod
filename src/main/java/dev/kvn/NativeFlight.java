@@ -1,0 +1,132 @@
+package dev.kvn;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
+
+/** Reusable transfer buffers for a single aircraft on one logical side.
+ * JNI uses SI units and xyzw quaternions. Only Minecraft uses blocks/tick. */
+final class NativeFlight implements AutoCloseable {
+    static { NativeLoader.load(); }
+    private static final Cleaner CLEANER = Cleaner.create();
+    private static final double[] EMPTY = {};
+    private static final int HZ = switch (Integer.getInteger("kvn.flight.hz", 200)) {
+        case 100,400,500,1000 -> Integer.getInteger("kvn.flight.hz");
+        default -> 200;
+    };
+    private static final double WIND = wind();
+    private static double wind() {
+        try {
+            double speed = Double.parseDouble(System.getProperty("kvn.flight.wind", "2.2"));
+            if (Double.isFinite(speed)) return Mth.clamp(speed, 0, 25);
+        } catch (NumberFormatException ignored) {}
+        return 2.2;
+    }
+    private long id;
+    private Cleaner.Cleanable cleanup;
+    final FlightContacts contacts = new FlightContacts();
+    final double[] in = new double[48], out = new double[64];
+    private final double[] prediction = new double[64];
+    double battery = 1;
+    boolean restore;
+    static native long create();
+    static native void release(long id);
+    static native boolean advance(long id, double[] input, double[] geometry, double[] output);
+
+    @Override public void close() {
+        if (cleanup != null) {
+            cleanup.clean();
+            cleanup = null;
+            id = 0;
+        }
+    }
+
+    private boolean run(double[] geometry, double[] dest) {
+        if (id == 0) {
+            long handle = create();
+            if (handle == 0) throw new IllegalStateException("Cannot allocate KVN flight state");
+            id = handle;
+            cleanup = CLEANER.register(this, () -> release(handle));
+        }
+        try {
+            return advance(id, in, geometry, dest);
+        } finally {
+            Reference.reachabilityFence(this);
+        }
+    }
+
+    void prepare(Drone d, Vec3 velocity, Quaternionf q, boolean powered, FlightControl.Keys keys) {
+        in[0] = d instanceof Mavic ? 1 : d instanceof Hornet ? 2 : d instanceof Swift ? 3 : 0;
+        in[1] = HZ;
+        in[2] = keys == null ? 0 : keys.mode();
+        in[3] = powered ? 1 : 0;
+        in[4] = d.level().getGameTime() * .05;
+        in[5] = d.getX(); in[6] = d.getY(); in[7] = d.getZ();
+        in[8] = velocity.x * 20; in[9] = velocity.y * 20; in[10] = velocity.z * 20;
+        in[11] = q.x; in[12] = q.y; in[13] = q.z; in[14] = q.w;
+        in[15] = d.power() * .01;
+        in[16] = keys == null ? 0 : keys.pitchStick();
+        in[17] = keys == null ? 0 : keys.yawStick();
+        in[18] = keys == null ? 0 : keys.rollStick();
+        in[19] = 0;
+        in[20] = d.brokenRotors() | (d.tangled() ? 1 << d.cableRotor() : 0);
+        in[21] = d instanceof Swift s && s.payload().getItem() instanceof Swift.Pod pod ? pod.mass : 0;
+        in[22] = d instanceof Mavic m ? m.layout() : -1;
+        in[23] = d.getYRot();
+        in[24] = d instanceof Hornet h ? h.flightTicks() : 0;
+        Vec3 point = d instanceof Hornet h ? h.waypoint() : null;
+        in[25] = point == null ? 0 : 1;
+        if (point != null) {
+            in[26] = point.x - d.getX();
+            in[27] = point.y - d.getY() - Hornet.PIVOT;
+            in[28] = point.z - d.getZ();
+        }
+        in[29] = d.onGround() ? 1 : 0;
+        in[30] = WIND;
+        in[31] = keys != null && keys.analog() ? keys.deadzone() : 0;
+        in[32] = keys == null ? 0 : keys.expo();
+        in[33] = keys == null ? 1 : keys.ratePitch();
+        in[34] = keys == null ? 1 : keys.rateYaw();
+        in[35] = keys == null ? 1 : keys.rateRoll();
+        in[36] = battery;
+        System.arraycopy(out, 6, in, 37, 3);
+        in[40] = restore ? 1 : 0;
+        in[41] = d.level().getRainLevel(1) + d.level().getThunderLevel(1);
+        System.arraycopy(out, 12, in, 42, 4);
+        in[46] = d.netted() ? 1 : 0;
+    }
+
+    boolean tick(double[] geometry) {
+        if (!run(geometry == null ? EMPTY : geometry, out)) return false;
+        restore = false;
+        battery = out[27];
+        return true;
+    }
+
+    double[] predict(Drone d, FlightControl.Keys k, Quaternionf q, Vec3 pos) {
+        prepare(d, vector(out, 0).scale(.05), q, true, k);
+        in[5] = pos.x; in[6] = pos.y; in[7] = pos.z;
+        in[40] = 1;
+        in[36] = out[27];
+        in[1] = out[29];
+        in[30] = out[32];
+        if (d instanceof Mavic) {
+            in[16] += k.power(); in[18] += k.yaw();
+            in[19] = k.analog() ? k.throttleStick() : k.lift();
+            in[23] = out[31] + Mth.clamp(k.roll(), -90, 90);
+        } else {
+            in[15] = k.analog() ? (k.throttleStick() + 1) * .5 : in[15] + k.power() * (d instanceof Hornet ? .02 : .01);
+            double scale = d instanceof Hornet ? 1 : 1. / 18.;
+            in[16] += k.pitch() * scale; in[17] += k.yaw(); in[18] += k.roll() * scale;
+        }
+        contacts.capture(d, vector(out, 0).scale(.05), pos, false);
+        return run(contacts.geometry(), prediction) ? prediction : null;
+    }
+
+    static Vec3 vector(double[] a, int i) { return new Vec3(a[i], a[i + 1], a[i + 2]); }
+    static Quaternionf attitude(double[] a) {
+        return new Quaternionf((float)a[34], (float)a[35], (float)a[36], (float)a[37]).normalize();
+    }
+}

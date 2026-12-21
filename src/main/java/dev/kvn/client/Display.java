@@ -163,7 +163,7 @@ public final class Display {
         float mount(Drone drone, float partial, float zoom) {
             // Only the FPV model should be visible in its own camera.
             setup(drone.level(), drone, !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
-            var attitude = drone.orientation(partial);
+            var attitude = drone instanceof Mavic mavic ? mavic.cameraOrientation(partial) : drone.orientation(partial);
             // Coordinates relative to the OBJ pivot (0.5, 0.5, 0.5), as in Grip.Aircraft.
             if (drone instanceof Hornet hornet) {
                 setPosition(hornet.lens(partial));
@@ -177,11 +177,23 @@ public final class Display {
                 Vector3f offset = attitude.transform(new Vector3f(0.04f, 0.32f, 0.72f)).mul(Drone.SCALE);
                 setPosition(drone.getPosition(partial).add(offset.x, 0.5 * Drone.SCALE + offset.y, offset.z));
             }
+            float fov = 0;
+            if (zoom == 0) {
+                var settings = DroneInput.settings();
+                boolean swift = drone instanceof Swift;
+                // Rotate only the optical axis. Keep the mounting point fixed to the frame.
+                attitude = new org.joml.Quaternionf(attitude).rotateX(-(swift ? settings.swiftTilt : settings.kvnTilt));
+                fov = swift ? settings.swiftFov : settings.kvnFov;
+            }
             NativeClient.lens(attitude.x, attitude.y, attitude.z, attitude.w, zoom, angles);
-            // Use the full NeoForge rotation so the look, left and up vectors agree
-            // with the view matrix even while the aircraft is banked.
+            // Preserve NeoForge's angle getters. Keep the view and culling axes
+            // quaternion-based through vertical flight, including full flips.
             setRotation(angles[0], angles[1], angles[2]);
-            return angles[3];
+            rotation().set(attitude).rotateY((float) Math.PI).normalize();
+            getLookVector().set(0, 0, -1).rotate(rotation());
+            getUpVector().set(0, 1, 0).rotate(rotation());
+            getLeftVector().set(-1, 0, 0).rotate(rotation());
+            return zoom == 0 ? fov : angles[3];
         }
     }
 

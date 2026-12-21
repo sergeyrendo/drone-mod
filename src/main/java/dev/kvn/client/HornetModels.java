@@ -75,7 +75,7 @@ public final class HornetModels {
             part(model, BODY, pose, buffers, light);
             if (entity.netted()) ChipaModel.wrap(pose, buffers, light, 1.53f, 0.41f, 1.47f);
             if (!entity.brokenRotor(0)) {
-                pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(partial)));
+                pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(0, partial)));
                 part(model, PROP, pose, buffers, light);
             }
             pose.popPose();

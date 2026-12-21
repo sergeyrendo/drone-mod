@@ -20,7 +20,14 @@ sourceSets {
 neoForge {
     version = project.neo_version
     runs {
-        client { client() }
+        client {
+            client()
+            if (project.hasProperty('flightBench')) {
+                gameDirectory = file('build/flightClient')
+                systemProperty 'kvn.flight.benchmark', 'true'
+                programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
+            }
+        }
         server {
             server()
             programArgument '--nogui'
@@ -48,6 +55,31 @@ neoForge {
     }
 }
 
+if (project.hasProperty('flightBench')) {
+    // Use only the level metadata from GameTest. All terrain, player data and
+    // settings belong to a separate disposable development instance.
+    def setupFlightBench = tasks.register('setupFlightBench') {
+        doLast {
+            def source = file('build/gameTestServer/world/level.dat')
+            if (!source.exists()) throw new GradleException('Run runGameTestServer first')
+            def dir = file('build/flightClient')
+            def save = new File(dir, 'saves/FlightBench')
+            save.mkdirs()
+            if (!new File(save, 'level.dat').exists()) copy { from source; into save }
+            new File(dir, 'options.txt').text = '''version:3955
+onboardAccessibility:false
+enableVsync:false
+maxFps:260
+renderDistance:6
+simulationDistance:5
+pauseOnLostFocus:false
+soundCategory_master:0.0
+'''
+        }
+    }
+    tasks.named('runClient') { dependsOn setupFlightBench }
+}
+
 repositories {
     exclusiveContent {
         forRepository { maven { url = 'https://www.cursemaven.com' } }
@@ -71,8 +103,8 @@ dependencies {
 
 def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
 def os = osName.startsWith('windows') ? 'windows' : osName.startsWith('mac') ? 'macos' : 'linux'
-def arch = System.getProperty('os.arch').replace('amd64', 'x86_64').replace('arm64', 'aarch64')
-def platform = "${os}-${arch}"
+def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT).replace('amd64', 'x86_64').replace('arm64', 'aarch64')
+def platform = "${os}-${arch}".toString()
 def library = System.mapLibraryName('kvn_native')
 def cargoTarget = layout.buildDirectory.dir('cargo')
 def nativeLibrary = cargoTarget.map { it.file("release/${library}") }
@@ -81,8 +113,11 @@ def cargoTask = { String taskName, String operation, String... flags ->
     tasks.register(taskName, Exec) {
         workingDir 'native'
         commandLine 'cargo', operation, '--locked', '--target-dir', cargoTarget.get().asFile, *flags
-        inputs.files(fileTree('native') { include 'src/**/*.rs', 'Cargo.toml', 'Cargo.lock' })
+        inputs.files(fileTree('native') {
+            include 'src/**', 'profiles/**', 'tests/**', 'build.rs', 'Cargo.toml', 'Cargo.lock'
+        })
         inputs.property 'platform', platform
+        inputs.property 'rustFlags', providers.environmentVariable('RUSTFLAGS').orElse('')
     }
 }
 def cargoBuild = cargoTask('cargoBuild', 'build', '--release')
@@ -98,7 +133,29 @@ tasks.named('processResources', ProcessResources) {
     inputs.properties metadata
     filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) { expand metadata }
 }
-tasks.named('jar') { archiveClassifier = platform }
+
+// Keep development runs host-only. A universal release must contain every other
+// target too, including when a CI job failed to supply an expected artifact.
+def universal = providers.gradleProperty('universal').isPresent()
+def nativePlatforms = [
+        'windows-x86_64': 'kvn_native.dll',
+        'linux-x86_64': 'libkvn_native.so',
+        'linux-aarch64': 'libkvn_native.so',
+        'macos-x86_64': 'libkvn_native.dylib',
+        'macos-aarch64': 'libkvn_native.dylib'
+]
+tasks.named('jar', Jar) {
+    archiveClassifier = universal ? 'universal' : platform
+    if (universal) {
+        nativePlatforms.each { target, filename ->
+            if (target != platform) {
+                def binary = layout.buildDirectory.file("extra-natives/${target}/${filename}")
+                inputs.file(binary)
+                from(binary) { into "natives/${target}" }
+            }
+        }
+    }
+}
 
 // Keep third-party mods as separate jars for a local client installation.
 tasks.register('prepareMods', Copy) {
@@ -112,7 +169,7 @@ tasks.register('prepareMods', Copy) {
         rename "1bokaNcj-(.*).jar", 'xaerominimap-$1.jar'
         rename "3w6lq0GG-(.*).jar", 'snassets_particles-$1.jar'
     }
-    into layout.buildDirectory.dir('mods')
+    into layout.buildDirectory.dir(universal ? 'mods-universal' : 'mods')
 }
 
 tasks.withType(JavaCompile).configureEach {

@@ -46,7 +46,11 @@ fn step(state: &mut [f64; 3], throttle: i32, steer: i32, slope: f64, grounded: b
     } else {
         let drag = 17500. + 88. * velocity * velocity + turn.abs() * 7500.;
         // The parking brake must also hold the vehicle on a 1:1 staircase.
-        let resistance = if throttle == 0 { 93000_f64.max(grade.abs() + 20000.) } else { drag };
+        let resistance = if throttle == 0 {
+            93000_f64.max(grade.abs() + 20000.)
+        } else {
+            drag
+        };
         let force = *traction - grade;
         velocity = approach(velocity + force * DT / MASS, 0., resistance * DT / MASS);
         if uphill > 0. && velocity * (throttle as f64) < 0. {
@@ -188,9 +192,9 @@ mod tests {
             step(&mut state, 1, 0, 0., true);
             assert!(state[0] <= TOP_SPEED);
         }
-        assert!((state[0]*72.-62.).abs()<1e-6);
+        assert!((state[0] * 72. - 62.).abs() < 1e-6);
         step(&mut state, 1, 1, 0., true);
-        assert!(state[1]>0.);
+        assert!(state[1] > 0.);
     }
 
     #[test]

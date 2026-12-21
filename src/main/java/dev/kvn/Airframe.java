@@ -20,6 +20,7 @@ public final class Airframe {
     // Keep the entire snapshot for batched ray and movement queries.
     private final double[] parts = new double[MAX_PARTS * STRIDE];
     public static final List<Rotor> MAVIC_ROTORS = rotors(MAVIC);
+    private static final float DAMAGED_RADIUS = NativeCore.damagedRadius();
     private static final List<Rotor> KVN_ROTORS = rotors(KVN);
     private static final List<Rotor> SWIFT_ROTORS = rotors(SWIFT);
     private static final float[] SOCKETS = new float[Drum.SIZE * 2];
@@ -75,6 +76,11 @@ public final class Airframe {
     public static Rotor rotor(Drone drone, int index) {
         return (drone instanceof Mavic ? MAVIC_ROTORS : drone instanceof Swift ? SWIFT_ROTORS : KVN_ROTORS).get(index);
     }
+
+    public static float bladeScale(Mavic drone, int index) {
+        if (!drone.brokenRotor(index)) return 1;
+        return Integer.bitCount(drone.brokenRotors()) == 1 ? DAMAGED_RADIUS : 0;
+    }
     private final List<OrientedBox> boxes;
     private final AABB bounds;
 
@@ -88,7 +94,7 @@ public final class Airframe {
         if (drone instanceof Mavic m) {
             base = base.add(0, m.bodyOffset(), 0);
             layout = m.layout();
-            attitude = MavicCamera.body(m, client ? m.getViewYRot(partial) : m.getYRot(), partial);
+            attitude = m.orientation(partial);
         } else {
             attitude = drone.orientation(partial);
             if (drone instanceof Swift swift) {
@@ -103,7 +109,10 @@ public final class Airframe {
         for (int i = 0; i < (model == HORNET ? 1 : 4); i++) {
             if (drone.brokenRotor(i)) broken |= 1 << i;
         }
-        int count = NativeCore.airframe(model, layout, broken, drone.rotorAngle(partial), Drone.SCALE,
+        int count = NativeCore.airframe(model, layout, broken, drone.rotorAngle(0, partial),
+                model == HORNET ? 0 : drone.rotorAngle(1, partial),
+                model == HORNET ? 0 : drone.rotorAngle(2, partial),
+                model == HORNET ? 0 : drone.rotorAngle(3, partial), Drone.SCALE,
                 attitude.x, attitude.y, attitude.z, attitude.w, mounts, parts);
         boxes = new ArrayList<>(count);
         AABB total = null;

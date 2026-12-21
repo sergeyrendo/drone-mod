@@ -1,0 +1,27 @@
+{
+  "mass_kg": 8.8,
+  "inertia": [1.56, 2.85, 1.48],
+  "cda": [0.17, 0.25, 0.022],
+  "arm_xz": [0, 0],
+  "diameter": 0.356,
+  "max_n": 35,
+  "max_rpm": 8200,
+  "rise": 0.22,
+  "fall": 0.35,
+  "rotor_inertia": 0.00016,
+  "reaction_arm": 0.024,
+  "rates_deg": [68, 36, 110],
+  "battery_wh": 355,
+  "efficiency": 0.72,
+  "pitch_speed": 55,
+  "wing": {
+    "area": 0.88,
+    "span": 2.6,
+    "chord": 0.32,
+    "lift_slope": 4.7,
+    "cl0": 0.22,
+    "cd0": 0.031,
+    "induced": 0.066,
+    "stall_deg": 15
+  }
+}

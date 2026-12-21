@@ -32,6 +32,9 @@ public class ControllerGameTests {
     private static void checkThrottle(GameTestHelper test, ServerPlayer pilot) {
         var level = test.getLevel();
         var drone = test.spawn(KvnMod.FLYING_DRONE.get(), 5, 6, 5);
+        // Full thrust can now reach the test enclosure's barrier roof in under two seconds.
+        // Exercise the held radio in open air above the structure.
+        drone.setPos(drone.position().add(0, 40, 0));
         var pos = test.absolutePos(new BlockPos(2, 2, 2));
         level.setBlockAndUpdate(pos, KvnMod.FIBER_MODEM.get().defaultBlockState());
         var port = (FiberModem.Port) level.getBlockEntity(pos);
@@ -45,15 +48,17 @@ public class ControllerGameTests {
             drone.tick();
         }
         test.assertTrue(drone.power() == 62, "Throttle not set");
-        var orientation = drone.orientation(1);
+        double yawSpeed = Math.abs(drone.telemetry()[7]);
         var start = drone.position();
         FlightControl.stop(radio, level);
         for (int i = 0; i < 50; i++) {
             drone.tickCount++;
             drone.tick();
         }
-        test.assertTrue(!drone.controlledBy(pilot) && drone.power() == 62, "TX12 exit changed power");
-        test.assertTrue(Math.abs(orientation.dot(drone.orientation(1))) > 0.99999, "Held steering after exit");
+        test.assertTrue(!drone.controlledBy(pilot) && drone.power() == 62, "TX12 exit changed power "
+                + drone.power() + " at " + drone.position() + " damaged=" + drone.damaged() + " signal=" + drone.signal()
+                + " alive=" + drone.isAlive() + " velocity=" + drone.getDeltaMovement() + " winding=" + drone.winding());
+        test.assertTrue(yawSpeed > 0 && Math.abs(drone.telemetry()[7]) < .2 * yawSpeed, "Held steering after exit");
         test.assertTrue(drone.getY() > start.y && drone.position().subtract(start).horizontalDistance() > 0.5,
                 "Powered flight stopped or levelled on exit");
         FlightControl.activate(pilot, radio, drone);

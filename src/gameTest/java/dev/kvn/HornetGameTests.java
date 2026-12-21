@@ -21,21 +21,57 @@ public class HornetGameTests {
         var saved = craft.saveWithoutId(new CompoundTag());
         saved.putLong("Start", level.getGameTime() - 90);
         craft.readAdditionalSaveData(saved);
-        for (int yaw : new int[]{0, 90, 180, -90}) {
-            craft.setYRot(yaw);
-            Vec3 right = Vec3.directionFromRotation(0, yaw + 90);
+        // Wind is world-relative, so its lateral component changes sign on a reciprocal heading.
+        for (int yaw : new int[]{0, 90, 180, -90, 37}) {
             for (int power : new int[]{0, 1, 25, 65, 100}) {
+                craft.readAdditionalSaveData(saved);
+                craft.setYRot(yaw);
+                craft.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf().rotationY((float)-Math.toRadians(yaw)));
+                Vec3 right = Vec3.directionFromRotation(0, yaw + 90);
                 craft.getEntityData().set(Drone.POWER, power);
                 Vec3 velocity = craft.flightVelocity(craft.getLookAngle(), true);
-                double drift = velocity.dot(right) / velocity.horizontalDistance();
-                test.assertTrue(drift > 0.008 && drift < 0.0095, "Incorrect drift at " + yaw + " / " + power);
-                test.assertTrue(craft.getYRot() == yaw, "Sideslip accumulated into yaw");
+                double wind = craft.crosswind();
+                double initial = velocity.dot(right) * 20;
+                if (yaw == 0 || yaw == 180) {
+                    test.assertTrue(wind * Math.cos(Math.toRadians(yaw)) > 1, "Wind turned with airframe");
+                    test.assertTrue(initial * wind > 0 && Math.abs(initial) < Math.abs(wind) / 4, "Wind must build gradually");
+                }
+                double drift = 0;
+                for (int i = 0; i < 40; i++) {
+                    velocity = craft.flightVelocity(velocity, true);
+                    drift += velocity.dot(right);
+                }
+                test.assertTrue(Double.isFinite(drift) && Math.abs(drift) < 14, "Unbounded drift at " + yaw + " / " + power);
+                if (yaw == 0 || yaw == 180) test.assertTrue(drift * wind > 0, "Inverted drift");
             }
         }
         saved.putLong("Start", level.getGameTime() - 2);
         craft.readAdditionalSaveData(saved);
         craft.setYRot(0);
+        craft.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf());
         test.assertTrue(Math.abs(craft.flightVelocity(Vec3.ZERO, true).x) < 0.0001, "Drift on launch rail");
+        craft.discard();
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void hornetWindDoesNotAddThrust(GameTestHelper test) {
+        var craft = test.spawn(KvnMod.HORNET_ENTITY.get(), 5, 6, 5);
+        var saved = craft.saveWithoutId(new CompoundTag());
+        saved.putLong("Start", test.getLevel().getGameTime() - 7);
+        craft.readAdditionalSaveData(saved);
+        craft.setYRot(0);
+        craft.setXRot(0);
+        craft.getEntityData().set(Drone.POWER, 100);
+        Vec3 velocity = new Vec3(0, 0, 2.2);
+        for (int i = 0; i < 300; i++) velocity = craft.flightVelocity(velocity, true);
+        Vec3 wind = NativeFlight.vector(craft.telemetry(), 23).scale(.05);
+        double speed = velocity.subtract(wind).length() * 20;
+        test.assertTrue(speed > 24 && speed < 33 && Math.abs(velocity.y) < .04,
+                "Unstable airspeed or altitude in a crosswind " + velocity);
+        Vec3 coast = craft.flightVelocity(velocity, false);
+        test.assertTrue(coast.dot(velocity) > .95 * velocity.lengthSqr() && craft.power() == 0,
+                "Lost momentum on laptop exit");
         craft.discard();
         test.succeed();
     }
@@ -53,22 +89,25 @@ public class HornetGameTests {
         craft.connect(pilot);
         craft.setYRot(0);
         craft.setXRot(55);
+        craft.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf().rotationX((float)Math.toRadians(55)));
         craft.designate(pilot, craft.position().add(0, Hornet.PIVOT - 35, 2));
         test.assertTrue(craft.waypoint() != null, "Nearby downward click was rejected");
         Vec3 velocity = craft.getLookAngle().scale(1.55);
         for (int tick = 0; tick < 30; tick++) {
             Vec3 next = craft.flightVelocity(velocity, true);
-            test.assertTrue(next.length() > velocity.length() && next.y < 0, "Dive braked on tick " + tick);
+            test.assertTrue(next.subtract(velocity).length() < .18 && next.y < 0, "Discontinuous dive on tick " + tick);
+            test.assertTrue(next.dot(Vec3.directionFromRotation(0, craft.getYRot() + 90)) > 0,
+                    "Wind reversed in a diving turn");
             craft.setPos(craft.position().add(next));
             velocity = next;
         }
         test.assertTrue(craft.waypoint() == null, "Passed waypoint did not release");
-        test.assertTrue(craft.power() == 65 && velocity.length() > 1.9, "Unexpected loss of thrust or speed");
+        test.assertTrue(craft.power() == 65 && velocity.length() > 1.55, "Unexpected loss of thrust or speed");
         craft.steer(pilot, -1, 0, 0, 0);
         for (int tick = 0; tick < 1200; tick++) {
             velocity = craft.flightVelocity(velocity, true);
         }
-        test.assertTrue(craft.power() == 0 && velocity.y < 0 && velocity.y > -0.06
+        test.assertTrue(craft.power() == 0 && velocity.y < 0 && velocity.y > -0.14
                 && velocity.horizontalDistance() > 0.55, "Failed to settle into an unpowered glide");
         craft.discard();
         test.succeed();

@@ -35,7 +35,9 @@ final class NativeCore {
     static native void sample(float[] keys, float time, float[] result);
 
     static native void rotors(int model, float[] rotors);
-    static native int airframe(int model, int layout, int broken, float spin, float scale,
+    static native float damagedRadius();
+    static native int airframe(int model, int layout, int broken,
+                               float spin0, float spin1, float spin2, float spin3, float scale,
                                float x, float y, float z, float w, float[] mounts, double[] parts);
     static native int pickAirframe(double[] parts, int count, boolean sockets,
                                    double x, double y, double z, double ex, double ey, double ez, double[] fraction);

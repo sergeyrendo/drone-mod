@@ -706,8 +706,9 @@ public class KvnGameTests {
                 .filter(box -> box.part == OrientedBox.Part.BLADE && box.index == index).findFirst().orElseThrow();
         var shot = new net.minecraft.world.entity.projectile.Snowball(
                 net.minecraft.world.entity.EntityType.SNOWBALL, test.getLevel());
-        shot.setPos(blade.center.add(0, .08, 0));
-        shot.setDeltaMovement(0, -.16, 0);
+        var normal = OrientedBox.rotate(craft.orientation(1), new Vec3(0, .08, 0));
+        shot.setPos(blade.center.add(normal));
+        shot.setDeltaMovement(normal.scale(-2));
         craft.hurt(test.getLevel().damageSources().thrown(shot, null), 1);
         test.assertTrue(craft.brokenRotor(index), "Missed blade " + index);
     }
@@ -724,33 +725,49 @@ public class KvnGameTests {
             StackData.update(rc, tag -> tag.putUUID("Drone", craft.getUUID()));
             pilot.setItemInHand(InteractionHand.MAIN_HAND, rc);
             FlightControl.activate(pilot, rc, craft);
-            strikeBlade(test, craft, i);
-            test.assertTrue(craft.damaged() && !craft.lostControl() && craft.power() > 0
-                    && craft.getDeltaMovement().lengthSqr() == 0, "One blade stalled the motors or kicked the craft");
-            var r = Airframe.rotor(craft, i);
-            Vec3 side = new Vec3(r.x(), 0, r.z()).normalize();
             var neutral = new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false);
-            double previous = 0;
-            for (int tick = 1; tick <= 80; tick++) {
+            for (int tick = 0; tick < 12; tick++) {
                 craft.input(pilot, neutral);
                 craft.tick();
-                double bank = -OrientedBox.rotate(MavicCamera.body(craft, 0, 1), side).y;
-                test.assertTrue(bank > previous && bank - previous < .01, "Sudden or reversed tilt at " + tick);
-                previous = bank;
             }
+            var velocity = craft.getDeltaMovement();
+            var camera = craft.cameraOrientation(1);
+            var r = Airframe.rotor(craft, i);
+            Vec3 side = new Vec3(r.x(), 0, r.z()).normalize();
+            double before = OrientedBox.rotate(craft.orientation(1), side).y;
+            strikeBlade(test, craft, i);
+            test.assertTrue(craft.damaged() && !craft.lostControl() && craft.power() > 0
+                    && craft.getDeltaMovement().equals(velocity), "One blade stalled the motors or kicked the craft");
+            test.assertTrue(Airframe.bladeScale(craft, i) > 0 && Airframe.bladeScale(craft, i) < 1,
+                    "Chipped blades should still turn with shorter tips");
+            for (int tick = 0; tick < 3; tick++) {
+                craft.input(pilot, neutral);
+                craft.tick();
+            }
+            var telemetry = craft.telemetry();
+            int other = i ^ 1;
+            double thrustPerRpmSquared = telemetry[16 + i] / Math.pow(telemetry[12 + i], 2);
+            double intact = telemetry[16 + other] / Math.pow(telemetry[12 + other], 2);
+            test.assertTrue(thrustPerRpmSquared > 0 && thrustPerRpmSquared < intact * .8,
+                    "Damaged rotor did not lose efficiency");
+            test.assertTrue(OrientedBox.rotate(craft.orientation(1), side).y < before,
+                    "Body did not bank towards the damaged rotor " + i);
+            test.assertTrue(Math.abs(camera.dot(craft.cameraOrientation(1))) > .9999,
+                    "Gimbal did not compensate the initial bank");
             test.assertTrue(craft.controlledBy(pilot), "Lost RC link after blade hit");
-            test.assertTrue(previous > .24 && craft.getDeltaMovement().dot(side) > .1, "Wrong drift for rotor " + i);
             var copy = new Mavic(KvnMod.MAVIC_ENTITY.get(), level);
             copy.load(craft.saveWithoutId(new CompoundTag()));
-            test.assertTrue(copy.lean().dot(side) > .99, "Lost tilt while loading");
+            test.assertTrue(copy.brokenRotor(i) && Math.abs(copy.orientation(1).dot(craft.orientation(1))) > .99999
+                    && copy.telemetry()[12 + i] == telemetry[12 + i], "Lost damage, attitude or RPM while loading");
             var counter = new FlightControl.Keys(false, false, -(int)Math.signum(r.z()),
                     (int)Math.signum(r.x()), 0, 0, 1, false);
-            for (int tick = 0; tick < 10; tick++) {
+            double initialClimb = craft.getDeltaMovement().y;
+            for (int tick = 0; tick < 6; tick++) {
                 craft.input(pilot, counter);
                 craft.tick();
             }
-            test.assertTrue(craft.getDeltaMovement().dot(side) < 0 && craft.getDeltaMovement().y > 0,
-                    "Pilot could not counter drift and climb for rotor " + i + " velocity " + craft.getDeltaMovement());
+            test.assertTrue(craft.getDeltaMovement().y > initialClimb,
+                    "Pilot lost partial lift control after damage to rotor " + i);
             strikeBlade(test, craft, i ^ 1);
             test.assertTrue(craft.lostControl() && craft.power() == 0, "Two rotor failures still allow steering");
             craft.discard();
@@ -911,7 +928,8 @@ public class KvnGameTests {
             for (int x = 1; x <= 6; x++) for (int z = 1; z <= 6; z++)
                 test.setBlock(x, 2, z, net.minecraft.world.level.block.Blocks.AIR);
             test.runAfterDelay(3, () -> {
-                test.assertTrue(drone.getDeltaMovement().y < -.1, "floating after support removed");
+                // At 9.81 m/s² three ticks of free fall give 0.0736 blocks/tick before drag.
+                test.assertTrue(drone.getDeltaMovement().y < -.045, "floating after support removed");
                 test.succeed();
             });
         });

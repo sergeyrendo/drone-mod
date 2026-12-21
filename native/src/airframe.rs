@@ -5,6 +5,18 @@ use crate::common::slot_type;
 use jni_sys::*;
 
 const MAVIC: i32 = 1;
+pub(crate) const MAVIC_DAMAGED_THRUST: f64 = 0.52;
+
+// Equivalent radius for a chipped pair at fixed RPM (T ~ n² D⁴).
+fn damaged_radius() -> f64 {
+    MAVIC_DAMAGED_THRUST.sqrt().sqrt()
+}
+
+#[no_mangle]
+extern "system" fn Java_dev_kvn_NativeCore_damagedRadius(_: *mut JNIEnv, _: jclass) -> jfloat {
+    damaged_radius() as f32
+}
+
 const HORNET: i32 = 2;
 const SWIFT: i32 = 3;
 pub(crate) const STRIDE: usize = 24;
@@ -106,7 +118,7 @@ struct Frame<'a> {
     unit: f64,
     attitude: Q,
     axes: [V; 3],
-    spin: f32,
+    spin: [f32; 4],
     broken: i32,
 }
 
@@ -116,7 +128,7 @@ impl<'a> Frame<'a> {
         model: i32,
         attitude: Q,
         scale: f32,
-        spin: f32,
+        spin: [f32; 4],
         broken: i32,
     ) -> Self {
         let (origin, unit) = match model {
@@ -197,7 +209,7 @@ impl<'a> Frame<'a> {
                 0,
                 [0., 6.02, -20.45],
                 [7.24, 0.57, 0.2],
-                Rotation::Z(self.spin + 0.3927),
+                Rotation::Z(self.spin[0] + 0.3927),
             );
         }
     }
@@ -358,14 +370,20 @@ impl<'a> Frame<'a> {
         self.blades(index, rotor, blades, size);
     }
 
-    fn blades(&mut self, index: usize, rotor: Rotor, blades: usize, size: V) {
+    fn blades(&mut self, index: usize, rotor: Rotor, blades: usize, mut size: V) {
         let [x, y, z, _, _] = rotor.map(f64::from);
         if self.broken & (1 << index) != 0 {
-            return;
+            // Only Mavic uses a two-bladed vertical rotor. One damaged
+            // assembly can still turn and collide at a reduced radius.
+            if blades != 2 || self.broken.count_ones() != 1 {
+                return;
+            }
+            size[0] *= damaged_radius();
+            size[2] *= damaged_radius();
         }
         for i in 0..blades {
             let angle = rotor[4].to_radians()
-                + rotor[3] * self.spin
+                + rotor[3] * self.spin[index]
                 + i as f32 * std::f32::consts::TAU / blades as f32;
             let (s, c) = (angle as f64).sin_cos();
             self.oriented(
@@ -402,7 +420,10 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
     model: jint,
     layout: jint,
     broken: jint,
-    spin: jfloat,
+    spin0: jfloat,
+    spin1: jfloat,
+    spin2: jfloat,
+    spin3: jfloat,
     scale: jfloat,
     x: jfloat,
     y: jfloat,
@@ -417,7 +438,7 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
         model,
         [x, y, z, w].map(f64::from),
         scale,
-        spin,
+        [spin0, spin1, spin2, spin3],
         broken,
     );
     match model {
@@ -449,7 +470,7 @@ mod tests {
     #[test]
     fn loaded_rack_fits_buffer_and_preserves_socket_indices() {
         let mut data = [0.; MAX_PARTS * STRIDE];
-        let mut frame = Frame::new(&mut data, MAVIC, IDENTITY, 1., 0., 0);
+        let mut frame = Frame::new(&mut data, MAVIC, IDENTITY, 1., [0.; 4], 0);
         frame.mavic(1023, &[0.; 10]);
         assert_eq!(frame.count, MAX_PARTS);
         for i in 0..5 {
@@ -464,13 +485,13 @@ mod tests {
     #[test]
     fn swift_parts_follow_equipment_and_blade_damage() {
         let mut data = [0.; MAX_PARTS * STRIDE];
-        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., 0., 0);
+        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., [0.; 4], 0);
         frame.swift(false, [0.; 5]);
         let empty = frame.count;
         assert!(data[..empty * STRIDE]
             .chunks(STRIDE)
             .all(|p| p[0] != Pod as u8 as f64));
-        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., 0., 1);
+        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., [0.; 4], 1);
         frame.swift(true, [5.098, -6.13, 10.5, 3.57, 18.62]);
         assert_eq!(frame.count, empty + 6 - 3);
         let count = frame.count;
@@ -485,22 +506,43 @@ mod tests {
     fn broken_rotors_remove_only_blades() {
         for mask in 0_i32..16 {
             let mut data = [0.; MAX_PARTS * STRIDE];
-            let mut frame = Frame::new(&mut data, 0, IDENTITY, 2. / 3., 1., mask);
+            let mut frame = Frame::new(&mut data, 0, IDENTITY, 2. / 3., [1.; 4], mask);
             frame.kvn();
             assert_eq!(frame.count, 33 - mask.count_ones() as usize * 3);
-            let mut frame = Frame::new(&mut data, MAVIC, IDENTITY, 1., 1., mask);
+            let mut frame = Frame::new(&mut data, MAVIC, IDENTITY, 1., [1.; 4], mask);
             frame.mavic(-1, &[0.; 10]);
-            assert_eq!(frame.count, 22 - mask.count_ones() as usize * 2);
-            let mut frame = Frame::new(&mut data, HORNET, IDENTITY, 1., 1., mask);
+            let missing = if mask.count_ones() == 1 {
+                0
+            } else {
+                mask.count_ones() as usize
+            };
+            assert_eq!(frame.count, 22 - missing * 2);
+            let mut frame = Frame::new(&mut data, HORNET, IDENTITY, 1., [1.; 4], mask);
             frame.hornet();
             assert_eq!(frame.count, 15 - (mask & 1) as usize);
         }
     }
 
     #[test]
+    fn mavic_partial_failure_keeps_a_shorter_independent_blade() {
+        let mut data = [0.; MAX_PARTS * STRIDE];
+        let mut frame = Frame::new(&mut data, MAVIC, IDENTITY, 1., [0., 0.7, 0., 0.], 2);
+        frame.mavic(-1, &[0.; 10]);
+        let mut blades = data
+            .chunks_exact(STRIDE)
+            .filter(|p| p[0] == Blade as u8 as f64);
+        let intact = blades.next().unwrap();
+        let chipped = blades.nth(1).unwrap();
+        assert_eq!(chipped[1], 1.);
+        assert!((chipped[11] / intact[11] - damaged_radius()).abs() < 1e-8);
+        let angle = MAVIC_ROTORS[1][4].to_radians() - 0.7;
+        assert!((chipped[18] - angle.sin() as f64).abs() < 1e-6);
+    }
+
+    #[test]
     fn yaw_rotates_body_and_broad_bounds() {
         let mut data = [0.; MAX_PARTS * STRIDE];
-        let mut frame = Frame::new(&mut data, HORNET, [0., 1., 0., 1.], 1., 0., 0);
+        let mut frame = Frame::new(&mut data, HORNET, [0., 1., 0., 1.], 1., [0.; 4], 0);
         frame.hornet();
         assert_eq!(&data[2..5], &[1. / 16., 6. / 16., 0.]);
         assert_eq!(&data[21..24], &[18. / 32., 3.75 / 32., 3.95 / 32.]);

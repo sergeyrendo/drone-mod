@@ -1,7 +1,6 @@
-//! Remote terrain scheduling and propeller phase on both sides of the connection.
-use crate::arrays::{write_float, write_int};
-use jni_sys::{jboolean, jclass, jdouble, jfloat, jfloatArray, jint, jintArray, JNIEnv};
-use std::f32::consts::{PI, TAU};
+//! Remote terrain scheduling on both sides of the connection.
+use crate::arrays::write_int;
+use jni_sys::{jclass, jdouble, jint, jintArray, JNIEnv};
 
 const RADIUS: i32 = 8;
 const SIZE: usize = ((2 * RADIUS + 1) * (2 * RADIUS + 1) * 2) as usize;
@@ -78,49 +77,6 @@ unsafe extern "system" fn Java_dev_kvn_FlightPhysics_route(
     count
 }
 
-fn propeller(angle: f32, step: f32, server: f32) -> [f32; 2] {
-    let phase = (angle + step) % TAU;
-    let advance = (server - phase + TAU) % TAU;
-    if advance > PI {
-        [server, 0.0]
-    } else {
-        [phase, advance]
-    }
-}
-
-#[no_mangle]
-unsafe extern "system" fn Java_dev_kvn_FlightPhysics_interpolateRotor(
-    env: *mut JNIEnv,
-    _: jclass,
-    state: jfloatArray,
-    server: jfloat,
-) {
-    if let Some([angle, step]) = crate::arrays::read_float(env, state) {
-        write_float(env, state, &propeller(angle, step, server));
-    }
-}
-
-#[no_mangle]
-unsafe extern "system" fn Java_dev_kvn_FlightPhysics_motor(
-    env: *mut JNIEnv,
-    _: jclass,
-    state: jfloatArray,
-    angle: jfloat,
-    power: jint,
-    mavic: jboolean,
-) {
-    if let Some([_, old]) = crate::arrays::read_float(env, state) {
-        let thrust = old + (power as f32 - old) * 0.18;
-        let rate = if mavic != 0 { 2.85 } else { 1.65 };
-        let angle = if thrust > 0.05 {
-            (angle + rate * (thrust / 100.0).sqrt()) % TAU
-        } else {
-            angle
-        };
-        write_float(env, state, &[angle, thrust]);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,11 +100,5 @@ mod tests {
         );
         assert_eq!(route(-0.2, 0., 0., 0., 56).1, 0);
         assert_eq!(&route(0., 0., 5., -5., 0).0[..2], &[3, -3]);
-    }
-    #[test]
-    fn rotor_wrap_and_resync() {
-        let [phase, step] = propeller(TAU - 0.1, 0.2, 0.2);
-        assert!((phase - 0.1).abs() < 1e-5 && (step - 0.1).abs() < 1e-5);
-        assert_eq!(propeller(1., 0., 0.), [0., 0.]);
     }
 }

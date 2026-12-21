@@ -28,7 +28,6 @@ public final class Hornet extends Drone {
     public static final int RANGE = 15_000;
     public static final int START_TICKS = 24;
     public static final double PIVOT = 6.02 / 16;
-    private static final float RIGHT_DRIFT_DEGREES = 0.5f;
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Vector3f> OFFSET =
@@ -36,7 +35,8 @@ public final class Hornet extends Drone {
     private static final EntityDataAccessor<Long> START =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.LONG);
     private int throttle;
-    private float bank, turnRate, pitchRate;
+    private float pitchInput, rollInput;
+    private int yawInput;
     private UUID launcher;
 
     public Hornet(EntityType<? extends Hornet> type, Level level) {
@@ -62,6 +62,12 @@ public final class Hornet extends Drone {
 
     public long flightTicks() {
         return level().getGameTime() - entityData.get(START);
+    }
+
+    // Signed lateral component of the same world wind that drives the airframe.
+    public double crosswind() {
+        double heading = Math.toRadians(getYRot());
+        return -Math.cos(heading) * telemetry()[23] - Math.sin(heading) * telemetry()[25];
     }
 
     // Keep an in-flight entity in the tick list across section changes. A chunk can
@@ -108,6 +114,9 @@ public final class Hornet extends Drone {
         if (!controlledBy(player)) return;
         lastInput = tickCount;
         throttle = Integer.signum(power);
+        yawInput = Integer.signum(yaw);
+        pitchInput = Mth.clamp(pitch, -1, 1);
+        rollInput = Mth.clamp(roll, -1, 1);
     }
 
     public Vec3 lens(float partial) {
@@ -139,7 +148,7 @@ public final class Hornet extends Drone {
 
     private void updateRotation() {
         entityData.set(ROTATION, new Quaternionf().rotationY(-getYRot() * Mth.DEG_TO_RAD)
-                .rotateX(getXRot() * Mth.DEG_TO_RAD).rotateZ(bank * Mth.DEG_TO_RAD));
+                .rotateX(getXRot() * Mth.DEG_TO_RAD));
     }
 
     @Override public void tick() {
@@ -149,47 +158,26 @@ public final class Hornet extends Drone {
         if (!isRemoved()) setBoundingBox(new Airframe.Target(this,new Airframe(this,1).bounds()));
     }
 
-    @Override protected Vec3 flightVelocity(Vec3 velocity, boolean connected) {
-        if (connected) {
-            if (tickCount - lastInput > 5) throttle = 0;
-            entityData.set(POWER, Mth.clamp(power() + 2 * throttle, 0, 100));
-        } else {
-            if (entityData.get(LOCK).isPresent() && !ownerAvailable()) entityData.set(LOCK, Optional.empty());
-            if (entityData.get(LOCK).isEmpty()) entityData.set(POWER, 0);
+    @Override protected void command(double[] input, boolean connected, FlightControl.Keys keys) {
+        if (damaged() || !connected && !ownerAvailable()) entityData.set(LOCK, Optional.empty());
+        if (!connected || tickCount - lastInput > 5) {
+            pitchInput = rollInput = 0;
+            yawInput = throttle = 0;
         }
-        long age = flightTicks();
-        if (age < 0) return Vec3.ZERO;
-        if (age == 0) level().playSound(null, blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH,
+        boolean powered = connected || entityData.get(LOCK).isPresent();
+        input[3] = powered ? 1 : 0;
+        input[15] = !powered ? 0 : keys != null && keys.analog() ? (keys.throttleStick() + 1) * .5
+                : Mth.clamp(power() + 2 * throttle, 0, 100) * .01;
+        input[16] += pitchInput;
+        input[17] += yawInput;
+        input[18] += rollInput;
+        if (!entityData.get(LOCK).isPresent()) input[25] = 0;
+        if (flightTicks() == 0) level().playSound(null, blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH,
                 SoundSource.NEUTRAL, 1, 0.65f);
-        var point = waypoint();
-        var delta = point == null ? Vec3.ZERO : point.subtract(position().add(0, PIVOT, 0));
-        var step = new double[7];
-        FlightPhysics.hornet(new double[]{
-                velocity.length(), age, power(), getYRot(), getXRot(), bank, turnRate, pitchRate,
-                point == null ? 0 : 1, delta.x, delta.y, delta.z, delta.dot(getLookAngle()),
-                getY() > level().getMaxBuildHeight() - 3 ? 1 : 0
-        }, step);
-        setYRot((float) step[1]);
-        setXRot((float) step[2]);
-        bank = (float) step[3];
-        turnRate = (float) step[4];
-        pitchRate = (float) step[5];
-        if (step[6] != 0) entityData.set(LOCK, Optional.empty());
-        updateRotation();
-        // A small sideslip relative to the nose, including in an unpowered glide.
-        // Ease it in after leaving the rail. Never accumulate it into the heading.
-        float drift = RIGHT_DRIFT_DEGREES * Mth.clamp((age - 6) / 12f, 0f, 1f);
-        return Vec3.directionFromRotation(getXRot(), getYRot() + drift).scale(step[0]);
     }
 
-    @Override protected Vec3 spinOut(Vec3 velocity) {
-        entityData.set(LOCK, Optional.empty());
-        if (onGround()) return Vec3.ZERO;
-        Vec3 next = velocity.multiply(0.975, 0.97, 0.975).add(0, -0.045, 0);
-        setXRot((float) Math.toDegrees(Math.atan2(-next.y, next.horizontalDistance())));
-        bank *= 0.9f;
-        updateRotation();
-        return next;
+    @Override protected void afterFlight(double[] state) {
+        if (state[46] != 0) entityData.set(LOCK, Optional.empty());
     }
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
@@ -219,6 +207,6 @@ public final class Hornet extends Drone {
             setWaypoint(new Vec3(tag.getDouble("PointX"), tag.getDouble("PointY"), tag.getDouble("PointZ")));
             entityData.set(POWER, Mth.clamp(tag.getInt("Throttle"),0,100));
         }
-        if (!netted()) updateRotation();
+        if (!tag.contains("NetQw")) updateRotation();
     }
 }

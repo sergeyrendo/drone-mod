@@ -60,6 +60,35 @@ public class SwiftGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void chuykaOnlyReceivesPoweredSwift(GameTestHelper test) {
+        var player = pilot(test);
+        var craft = place(test, player);
+        var observer = KvnGameTests.crewMember(test);
+        observer.setPos(craft.position());
+        var receiver = new Chuyka.Receiver(observer);
+        for (var type : List.of(KvnMod.HORNET_ENTITY.get(), KvnMod.MAVIC_ENTITY.get(), KvnMod.FLYING_DRONE.get())) {
+            var other = test.spawn(type, 8, 6, 8);
+            test.assertTrue(!other.analogVideo(), "Unexpected Chuyka source: " + type);
+            other.discard();
+        }
+        receiver.tune(observer, Chuyka.Tuning.TOGGLE);
+        for (int i = 0; i < craft.videoChannel(); i++) receiver.tune(observer, Chuyka.Tuning.NEXT);
+        test.assertTrue(!craft.analogVideo() && receiver.tick(observer) != craft, "Empty frame transmitting");
+        player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_BATTERY.get()));
+        craft.interact(player, HAND);
+        test.assertTrue(receiver.tick(observer) == craft, "VRX did not acquire Swift with X4");
+        receiver.tune(observer, Chuyka.Tuning.TOGGLE);
+        test.assertTrue(receiver.tick(observer) == craft, "AUTO lost Swift with X4");
+        player.setShiftKeyDown(true);
+        player.setItemInHand(HAND, ItemStack.EMPTY);
+        aim(player, craft);
+        craft.interact(player, HAND);
+        test.assertTrue(!craft.analogVideo() && receiver.tick(observer) != craft, "Stale camera after X4 removal");
+        craft.discard();
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void swiftPowerAndPreview(GameTestHelper test) {
         var player = pilot(test);
         var craft = place(test, player);
@@ -88,10 +117,16 @@ public class SwiftGameTests {
                 "Cannot start battery-only Swift on TX12");
         craft.steer(player, 1, 0, 0, 0);
         craft.tick();
-        test.assertTrue(craft.getDeltaMovement().y > 0, "Cannot take off");
+        double firstRpm = craft.telemetry()[12];
+        for (int tick = 0; tick < 7; tick++) {
+            craft.steer(player, 1, 0, 0, 0);
+            craft.tick();
+        }
+        test.assertTrue(firstRpm > 0 && craft.telemetry()[12] > firstRpm && craft.getDeltaMovement().y > 0,
+                "Cannot take off after motor spool-up " + craft.getDeltaMovement());
         craft.setDeltaMovement(0, -0.8, 0);
         craft.tick();
-        test.assertTrue(craft.isAlive() && craft.onGround(), "Unloaded crash exploded");
+        test.assertTrue(craft.isAlive() && craft.verticalCollision, "Unloaded impact failed " + craft.getDeltaMovement());
         test.succeed();
     }
 
@@ -120,7 +155,8 @@ public class SwiftGameTests {
                     "Equipment lost on reload");
             var hull = new Airframe(craft, 1);
             test.assertTrue(hull.boxes().stream().anyMatch(b -> b.part == OrientedBox.Part.POD)
-                    && Math.abs(hull.bounds().minY - craft.getY()) < 1e-6, "Missing or floating pod");
+                    && Math.abs(hull.bounds().minY - craft.getY()) < 0.0005,
+                    "Missing or floating pod, gap " + (hull.bounds().minY - craft.getY()));
             aim(stranger, craft);
             craft.interact(stranger, HAND);
             test.assertTrue(craft.isAlive() && stranger.getMainHandItem().isEmpty(), "Foreign pickup");

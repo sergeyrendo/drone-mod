@@ -1,0 +1,225 @@
+use super::{
+    contacts::{Impact, World},
+    controller::{Command, Controller},
+    motors::Motors,
+    profile::{Frame, HORNET, MAVIC},
+    rigid_body::{Body, G, RHO},
+    wind, wing,
+};
+use glam::{DQuat, DVec3};
+use std::f64::consts::PI;
+
+/// State local to one entity, independent of the Java VM and world queries.
+#[derive(Default, Clone, Copy)]
+pub struct Aircraft {
+    body: Body,
+    motors: Motors,
+    controller: Controller,
+    initialized: bool,
+}
+
+/// Reference inputs for standalone tests and benchmarks. Layout matches NativeFlight.java.
+///
+/// 0..5 model/Hz/mode/armed/game seconds, 5..15 world position, velocity and
+/// xyzw attitude, 15..20 collective, pitch/yaw/roll sticks and climb request.
+/// 20..30 damage mask, payload kg, rack layout, heading, launch age, waypoint
+/// flag and vector, on-ground flag. 30..37 wind speed, deadzone, expo, rates,
+/// charge. 37..46 restored body rates, restore flag, weather and four RPM.
+/// 46 is the net flag. 47 reserved. All vectors are XYZ, range ends exclusive.
+pub fn scenario(model: usize, hz: usize) -> [f64; 48] {
+    let mut v = [0.; 48];
+    v[0] = model as f64;
+    v[1] = hz as f64;
+    v[3] = 1.;
+    v[6] = 100.;
+    if model == HORNET {
+        v[10] = 22.;
+    }
+    v[14] = 1.;
+    v[15] = 0.5;
+    v[22] = -1.;
+    v[24] = 50.;
+    v[33..37].fill(1.);
+    v
+}
+
+fn vector(input: &[f64], i: usize) -> DVec3 {
+    DVec3::from_slice(&input[i..])
+}
+fn put(out: &mut [f64], i: usize, v: DVec3) {
+    out[i..i + 3].copy_from_slice(&v.to_array());
+}
+impl Aircraft {
+    /// Advances exactly 50 ms. 0..31 are the pilot telemetry (see FlightHud),
+    /// 31..38 position and quaternion, 38..42 rotor phases, 42..48 contacts,
+    /// waypoint release and throttle, 48..52 cable rotation and damage bits,
+    /// 52..59 angular acceleration, mass and COM, 59..62 wind/heading feedback.
+    pub fn tick(&mut self, input: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
+        // Transactional commit. A malformed snapshot never contaminates the next tick.
+        let mut next = *self;
+        let result = next.advance(input, geometry)?;
+        if !result.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        *self = next;
+        Some(result)
+    }
+    fn advance(&mut self, v: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
+        if !v.iter().all(|x| x.is_finite()) || !(0.0..=3.0).contains(&v[0]) {
+            return None;
+        }
+        let hz = v[1] as usize;
+        if !matches!(hz, 100 | 200 | 400 | 500 | 1000) {
+            return None;
+        }
+        let dt = 1. / hz as f64;
+        let model = v[0] as usize;
+        let mut f = Frame::new(model, v[21].clamp(0., 5.), v[22] as i32);
+        if v[46] != 0. {
+            super::damage::attach_net(&mut f);
+        }
+        let mut c = Command::from(v, &f);
+        if model == MAVIC {
+            // Integrate the shaped yaw stick once per command, shared by both peers.
+            c.target_yaw = super::controller::wrap(c.target_yaw - c.axes.y * c.rate.y * 0.05);
+            c.axes.y = 0.;
+        }
+        let q = DQuat::from_slice(&v[11..15]);
+        if !(0.5..=2.).contains(&q.length_squared()) || vector(v, 8).length_squared() > 40000. {
+            return None;
+        }
+        let b = &mut self.body;
+        b.position = vector(v, 5);
+        b.velocity = vector(v, 8);
+        b.q = q.normalize();
+        if !self.initialized || v[40] != 0. {
+            b.omega = vector(v, 37).clamp_length_max(70.);
+            for i in 0..4 {
+                self.motors.speed[i] = (v[42 + i] / f.spec.max_rpm).clamp(0., 1.);
+            }
+            self.initialized = true;
+        }
+        let world = World::new(geometry, b.q).with_com(f.com);
+        let mut impact = Impact::default();
+        let initial_velocity = b.velocity;
+        let mut charge = v[36].clamp(0., 1.);
+        let mut wind = DVec3::ZERO;
+        let mut spin = DVec3::ZERO;
+        let mut release = false;
+        let mut alpha = DVec3::ZERO;
+        let net = v[46] != 0.;
+        let rail = model == HORNET && v[24] < 7. && !net;
+        let destination = b.position + vector(v, 26);
+        for step in 0..hz / 20 {
+            let t = v[4] + dt * step as f64;
+            let old_pos = b.position;
+            let old_q = b.q;
+            if charge == 0. || net {
+                c.armed = false;
+                c.power = 0.;
+            }
+            wind = if rail {
+                DVec3::ZERO
+            } else {
+                wind::field(b.position, t, v[30].clamp(0., 25.), v[41].clamp(0., 2.))
+            };
+            let air = b.q.conjugate() * (b.velocity - wind);
+            let motor_input = if model == HORNET {
+                [c.power.sqrt(), 0., 0., 0.]
+            } else {
+                self.controller.mix(&c, b, &f, dt)
+            };
+            let height = world.clearance(b.position) + f.spec.diameter * 0.34;
+            let voltage = 1. - 0.16 * (1. - charge).powi(3);
+            let mut load = self
+                .motors
+                .run(&f, &c, motor_input, air, b.omega, height, voltage, dt);
+            if c.armed {
+                charge = (charge - self.motors.watts * dt / (3600. * f.spec.battery_wh)).max(0.);
+            }
+            if let Some(wing) = f.spec.wing.filter(|_| !net) {
+                let p = destination - b.position;
+                if v[25] != 0. && (p.length() < 0.5 || p.dot(b.q * DVec3::Z) <= 0.) {
+                    release = true;
+                }
+                let point = (v[25] != 0. && !release).then_some(p);
+                let surface = wing::aerodynamic(b, &f, wing, air, &c, point);
+                load.force += surface.force;
+                load.torque += surface.torque;
+            } else {
+                let area = if net {
+                    f.drag + DVec3::splat(0.16)
+                } else {
+                    f.drag
+                };
+                load.force -= 0.5 * RHO * area * air.abs() * air;
+            }
+            let damping = if net { 2.4 } else { 0.22 };
+            load.torque -= f.inertia * b.omega * (DVec3::splat(damping) + 0.085 * b.omega.abs());
+            let force = if rail {
+                // Launcher constrains transverse forces for its seven game ticks.
+                load.torque = DVec3::ZERO;
+                b.q * DVec3::Z * (f.mass * 54. + load.force.z)
+            } else {
+                b.q * load.force - DVec3::Y * (G * f.mass)
+            };
+            alpha = b.step(force / f.mass, load.torque, f.inertia, dt);
+            spin += b.omega * dt;
+            impact.merge(world.solve(
+                &mut b.position,
+                &mut b.velocity,
+                &mut b.omega,
+                b.q,
+                f.mass,
+                f.inertia,
+                dt,
+                old_pos,
+                old_q,
+            ));
+            if !b.omega.is_finite() || b.omega.length_squared() > 40000. || !b.position.is_finite()
+            {
+                return None;
+            }
+        }
+        let mut out = [0.; 64];
+        let acceleration = (b.velocity - initial_velocity) * 20.;
+        put(&mut out, 0, b.velocity);
+        put(&mut out, 3, acceleration);
+        put(&mut out, 6, b.omega);
+        put(&mut out, 9, b.angles() * (180. / PI));
+        for i in 0..4 {
+            out[12 + i] = self.motors.speed[i] * f.spec.max_rpm;
+            out[16 + i] = self.motors.thrust[i];
+            out[38 + i] = self.motors.phase[i];
+        }
+        put(&mut out, 20, acceleration * f.mass);
+        put(&mut out, 23, wind);
+        out[27] = charge;
+        out[28] = self.motors.watts;
+        out[29] = hz as f64;
+        out[30] = c.mode as f64;
+        put(&mut out, 31, b.position);
+        out[34..38].copy_from_slice(&b.q.to_array());
+        out[42] = impact.horizontal as u8 as f64;
+        out[43] = impact.vertical as u8 as f64;
+        out[44] = impact.grounded as u8 as f64;
+        out[45] = impact.speed;
+        out[46] = release as u8 as f64;
+        out[47] = if !c.armed {
+            0.
+        } else if model == MAVIC {
+            self.motors.speed.iter().sum::<f64>() * 25.
+        } else {
+            c.power * 100.
+        };
+        put(&mut out, 48, spin * (180. / PI));
+        out[51] = impact.rotor_mask as f64;
+        put(&mut out, 52, alpha);
+        out[55] = f.mass;
+        put(&mut out, 56, f.com);
+        out[59] = wind.dot(DQuat::from_rotation_y(-b.angles().y) * DVec3::NEG_X);
+        out[60] = c.target_yaw.to_degrees();
+        out[61] = v[30];
+        Some(out)
+    }
+}

@@ -493,14 +493,17 @@ fn cue(distance: f64, shot: bool, airburst: bool) -> [f32; 4] {
     // linear rolloff relative to the listener as it moves.
     let t = ((distance as f32 - 24.) / 60.).clamp(0., 1.);
     let far = t * t * (3. - 2. * t);
-    let main = if shot { 1.0 - 0.18 * far } else { 0.86 - 0.10 * far };
-    let impact = if !shot && !airburst { 0.66 * (1. - far) } else { 0. };
-    [
-        (distance / 17.15).round() as f32,
-        far,
-        main,
-        impact,
-    ]
+    let main = if shot {
+        1.0 - 0.18 * far
+    } else {
+        0.86 - 0.10 * far
+    };
+    let impact = if !shot && !airburst {
+        0.66 * (1. - far)
+    } else {
+        0.
+    };
+    [(distance / 17.15).round() as f32, far, main, impact]
 }
 
 #[no_mangle]

@@ -53,7 +53,11 @@ final class MavicInstruments {
         boolean ru = mc.getLanguageManager().getSelected().startsWith("ru");
         var delta = mc.player.position().subtract(m.position());
         double distance = delta.length();
-        var motion = m.getDeltaMovement();
+        var t = m.telemetry();
+        double climb = t[29] > 0 ? t[1] : m.getDeltaMovement().y * 20;
+        double speed = t[29] > 0 ? Math.hypot(t[0], t[2]) : m.getDeltaMovement().horizontalDistance() * 20;
+        var lens = m.cameraOrientation(1).transformPositiveZ(new org.joml.Vector3f());
+        double elevation = Math.toDegrees(Math.asin(Mth.clamp(lens.y, -1, 1)));
         int quality = Mth.clamp(100 - (int)(100 * distance / Mavic.RANGE), 1, 100);
         int heading = Math.floorMod(Math.round(m.getYRot())+180,360);
 
@@ -62,7 +66,9 @@ final class MavicInstruments {
         g.fillRoundRect(19,15,37,32,12,12);
         g.setColor(WHITE);
         g.drawPolyline(new int[]{29,37,45,44,40,40,34,34,30,30},new int[]{30,23,30,38,38,33,33,38,38,30},10);
-        text(g,ru?"Режим N":"Mode N",107,36,16,WHITE);
+        text(g,FlightHud.mode(m),107,36,15,WHITE);
+        int charge = FlightHud.battery(m);
+        if (charge >= 0) text(g,charge + "%",611,36,15,charge < 15 ? RED : MINT);
         g.drawLine(157,24,157,38);
         text(g,m.onGround() ? (ru?"На земле":"On ground") : (ru?"В полёте":"In flight"),215,36,15,WHITE);
         g.setColor(INK);
@@ -143,15 +149,15 @@ final class MavicInstruments {
             g.fillRoundRect(bx-3,y-32,6,65,4,4);
             g.setColor(WHITE);
             g.drawLine(bx-3,y,bx+3,y);
-            double marker = side<0 ? m.noseAngle()/90.0 : -motion.y/0.24;
+            double marker = side<0 ? -elevation/90.0 : -climb/8;
             g.setColor(side<0?CYAN:MINT);
             g.fillRoundRect(bx-5,y+(int)(Mth.clamp(marker,-1,1)*29)-2,10,5,4,4);
         }
-        text(g,fmt("CAM  %+.0f°",-m.noseAngle()),331,405,14,WHITE);
+        text(g,fmt("CAM  %+.0f°",elevation),331,405,14,WHITE);
         text(g,"SPD",296,429,11,MINT);
         text(g,"m/s",296,441,11,MINT);
-        text(g,fmt("%04.1f",motion.horizontalDistance()*20),350,440,28,MINT);
-        text(g,fmt("%+.1f  VS",motion.y*20),610,405,14,WHITE);
+        text(g,fmt("%04.1f",speed),350,440,28,MINT);
+        text(g,fmt("%+.1f  VS",climb),610,405,14,WHITE);
         text(g,fmt("%05.1f",Math.abs(delta.y)<0.05 ? 0 : -delta.y),606,440,28,MINT);
         text(g,"ALT",672,429,11,MINT);
         text(g,"m",672,441,11,MINT);

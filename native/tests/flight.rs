@@ -1,0 +1,344 @@
+use glam::{DQuat, DVec3};
+use kvn_native::flight::{scenario, Aircraft};
+
+struct Run {
+    engine: Aircraft,
+    v: [f64; 48],
+    out: [f64; 64],
+}
+impl Run {
+    fn new(model: usize, hz: usize) -> Self {
+        Self {
+            engine: Aircraft::default(),
+            v: scenario(model, hz),
+            out: [0.; 64],
+        }
+    }
+    fn steps(&mut self, n: usize) {
+        self.steps_in(n, &[]);
+    }
+    fn steps_in(&mut self, n: usize, scene: &[f64]) {
+        for _ in 0..n {
+            self.out = self.engine.tick(&self.v, scene).expect("nonfinite flight");
+            self.v[4] += 0.05;
+            self.v[5..8].copy_from_slice(&self.out[31..34]);
+            self.v[8..11].copy_from_slice(&self.out[..3]);
+            self.v[11..15].copy_from_slice(&self.out[34..38]);
+            self.v[36] = self.out[27];
+            assert!((DQuat::from_slice(&self.v[11..]).length() - 1.).abs() < 1e-10);
+        }
+    }
+    fn show(&self, s: &str) {
+        println!(
+            "{} {} t={:.2} pos={:.2?} v={:.2?} angles={:.1?} omega={:.2?} rpm={:.0?} W={:.1}",
+            self.v[0],
+            s,
+            self.v[4],
+            &self.v[5..8],
+            &self.out[..3],
+            &self.out[9..12],
+            &self.out[6..9],
+            &self.out[12..16],
+            self.out[28]
+        );
+    }
+}
+#[test]
+fn envelope() {
+    for m in 0..4 {
+        let mut r = Run::new(m, 200);
+        r.steps(100);
+        r.show("trim");
+        if m != 2 {
+            r.v[19] = 1.;
+            r.v[15] = 1.;
+            r.steps(200);
+            r.show("climb");
+            assert!(r.v[9] > 5.);
+            r.v[19] = 0.;
+            r.v[2] = if m == 1 { 5. } else { 1. };
+            r.v[16] = 1.;
+            r.steps(300);
+            r.show("forward");
+            assert!(r.v[10] > 18.);
+            r.v[15] = 0.5;
+            r.v[16] = 0.;
+            let start = r.v[7];
+            r.steps(250);
+            r.show("brake");
+            println!("distance {:.2}", r.v[7] - start);
+        } else {
+            r.v[15] = 1.;
+            r.steps(300);
+            r.show("cruise");
+            assert!(r.v[10] > 24.);
+            r.v[15] = 0.;
+            r.steps(500);
+            r.show("glide");
+            assert!(r.v[9] < 0. && r.v[10] > 10.);
+        }
+        r.v[30] = 3.;
+        r.steps(200);
+        r.show("wind");
+    }
+}
+#[test]
+fn large_coordinates_and_frequencies() {
+    for model in 0..4 {
+        let mut baseline = DVec3::ZERO;
+        for hz in [1000, 500, 400, 200, 100] {
+            let mut r = Run::new(model, hz);
+            r.v[5] = 29000000.;
+            r.v[30] = 2.;
+            r.v[16] = 0.08;
+            r.steps(40);
+            let pos = DVec3::from_slice(&r.v[5..]);
+            if hz == 1000 {
+                baseline = pos;
+            }
+            println!("{model} {hz} deviation {:.5}", pos.distance(baseline));
+            assert!(pos.distance(baseline) < 0.1);
+        }
+    }
+}
+#[test]
+fn engines_off_and_inertia() {
+    for m in 0..4 {
+        let mut r = Run::new(m, 200);
+        r.v[3] = 0.;
+        r.v[10] = 0.;
+        r.steps(1);
+        assert!((r.out[1] + 0.4905).abs() < 0.005 && r.out[16] == 0.);
+        r.v[10] = 12.;
+        r.v[12] = 1.;
+        r.v[14] = 0.;
+        r.steps(1);
+        assert!(r.out[2] > 10.);
+    }
+}
+#[test]
+fn long_run() {
+    for model in 0..4 {
+        let mut r = Run::new(model, 200);
+        r.v[30] = 1.7;
+        r.steps(12000);
+        r.show("600s");
+        assert!(r.out[27] < 1. && r.out[27] >= 0.);
+    }
+}
+#[test]
+fn acro_continuous_rotation() {
+    for m in [0, 3] {
+        let mut r = Run::new(m, 200);
+        r.steps(20);
+        r.v[18] = 1.;
+        let mut spin = 0.;
+        for _ in 0..60 {
+            r.steps(1);
+            spin += r.out[50];
+        }
+        r.show("flip");
+        assert!(spin > 360.);
+    }
+}
+#[test]
+fn tx12_releases_sticks() {
+    let mut r = Run::new(0, 200);
+    r.v[30] = 2.2;
+    for t in 0..62 {
+        if t < 12 {
+            r.v[15] += 0.01;
+            r.v[16] = 0.6 / 18.;
+            r.v[17] = 1.;
+            r.v[18] = -0.5 / 18.;
+        } else {
+            r.v[16..19].fill(0.);
+        }
+        r.steps(1);
+        if t % 5 == 1 {
+            r.show("TX12");
+        }
+    }
+    assert!(r.v[6] > 100.);
+}
+#[test]
+fn mavic_hover_sport_and_payload() {
+    let mut empty = Run::new(1, 200);
+    let mut full = Run::new(1, 200);
+    full.v[22] = 1023.;
+    for r in [&mut empty, &mut full] {
+        r.v[30] = 2.;
+        r.steps(250);
+        r.show("hold");
+        assert!((r.v[6] - 100.).abs() < 0.3);
+        assert!(r.v[5].hypot(r.v[7]) < 0.7);
+    }
+    assert!(full.out[55] > empty.out[55] && full.out[28] > empty.out[28]);
+    empty.v[30] = 0.;
+    empty.v[2] = 5.;
+    empty.v[16] = 1.;
+    empty.steps(300);
+    assert!((empty.v[10] - 21.).abs() < 0.6);
+    empty.v[16] = -1.;
+    let z = empty.v[7];
+    empty.steps(150);
+    assert!(empty.v[10] < -5. && empty.v[7] > z - 100.);
+}
+#[test]
+fn roll_and_pitch_can_be_recovered() {
+    for m in [0, 3] {
+        let mut r = Run::new(m, 200);
+        r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(2.4).to_array());
+        r.v[2] = 1.;
+        r.steps(150);
+        r.show("recover");
+        assert!((DQuat::from_slice(&r.v[11..]) * DVec3::Y).y > 0.995);
+    }
+}
+#[test]
+fn turns_pass_90_180_360() {
+    for m in 0..4 {
+        let mut r = Run::new(m, 200);
+        r.steps(100);
+        if m == 2 {
+            r.v[18] = 0.7;
+        } else {
+            r.v[17] = 0.75;
+        }
+        let mut last = r.out[10];
+        let mut sum = 0.;
+        let mut threshold = 90.;
+        for _ in 0..1600 {
+            r.steps(1);
+            r.v[23] = r.out[60];
+            sum += (r.out[10] - last + 180.).rem_euclid(360.) - 180.;
+            last = r.out[10];
+            if sum >= threshold {
+                r.show("turn");
+                threshold *= 2.;
+            }
+            if threshold > 360. {
+                break;
+            }
+        }
+        assert!(sum >= 360., "model {m}, yaw {sum}");
+    }
+}
+#[test]
+fn mavic_reference_speeds() {
+    for sport in [false, true] {
+        let mut r = Run::new(1, 200);
+        r.v[2] = if sport { 5. } else { 4. };
+        r.v[19] = 1.;
+        r.steps(300);
+        r.show("Mavic ascent");
+        assert!((r.v[9] - if sport { 8. } else { 6. }).abs() < 1.0);
+        r.v[19] = -1.;
+        r.steps(300);
+        r.show("Mavic descent");
+        assert!((r.v[9] + 6.).abs() < 1.);
+        r.v[19] = 0.;
+        r.v[16] = 1.;
+        r.steps(400);
+        r.show("Mavic speed");
+        assert!((r.v[10] - if sport { 21. } else { 15. }).abs() < 0.6);
+    }
+}
+#[test]
+fn reject_invalid_without_poisoning_state() {
+    let mut a = Aircraft::default();
+    let v = scenario(3, 200);
+    let mut bad = v;
+    for x in [f64::INFINITY, f64::NAN, f64::NEG_INFINITY] {
+        bad[15] = x;
+        assert!(a.tick(&bad, &[]).is_none());
+    }
+    assert_eq!(a.tick(&v, &[]), Aircraft::default().tick(&v, &[]));
+}
+
+#[test]
+fn all_swift_loads_change_mass_and_lift_response() {
+    let mut previous = f64::INFINITY;
+    for kg in [0., 0.065, 0.070, 0.080, 0.085, 0.090, 0.095, 0.100, 0.110] {
+        let mut r = Run::new(3, 200);
+        r.v[21] = kg;
+        r.v[15] = 1.;
+        r.steps(10);
+        assert!((r.out[55] - 1.06 - kg).abs() < 1e-8);
+        if kg > 0. {
+            assert!(r.out[57] < 0. && r.out[58] > 0.);
+        }
+        assert!(r.out[1] < previous);
+        previous = r.out[1];
+    }
+}
+
+#[test]
+fn replay_at_several_frame_rates_and_tick_schedules() {
+    // Sample one complete input trace with different render grouping. An
+    // overloaded server advances simulation time only when it runs a tick.
+    for m in 0..4 {
+        let trace = |fps: usize, tps: usize| {
+            let mut r = Run::new(m, 200);
+            for frame in 1..=fps * 120 / tps {
+                for tick in (frame - 1) * tps / fps..frame * tps / fps {
+                    r.v[16] = if tick < 30 { 0.15 } else { 0. };
+                    r.steps(1);
+                }
+            }
+            r.out
+        };
+        let expected = trace(60, 20);
+        for fps in [30, 60, 120, 144, 240] {
+            for tps in [10, 15, 20] {
+                assert_eq!(trace(fps, tps), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn vertical_takeoff_hover_and_touchdown() {
+    // A flat landing pad and a symmetric test hull. The GameTests exercise
+    // the actual Minecraft parts. Here only the pilot's sticks may change.
+    let pad = [
+        1., 1., 0.1, 0., 0., 0., 0., 0., 0., 1., 0.14, 0.1, 0.14, 0., -3., -1., -3., 3., 0., 3., 0.,
+    ];
+    for model in [0, 1, 3] {
+        let mut r = Run::new(model, 200);
+        r.v[6] = 0.;
+        let mut landed = false;
+        for tick in 0..400 {
+            let climb = if tick < 60 {
+                1.
+            } else if tick < 160 {
+                0.
+            } else {
+                -0.75
+            };
+            if model == 1 {
+                r.v[19] = climb / 6.;
+            } else {
+                // Simulated FPV pilot feathers the throttle using the variometer.
+                let error = climb - r.v[9];
+                r.v[15] = (0.5 + error * if error > 0. { 0.06 } else { 0.2 }).clamp(0., 1.);
+            }
+            r.steps_in(1, &pad);
+            assert!(r.v[6] >= -0.001);
+            if tick == 159 {
+                r.show("takeoff/hover");
+                assert!(r.v[6] > 1. && r.v[9].abs() < 0.1 && r.out[44] == 0.);
+            }
+            if tick >= 160 && r.out[44] != 0. {
+                r.show("landing");
+                assert!(r.out[45] < 1.5 && r.out[51] == 0.);
+                r.v[3] = 0.;
+                r.steps_in(100, &pad);
+                assert!(r.v[6].abs() < 0.001 && r.v[9].abs() < 0.001);
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "failed to land model {model}");
+    }
+}

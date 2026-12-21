@@ -13,9 +13,6 @@ final class SwiftHud {
     private static final ResourceLocation DIGITS = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "textures/gui/swift_digits.png");
     private static final int WIDTH = 2048, HEIGHT = 1536, SPACING = 65;
     private static final String GLYPHS = "0123456789-:.";
-    private static int lastDrone = -1, lastTick;
-    private static long lastStart;
-    private static double used;
 
     private SwiftHud() {}
 
@@ -30,7 +27,9 @@ final class SwiftHud {
 
         // Fixed sight and three short marks on each side. Its optical centre is (1016,770).
         sprite(g, w/2 - 296, h/2 - 50, 720, 720, 588, 100);
-        sprite(g, left + 130, 185, 130, 185, 268, 68); // ACRO
+        String mode = FlightHud.mode(drone);
+        if (mode.equals("ACRO")) sprite(g, left + 130, 185, 130, 185, 268, 68);
+        else label(g, left + 130, 185, mode);
         sprite(g, left + 138, middle + 765, 138, 765, 55, 90);
         number(g, left + 366, middle + 811, Integer.toString(drone.power()));
         sprite(g, left + 130, bottom + 1086, 130, 1086, 74, 44); // ALT
@@ -51,29 +50,21 @@ final class SwiftHud {
         number(g, right + 1794, 319, quality > 80 ? "25" : quality > 50 ? "100" : "250");
         sprite(g, right + 1822, 286, 1822, 286, 149, 66); // mW
 
-        updateMeter(drone, ticks);
-        number(g, right + 1860, bottom + 1104, Integer.toString((int)used));
-        sprite(g, right + 1886, bottom + 1060, 1886, 1060, 76, 88); // mAh
-        float remaining = 1 - (float)Math.min(1, used / 5000);
-        int voltage = Math.round(335 + 85 * remaining - 0.15f * drone.power());
-        text(g, right + 1664, bottom + 1203, voltage / 100 + "." + pair(voltage % 100));
-        sprite(g, right + 1891, bottom + 1174, 1891, 1174, 50, 62); // V
-        battery(g, right + 1564, bottom + 1150, remaining);
+        int charge = FlightHud.battery(drone);
+        if (charge >= 0) {
+            label(g, right + 1650, bottom + 1070, Math.round(drone.telemetry()[28]) + " W");
+            label(g, right + 1650, bottom + 1170, charge + "%");
+            battery(g, right + 1564, bottom + 1150, charge / 100f);
+        }
         g.pose().popPose();
     }
 
-    // One active FPV feed. Accumulate once per game tick regardless of FPS or display mode.
-    // The X4 meter is visual only, so the flight controller never cuts power.
-    private static void updateMeter(Swift drone, int ticks) {
-        long start = drone.level().getGameTime() - ticks;
-        if (drone.getId() != lastDrone || start != lastStart || ticks < lastTick) {
-            lastDrone = drone.getId();
-            lastStart = start;
-            lastTick = 0;
-            used = 0;
-        }
-        used = Math.min(99999, used + Math.max(0, ticks - lastTick) * drone.power() / 120.0);
-        lastTick = ticks;
+    private static void label(GuiGraphics g, int x, int y, String value) {
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().scale(7, 7, 1);
+        g.drawString(Minecraft.getInstance().font, value, 0, 0, 0xffffffff);
+        g.pose().popPose();
     }
 
     private static void battery(GuiGraphics g, int x, int y, float remaining) {

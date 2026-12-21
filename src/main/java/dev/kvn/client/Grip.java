@@ -224,10 +224,10 @@ public final class Grip implements IClientItemExtensions {
             pose.scale(size, size, size);
             MavicModels.radio(stack, pose, buffers, light);
             var keys = Minecraft.getInstance().options;
-            float left = Boolean.compare(keys.keyJump.isDown(), keys.keyShift.isDown()) * up;
-            float right = Boolean.compare(keys.keyUp.isDown(), keys.keyDown.isDown()) * up;
-            float side = Boolean.compare(keys.keyRight.isDown(), keys.keyLeft.isDown()) * up;
-            arm(pose, buffers, light, false, -0.37f, 0.085f + 0.02f * left, -0.018f);
+            float left = DroneInput.stick(0, Boolean.compare(keys.keyJump.isDown(), keys.keyShift.isDown())) * up;
+            float right = DroneInput.stick(2, Boolean.compare(keys.keyUp.isDown(), keys.keyDown.isDown())) * up;
+            float side = DroneInput.stick(3, Boolean.compare(keys.keyRight.isDown(), keys.keyLeft.isDown())) * up;
+            arm(pose, buffers, light, false, -0.37f + 0.018f * DroneInput.stick(1, 0) * up, 0.085f + 0.02f * left, -0.018f);
             arm(pose, buffers, light, true, 0.37f + 0.018f * side, 0.085f + 0.02f * right, -0.018f);
         } else if (stack.is(KvnMod.CONTROLLER.get())) {
             float up = raise(Minecraft.getInstance().player, stack, partial);
@@ -456,7 +456,7 @@ public final class Grip implements IClientItemExtensions {
                 Rotor rotor = rotors.get(i);
                 pose.pushPose();
                 pose.translate(rotor.x, 0, rotor.z);
-                pose.mulPose(Axis.YP.rotation(rotor.direction * entity.rotorAngle(partial)));
+                pose.mulPose(Axis.YP.rotation(rotor.direction * entity.rotorAngle(i, partial)));
                 pose.translate(-rotor.x, 0, -rotor.z);
                 renderer.renderQuadList(pose, vertices, rotor.faces, model, light, OverlayTexture.NO_OVERLAY);
                 pose.popPose();

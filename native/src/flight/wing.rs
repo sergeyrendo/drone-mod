@@ -1,0 +1,92 @@
+use super::{
+    controller::{wrap, Command},
+    motors::Load,
+    profile::{Frame, Wing},
+    rigid_body::{Body, G, RHO},
+};
+use glam::DVec3;
+
+/// Lift is normal to the relative air velocity. Attached flow transitions
+/// continuously to a separated, flat-plate approximation beyond stall.
+pub fn aerodynamic(
+    b: &Body,
+    f: &Frame,
+    wing: Wing,
+    air: DVec3,
+    c: &Command,
+    point: Option<DVec3>,
+) -> Load {
+    let speed = air.length();
+    let dynamic = 0.5 * RHO * speed * speed;
+    let q_s = dynamic * wing.area;
+    let alpha = (-air.y).atan2(air.z);
+    let stall = wing.stall_deg.to_radians();
+    let blend = ((alpha.abs() - stall) / 0.28).clamp(0., 1.);
+    let cl = (wing.cl0 + wing.lift_slope * alpha.clamp(-stall, stall)) * (1. - blend)
+        + blend * (2. * alpha).sin();
+    let cd = wing.cd0 + wing.induced * cl * cl + 1.3 * blend * alpha.sin().powi(2);
+    let lift = DVec3::new(0., air.z, -air.y).normalize_or_zero();
+    let mut force = q_s * (cl * lift - cd * air.normalize_or_zero());
+    let sideslip = (air.x / speed.max(0.1)).clamp(-1., 1.);
+    force.x -= q_s * 0.52 * sideslip;
+    let angles = b.angles();
+    let mut bank = c.axes.z * 0.96;
+    let mut glide = if c.power < 0.08 { 0.085 } else { 0. };
+    if let Some(p) = point {
+        let horizontal = p.x.hypot(p.z);
+        if horizontal > 0.5 {
+            bank += wrap((-p.x).atan2(p.z) - angles.y) * 1.3;
+        }
+        glide = (-p.y).atan2(horizontal);
+    }
+    bank = bank.clamp(-1.04, 1.04);
+    // Trim for current wing loading, then trade altitude for speed below stall.
+    let trim =
+        ((f.mass * G / (q_s.max(1.) * bank.cos()) - wing.cl0) / wing.lift_slope).clamp(-0.08, 0.17);
+    let recovery = ((14. - speed) / 7.).clamp(0., 1.);
+    let pitch = (glide - trim + c.axes.x * 0.8).max(-1.3 + 1.8 * recovery);
+    let yaw_rate = -G * angles.z.sin() / speed.max(9.) + c.axes.y * 0.5;
+    let demand = DVec3::new(
+        wrap(pitch - angles.x) * 2.8,
+        yaw_rate,
+        wrap(bank - angles.z) * 3.2,
+    );
+    let rate = c.rate;
+    let error = demand.clamp(-rate, rate) - b.omega;
+    // Control surface forces scale with dynamic pressure. Finite deflection
+    // and gain scheduling prevent excessive servo authority in fast dives.
+    let scale = q_s / (q_s + 95.);
+    let response = DVec3::new(8., 6., 8.) * error * scale;
+    let limits =
+        DVec3::new(wing.chord, wing.span, wing.span) * q_s * DVec3::new(0.16, 0.032, 0.044);
+    let mut torque =
+        (f.inertia * response + b.omega.cross(f.inertia * b.omega)).clamp(-limits, limits);
+    torque.x += q_s * wing.chord * 0.12 * (alpha - trim).sin();
+    torque.y += q_s * wing.span * 0.011 * sideslip;
+    Load { force, torque }
+}
+#[cfg(test)]
+mod tests {
+    use super::super::{profile::HORNET, scenario};
+    use super::*;
+    #[test]
+    fn stall_and_control_authority() {
+        let f = Frame::new(HORNET, 0., -1);
+        let mut v = scenario(HORNET, 200);
+        v[18] = 1.;
+        let c = Command::from(&v, &f);
+        let wing = f.spec.wing.unwrap();
+        let forces = |speed: f64, angle: f64| {
+            let air = glam::DQuat::from_rotation_x(angle.to_radians()) * DVec3::Z * speed;
+            let load = aerodynamic(&Body::default(), &f, wing, air, &c, None);
+            (
+                load.force
+                    .dot(DVec3::new(0., air.z, -air.y).normalize_or_zero()),
+                load.torque.z,
+            )
+        };
+        assert_eq!(forces(0., 0.), (0., 0.));
+        assert!(forces(20., wing.stall_deg).0 > forces(20., 35.).0);
+        assert!(forces(20., 0.).1 > forces(4., 0.).1);
+    }
+}

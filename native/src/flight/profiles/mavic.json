@@ -1,0 +1,17 @@
+{
+  "mass_kg": 0.92,
+  "inertia": [0.009, 0.019, 0.012],
+  "cda": [0.024, 0.047, 0.013],
+  "arm_xz": [0.134, 0.135],
+  "diameter": 0.239,
+  "max_n": 5.9,
+  "max_rpm": 8700,
+  "rise": 0.067,
+  "fall": 0.088,
+  "rotor_inertia": 0.000022,
+  "reaction_arm": 0.016,
+  "rates_deg": [150, 200, 150],
+  "battery_wh": 77,
+  "efficiency": 0.38,
+  "pitch_speed": 26
+}

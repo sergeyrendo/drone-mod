@@ -6,16 +6,20 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.client.ParticleStatus;
 import net.minecraft.world.phys.Vec3;
 import dev.kvn.SkyBurst.Kind;
+import dev.kvn.MavicCamera;
 
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.nio.FloatBuffer;
+import java.util.Properties;
 import java.util.zip.GZIPInputStream;
 
 /** JNI checks use the shipped library and mesh without starting a game or an OpenGL context. */
 public final class NativeClientTest {
     public static void main(String[] args) throws IOException {
         camera();
+        pilotSettings();
         tracks();
         meshAndSling();
         fiber();
@@ -134,6 +138,39 @@ public final class NativeClientTest {
                 }
             }
         }
+        var frame = new Quaternionf().rotationYXZ(-179 * rad, 12 * rad, -21 * rad);
+        var camera = MavicCamera.stabilize(frame, -179, 90);
+        var expected = new Quaternionf().rotationYXZ(179 * rad, 90 * rad, 0);
+        assert Math.abs(expected.dot(camera)) > .999999f;
+        var joint = MavicCamera.joint(frame, camera);
+        var left = camera.transformPositiveX(new Vector3f());
+        assert left.dot(joint.transformPositiveX(new Vector3f())) > .999999f;
+        var bounded = MavicCamera.stabilize(new Quaternionf(), 125, -90);
+        assert Math.abs(bounded.dot(new Quaternionf().rotationYXZ(-27 * rad, -35 * rad, 0))) > .999999f;
+    }
+
+    private static void pilotSettings() {
+        var config = new Properties();
+        config.setProperty("kvnFov", "NaN");
+        config.setProperty("swiftTilt", "-15");
+        config.setProperty("ratePitch", "Infinity");
+        config.setProperty("expo", "1.1");
+        var settings = new PilotSettings(config);
+        assert Math.abs(settings.kvnFov - Math.toRadians(75)) < 1e-6;
+        assert Math.abs(settings.swiftTilt - Math.toRadians(-15)) < 1e-6;
+        assert settings.ratePitch == 1 && settings.expo == .25f;
+        var sample = FloatBuffer.wrap(new float[]{.2f, -1, .7f, -.3f});
+        var channels = new float[4];
+        assert settings.read(sample, channels);
+        assert Arrays.equals(channels, new float[]{1, .2f, .3f, .7f});
+        config.setProperty("gamepad", "false");
+        config.setProperty("throttleAxis", "3");
+        config.setProperty("rollAxis", "-2");
+        settings = new PilotSettings(config);
+        assert settings.read(sample, channels);
+        assert Arrays.equals(channels, new float[]{.7f, .2f, .3f, 1});
+        assert !settings.read(sample.limit(2), channels);
+        assert !settings.read(sample.limit(4).put(0, Float.NaN), channels);
     }
 
     private static void tracks() throws IOException {
@@ -171,6 +208,24 @@ public final class NativeClientTest {
         NativeClient.routeLook(look, -16, 8, 4, false);
         NativeClient.routeLook(look, 29, -70, 4, true);
         assert Arrays.equals(look, new float[]{-2, -4, 0.5f, -0.95f});
+        // Simulate one second of mouse travel split into uneven display frames.
+        // The game consumes and clears accumulated deltas only on 20 Hz ticks.
+        for (int frames : new int[]{30, 60, 120, 144, 240}) {
+            Arrays.fill(look, 0);
+            int lastTick = 0;
+            float pitch = 0, roll = 0;
+            for (int i = 1; i <= frames; i++) {
+                NativeClient.routeLook(look, 12f / frames, -7f / frames, 2, false);
+                int tick = i * 20 / frames;
+                if (tick != lastTick) {
+                    pitch += look[0];
+                    roll += look[1];
+                    look[0] = look[1] = 0;
+                    lastTick = tick;
+                }
+            }
+            assert Math.abs(pitch - 3.5f) < 1e-5f && Math.abs(roll - 6) < 1e-5f;
+        }
         double[] contacts = {0, 0, 1, 0, 0, 0, 0, 2, 1, 3, 0, -4, 0, 1, 0, 1, 3, 0};
         int visible = NativeClient.radar(contacts, 0, 0, 0, 1, 5, true);
         assert visible == 1;

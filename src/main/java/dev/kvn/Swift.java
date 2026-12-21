@@ -66,7 +66,7 @@ public final class Swift extends Drone {
     @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.SWIFT.get()); }
     public ItemStack battery() { return entityData.get(BATTERY); }
     public ItemStack payload() { return entityData.get(PAYLOAD); }
-    @Override boolean signal() { return !battery().isEmpty(); }
+    @Override boolean signal() { return !battery().isEmpty() && flight.battery > 0; }
 
     @Override protected double flightMass() {
         return EMPTY_MASS + (payload().getItem() instanceof Pod pod ? pod.mass : 0);
@@ -100,6 +100,12 @@ public final class Swift extends Drone {
         return true;
     }
 
+    private ItemStack storedBattery() {
+        ItemStack stack = battery().copy();
+        if (!stack.isEmpty() && flight.battery < 1) StackData.update(stack, tag -> tag.putDouble("Charge", flight.battery));
+        return stack;
+    }
+
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
         ItemStack held = player.getItemInHand(hand);
         boolean battery = held.is(KvnMod.SWIFT_BATTERY.get());
@@ -112,11 +118,11 @@ public final class Swift extends Drone {
         if (held.isEmpty()) {
             if (player.isShiftKeyDown() && (!payload().isEmpty() || !battery().isEmpty())) {
                 var slot = payload().isEmpty() ? BATTERY : PAYLOAD;
-                player.setItemInHand(hand, entityData.get(slot).copy());
+                player.setItemInHand(hand, slot == BATTERY ? storedBattery() : entityData.get(slot).copy());
                 entityData.set(slot, ItemStack.EMPTY);
             } else {
                 player.setItemInHand(hand, getPickResult());
-                if (!battery().isEmpty()) player.getInventory().placeItemBackInInventory(battery().copy());
+                if (!battery().isEmpty()) player.getInventory().placeItemBackInInventory(storedBattery());
                 if (!payload().isEmpty()) player.getInventory().placeItemBackInInventory(payload().copy());
                 discard();
                 return InteractionResult.CONSUME;
@@ -134,6 +140,7 @@ public final class Swift extends Drone {
                 player.displayClientMessage(Component.translatable("kvn.swift.space"), true);
                 return InteractionResult.CONSUME;
             }
+            if (battery) loadCharge(held);
             if (!player.getAbilities().instabuild) held.shrink(1);
             player.displayClientMessage(Component.translatable("kvn.swift.installed",
                     entityData.get(slot).getHoverName()), true);

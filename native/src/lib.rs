@@ -1,4 +1,4 @@
-//! KVN gameplay and geometry. The JVM owns all mutable per-entity state.
+//! KVN gameplay and geometry. The flight registry owns per-aircraft dynamics.
 //! JNI calls copy numeric data only and retain no Java references.
 mod airframe;
 mod animation;
@@ -12,3 +12,12 @@ mod fiber;
 pub mod flight;
 mod scan;
 mod suspension;
+
+/// Bump alongside NativeLoader.API_VERSION when the interface or data layout changes.
+#[no_mangle]
+pub extern "system" fn Java_dev_kvn_NativeLoader_apiVersion(
+    _env: *mut jni_sys::JNIEnv,
+    _class: jni_sys::jclass,
+) -> jni_sys::jint {
+    2
+}

@@ -1,106 +1,73 @@
-//! Off-centre net impacts and motion with a damaged rotor.
-use super::{attitude, length, product, Quaternion, GRAVITY, MASS};
+//! An inelastic net capture. The retained mesh is a distributed mass,
+//! approximated by a thin shell around the aircraft's principal axes.
+use super::profile::Frame;
 use crate::arrays::{read, write};
+use glam::{DQuat, DVec3};
 use jni_sys::{jclass, jdoubleArray, JNIEnv};
 
-fn limited([x, y, z]: [f64; 3], limit: f64) -> [f64; 3] {
-    let factor = limit / length(x, y, z).max(limit);
-    [x * factor, y * factor, z * factor]
-}
-
-fn catch_net([vx, vy, vz, ix, iy, iz, ax, ay, az]: [f64; 9]) -> [f64; 6] {
-    // The trailing mesh pulls slightly above the centre of mass.
-    let ay = ay + 0.18;
-    let (x, y, z) = (ix - vx, iy - vy, iz - vz);
-    let [sx, sy, sz] = limited([ay * z - az * y, az * x - ax * z, ax * y - ay * x], 0.32);
-    let [dx, dy, dz] = limited(
-        [
-            vx * 0.24 + ix * 0.18,
-            vy * 0.24 + iy * 0.18,
-            vz * 0.24 + iz * 0.18,
-        ],
-        0.42,
-    );
-    [dx, dy, dz, sx, sy, sz]
-}
-
-fn slerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
-    let dot = a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let (left, right) = if dot.abs() < 0.999999 {
-        let theta = dot.abs().acos();
-        (
-            ((1.0 - t) * theta).sin() / theta.sin(),
-            (t * theta).sin() / theta.sin(),
-        )
+const MESH_KG: f64 = 0.12;
+pub fn attach_net(frame: &mut Frame) {
+    // Equivalent spherical radius, in metres; intentionally approximate.
+    let radius = if frame.spec.wing.is_some() {
+        0.85
     } else {
-        (1.0 - t, t)
+        0.29
     };
-    let right = if dot < 0.0 { -right } else { right };
-    let q: Quaternion = std::array::from_fn(|i| a[i] * left + b[i] * right);
-    let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if norm > 0.0 {
-        q.map(|x| x / norm)
-    } else {
-        a
-    }
+    frame.mass += MESH_KG;
+    frame.inertia += DVec3::splat(2. * MESH_KG * radius * radius / 3.);
 }
 
-fn damaged(input: [f64; 14]) -> [f64; 8] {
-    let [vx, vy, vz, x, y, z, w, heading, rate, side_x, side_z, spin, mavic, ground] = input;
-    let identity = [0.0, 0.0, 0.0, 1.0];
-    if ground != 0.0 && vy <= 0.0 {
-        let [x, y, z, w] = attitude(identity, heading, 0.0, 0.0);
-        return [0.0, -GRAVITY, 0.0, x, y, z, w, 0.0];
+fn catch_net(v: [f64; 19]) -> [f64; 6] {
+    if !v.iter().all(|n| n.is_finite()) {
+        return [0.; 6];
     }
-    let mavic = mavic != 0.0;
-    let rate = if mavic {
-        rate + 0.13 * (12.0 * spin.clamp(-1.0, 1.0) - rate)
-    } else {
-        0.0
-    };
-    let heading = heading + rate;
-    let norm = side_x.hypot(side_z);
-    let sx = side_x / norm.max(1.0);
-    let sz = side_z / norm.max(1.0);
-    let mut bank = attitude(identity, heading, 0.0, 0.0);
-    if norm > 0.0 {
-        let angle: f64 = if mavic { 0.76 } else { 1.12 };
-        let (s, c) = (angle * 0.5).sin_cos();
-        bank = product(bank, [sz * s, 0.0, -sx * s, c]);
+    let mut frame = Frame::new((v[9] as usize).min(3), v[10].clamp(0., 5.), v[11] as i32);
+    let q = DQuat::from_slice(&v[12..16]);
+    if !(0.5..=2.).contains(&q.length_squared()) {
+        return [0.; 6];
     }
-    let [x, y, z, w] = slerp(attitude([x, y, z, w], rate, 0.0, 0.0), bank, 0.18);
-    let (s, c) = (-heading.to_radians()).sin_cos();
-    let drift = if mavic { 0.053 } else { 0.029 };
-    let gravity = if mavic { GRAVITY } else { GRAVITY * MASS };
+    let inv = q.normalize().conjugate();
+    let speed = DVec3::from_slice(&v) * 20.;
+    let incoming = DVec3::from_slice(&v[3..]) * 20.;
+    let arm = inv * DVec3::from_slice(&v[6..]) - frame.com;
+    let omega = DVec3::from_slice(&v[16..]);
+    let reduced = frame.mass * MESH_KG / (frame.mass + MESH_KG);
+    let momentum = frame.inertia * omega;
+    attach_net(&mut frame);
+    let linear = speed + (incoming - speed) * (MESH_KG / frame.mass);
+    // Only the component captured off-centre transfers angular momentum.
+    // The remaining momentum is carried by the deforming net.
+    let transfer = arm.cross(inv * (incoming - speed)) * reduced;
+    let angular = momentum / frame.inertia
+        + transfer / (frame.inertia + DVec3::splat(reduced * arm.length_squared()));
     [
-        (vx + (c * sx + s * sz) * drift) * 0.965,
-        (vy - gravity) * 0.956,
-        (vz + (c * sz - s * sx) * drift) * 0.965,
-        x,
-        y,
-        z,
-        w,
-        rate,
+        linear.x / 20.,
+        linear.y / 20.,
+        linear.z / 20.,
+        angular.x,
+        angular.y,
+        angular.z,
     ]
 }
 
 step!(Java_dev_kvn_FlightPhysics_catchNet, catch_net);
-step!(Java_dev_kvn_FlightPhysics_damaged, damaged);
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn net_limits() {
-        let v = catch_net([0., 0., 0., 0., 0., 5., 1., 0., 0.]);
-        assert!((length(v[0], v[1], v[2]) - 0.42).abs() < 1e-10);
-        assert!((length(v[3], v[4], v[5]) - 0.32).abs() < 1e-10);
-    }
-
-    #[test]
-    fn opposite_rotors_balance_bank() {
-        let d = damaged([0., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 2., 1., 0.]);
-        assert_eq!([d[0], d[2], d[3], d[5]], [0.; 4]);
-        assert!(d[1] < 0. && d[7] > 0.);
+    fn inelastic_capture_conserves_linear_momentum_and_respects_contact_side() {
+        let mut v = [0.; 19];
+        v[15] = 1.;
+        v[11] = -1.;
+        v[2] = 0.7;
+        v[5] = 1.8;
+        let center = catch_net(v);
+        assert_eq!(&center[3..], &[0.; 3]);
+        assert!(((1.5 + MESH_KG) * center[2] - 1.5 * v[2] - MESH_KG * v[5]).abs() < 1e-10);
+        v[6] = 0.3;
+        let left = catch_net(v);
+        v[6] = -0.3;
+        let right = catch_net(v);
+        assert!(left[4] < 0. && right[4] == -left[4]);
     }
 }

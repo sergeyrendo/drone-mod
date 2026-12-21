@@ -135,6 +135,13 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.fiber").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.pod").withStyle(ChatFormatting.GREEN));
         }
+        if (stack.is(KvnMod.RC_PRO.get()) || stack.is(KvnMod.CONTROLLER.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.flight", DroneInput.MODE.getTranslatedKeyMessage(),
+                    DroneInput.TELEMETRY.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+        } else if (stack.is(KvnMod.LAPTOP.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.plane", DroneInput.TELEMETRY.getTranslatedKeyMessage())
+                    .withStyle(ChatFormatting.AQUA));
+        }
     }
 
     @SubscribeEvent
@@ -254,8 +261,15 @@ public final class FpvHud {
 
     private static void telemetry(GuiGraphics g, Drone drone, int ticks, float pitch, int w, int h) {
         int right = w - WIDTH, bottom = h - HEIGHT;
-        region(g, 0, 0, 0, 0, 135, 51);                                  // ACRO
-        region(g, 535 + right / 2, 10, 535, 10, 285, 60);                 // voltage
+        String mode = FlightHud.mode(drone);
+        if (mode.equals("ACRO")) region(g, 0, 0, 0, 0, 135, 51);
+        var font = Minecraft.getInstance().font;
+        g.pose().pushPose();
+        g.pose().scale(3.5f, 3.5f, 1);
+        if (!mode.equals("ACRO")) g.drawString(font, mode, 5, 5, 0xffffffff, false);
+        int battery = FlightHud.battery(drone);
+        if (battery >= 0) g.drawCenteredString(font, "BAT " + battery + "%", w / 7, 5, 0xffffffff);
+        g.pose().popPose();
         region(g, 0, 425 + bottom, 0, 425, 212, 165);                     // link
         region(g, 1025 + right, 390 + bottom, 1025, 390, 255, 117);
         region(g, 1025 + right, 507 + bottom, 1025, 507, 96, 37);

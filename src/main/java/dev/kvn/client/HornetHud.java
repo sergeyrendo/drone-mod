@@ -158,7 +158,9 @@ final class HornetHud {
 
     private static void instruments(Graphics2D g, Hornet craft) {
         var mc = Minecraft.getInstance();
-        var motion = craft.getDeltaMovement();
+        var t = craft.telemetry();
+        var motion = t[29] > 0 ? new Vec3(t[0], t[1], t[2]) : craft.getDeltaMovement().scale(20);
+        double airspeed = motion.subtract(t[23], t[24], t[25]).length();
         double distance = craft.distanceTo(mc.player);
         double height = craft.getY()-mc.player.getY();
         int quality = Mth.clamp(100-(int)(distance*100/Hornet.RANGE),0,100);
@@ -199,8 +201,14 @@ final class HornetHud {
         }
         panel(g,W-124,91,116,34,INK);
         label(g,"UAV SYSTEM",W-66,104,10,WHITE);
-        label(g,"OSD - ACTIVE",W-66,119,13,WHITE);
+        int charge = FlightHud.battery(craft);
+        label(g,charge < 0 ? "OSD - ACTIVE" : "BAT " + charge + "%",W-66,119,13,charge >= 0 && charge < 15 ? RED : WHITE);
 
+        double wind = craft.crosswind();
+        if (Math.abs(wind) >= .05) {
+            panel(g,CX-45,54,90,23,INK);
+            label(g,fmt("%s  %.1f m/s",wind > 0 ? "→" : "←", Math.abs(wind)),CX,70,14,new Color(106,195,255));
+        }
         for (int angle=heading-50;angle<=heading+50;angle++) {
             if (angle%5!=0) continue;
             int x=CX+4*(angle-heading);
@@ -214,7 +222,7 @@ final class HornetHud {
         panel(g,CX-24,120,48,20,INK);
         label(g,heading+"°",CX,135,13,GREEN);
         label(g,fmt("FLT %02d:%02d:%02d",time/3600,time/60%60,time%60),CX-128,150,13,GREEN);
-        tape(g,-1,"AS (m/s)",motion.length()*20,1);
+        tape(g,-1,t[29] > 0 ? "AS (m/s)" : "GS (m/s)",airspeed,1);
         tape(g,1,"ALT (m)",height,2);
         for (int i : new int[]{-1,1}) {
             g.setColor(SHADOW);
@@ -244,7 +252,7 @@ final class HornetHud {
             g.drawString(data,W-43-g.getFontMetrics().stringWidth(data)/2,y+34);
         }
         label(g,fmt("D  %.0f / 15000 m",distance),232,H-43,14,GOLD);
-        label(g,fmt("VS  %+.1f m/s",motion.y*20),223,H-23,13,GREEN);
+        label(g,fmt("VS  %+.1f m/s",motion.y),223,H-23,13,GREEN);
         label(g,fmt("P  %+.1f°",-craft.noseAngle()),737,H-43,14,GREEN);
         float roll = craft.orientation(1).getEulerAnglesYXZ(new Vector3f()).z*Mth.RAD_TO_DEG;
         label(g,fmt("R  %+.1f°",roll),737,H-23,14,GREEN);
