@@ -10,11 +10,9 @@
 
 ## В Minecraft
 
-<<<<<<< Updated upstream
-Для Windows x64 скопируйте JAR-файлы из `build/mods` в `mods` игры Minecraft Java 1.21.1 с NeoForge 21.1.268. Для сетевой игры обновите KVN на сервере и у всех игроков.
-=======
-Используйте Minecraft Java 1.21.1 с NeoForge 21.1.268. Скопируйте файлы из `build/mods` в папку `mods` экземпляра игры. Для игры по сети установите мод на сервер и на клиенты. Сборка содержит библиотеку Rust для той ОС и архитектуры, на которой собран мод.
->>>>>>> Stashed changes
+Используйте Minecraft Java 1.21.1 с NeoForge 21.1.268. На клиенте скопируйте все четыре JAR из `build/mods` в папку `mods` игры. На выделенном сервере нужны KVN, SnAssets Particles и Advanced Fire System. Обновляйте KVN на сервере и у всех игроков одновременно.
+
+В JAR встроена библиотека Rust для той ОС и архитектуры, на которой собран мод. Для Windows x64 используйте сборку с суффиксом `windows-x86_64`.
 
 В творческом режиме откройте вкладку **KVN FPV**. Предметы также можно получить командами `/give @s kvn:drone`, `/give @s kvn:controller` и `/give @s kvn:fpv_goggles`.
 
@@ -217,10 +215,6 @@
 
 Для экспорта модема и кабеля запустите `node blockbench/export.mjs fiber_modem fiber_optic_cable`. Группы `idle` и `linked` отвечают за индикаторы и штекер. Для просмотра в Blockbench включайте только одну из них.
 
-<<<<<<< Updated upstream
-Для сборки на Windows нужны JDK 21 и Rust. В корне проекта выполните `.\kvn.bat build prepareMods`. Готовые игровые ресурсы уже входят в репозиторий.
-=======
-Команда `node blockbench/export.mjs` обновит OBJ, MTL и PNG всех пяти моделей в `src/main/resources/assets/kvn`. Скрипт рассчитан на меши из треугольников и четырёхугольников с запечёнными поворотами и встроенными PNG. Материалы с одинаковыми именами общие.
+Команда `node blockbench/export.mjs` обновит OBJ, MTL и PNG всех моделей из списка экспортёра в `src/main/resources/assets/kvn`. Скрипт рассчитан на меши из треугольников и четырёхугольников с запечёнными поворотами и встроенными PNG. Материалы с одинаковыми именами общие.
 
 Для сборки нужны JDK 21 и Rust с Cargo. Выполните `.\kvn.bat build prepareMods` в Windows или `./gradlew build prepareMods` в Linux. JAR появится в `build/libs`, комплект с зависимостями — в `build/mods`. Готовые игровые ресурсы уже входят в репозиторий, запуск экспортёра нужен только после правок в Blockbench.
->>>>>>> Stashed changes

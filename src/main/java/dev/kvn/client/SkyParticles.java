@@ -396,11 +396,7 @@ public final class SkyParticles {
         // Debris from nearby impacts cannot exhaust the cloud allowance.
         int detail=blastBudget--<=3 ? 4 : step;
         var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),blast.x,blast.y,blast.z,0,0,0);
-<<<<<<< Updated upstream
-        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,burst.kind(),detail);
-=======
-        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,air,detail,scale);
->>>>>>> Stashed changes
+        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,burst.kind(),detail,scale);
         if (step>=4 || range>=48 || detailBudget<=0 || SkyEffectView.depthScale(range)<1) return;
         float heat=Mth.clamp((32f-range)/18f,0,1);
         if (hot && heat>0)

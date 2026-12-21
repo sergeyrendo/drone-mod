@@ -3,8 +3,11 @@ package dev.kvn;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -13,7 +16,20 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public class ControllerGameTests {
     @GameTest(template = "flight")
     public static void kvnHoldsThrottleAfterExit(GameTestHelper test) {
-        var pilot = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel();
+        // Make the owner discoverable without a client login and its mod payload handshake.
+        var pilot = KvnGameTests.crewMember(test);
+        pilot.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(2, 3, 2))));
+        level.addNewPlayer(pilot);
+        try {
+            checkThrottle(test, pilot);
+        } finally {
+            level.removePlayerImmediately(pilot, Entity.RemovalReason.DISCARDED);
+        }
+        test.succeed();
+    }
+
+    private static void checkThrottle(GameTestHelper test, ServerPlayer pilot) {
         var level = test.getLevel();
         var drone = test.spawn(KvnMod.FLYING_DRONE.get(), 5, 6, 5);
         var pos = test.absolutePos(new BlockPos(2, 2, 2));
@@ -52,6 +68,5 @@ public class ControllerGameTests {
         drone.tick();
         test.assertTrue(drone.power() == 0 && !drone.signal(), "Held power after cable loss");
         drone.discard();
-        test.succeed();
     }
 }

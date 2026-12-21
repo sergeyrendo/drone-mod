@@ -42,13 +42,9 @@ final class SkyBlast extends TextureSheetParticle {
 
     static void clear() { active.clear(); }
 
-<<<<<<< Updated upstream
-    void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail) {
+    void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail,float scale) {
         boolean air=material==SkyBurst.Kind.AIRBURST;
         SkyDust.emit(level,center,normal,material,textures,sheet);
-=======
-    void ignite(long seed,Vec3 normal,boolean air,int detail,float scale) {
->>>>>>> Stashed changes
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
