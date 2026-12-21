@@ -182,7 +182,6 @@ final class SkyOptics {
                 default -> "follow";
             };
             if (sky.reload()>0 || sky.ammo()==0) status = "reload";
-            if (sky.overheated() && state==SkyRanger.READY) status = "follow";
             var message = Component.translatable("kvn.sky.optic."+status);
             int left = Math.max(5,scaleX-77);
             int width = Math.max(52,mc.font.width(message)+10);

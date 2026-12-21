@@ -27,6 +27,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.entity.EntityLookup;
 import net.minecraft.world.level.entity.EntitySectionStorage;
@@ -107,26 +108,92 @@ public class KvnGameTests {
         test.succeed();
     }
 
-    @GameTest(template="flight",timeoutTicks=265)
-    public static void barrelCooling(GameTestHelper test) {
+    @GameTest(template="flight")
+    public static void ammoPersistence(GameTestHelper test) {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
         var data=new CompoundTag();
-        sky.addAdditionalSaveData(data);
-        data.putInt("BarrelHeat",99*12);
+        data.putInt("Ammo",12);
+        data.putInt("BarrelHeat",-1200);
         sky.readAdditionalSaveData(data);
-        test.assertTrue(sky.canFire() && Math.abs(sky.heat()-0.99f)<0.001f,"Cutout before round 100");
-        data.putInt("BarrelHeat",100*12);
-        sky.readAdditionalSaveData(data);
-        test.assertTrue(!sky.canFire() && sky.overheated(),"Saved heat above the limit allowed another shot");
-        data.putInt("BarrelHeat",-100*12);
-        sky.readAdditionalSaveData(data);
-        test.runAtTickTime(120,()->test.assertTrue(sky.overheated() && Math.abs(sky.heat()-0.5f)<0.02,
-                "Cooling should take 12 seconds"));
-        test.runAtTickTime(235,()->test.assertTrue(!sky.canFire(),"Barrel unlocked early"));
-        test.runAtTickTime(242,()->{
-            test.assertTrue(!sky.overheated() && sky.canFire(),"Barrel still hot after 12 seconds");
+        test.assertTrue(sky.canFire() && sky.ammo()==12,"Old overheat blocked the weapon or refilled the belt");
+        var saved=new CompoundTag();
+        sky.addAdditionalSaveData(saved);
+        test.assertTrue(!saved.contains("BarrelHeat"),"Obsolete heat saved");
+        sky.readAdditionalSaveData(saved);
+        test.assertTrue(sky.ammo()==12,"Partially spent belt refilled");
+        saved.putInt("Ammo",0);
+        sky.readAdditionalSaveData(saved);
+        test.assertTrue(!sky.canFire() && sky.ammo()==0,"Empty belt restored ammunition");
+        test.succeed();
+    }
+
+    @GameTest(template="steps",timeoutTicks=610)
+    public static void continuousFire(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        var level=test.getLevel();
+        for (int x=-4;x<=4;x++) {
+            for (int z=-5;z<=17;z++) level.setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            for (int y=0;y<8;y++) level.setBlock(base.offset(x,y,14),Blocks.BEDROCK.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var gunner=crewMember(test);
+        gunner.setPos(sky.position());
+        gunner.setYRot(0);
+        gunner.setXRot(0);
+        gunner.startRiding(sky,true);
+        sky.controls(gunner,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
+        var fire=new FlightControl.Crew(0,0,0,true,false,false,false,false,0,false,false);
+        for (int i=1;i<=516;i++) test.runAtTickTime(i,()->sky.controls(gunner,fire));
+        test.runAtTickTime(517,()->{
+            test.assertTrue(sky.ammo()==0 && !sky.canFire(),"Stopped firing with "+sky.ammo()+" rounds");
+            sky.controls(gunner,new FlightControl.Crew(0,0,0,false,true,false,false,false,0,false,false));
+            test.assertTrue(sky.reload()>0 && !sky.canFire(),"Reload did not start");
+        });
+        test.runAtTickTime(580,()->{
+            test.assertTrue(sky.ammo()==256 && sky.canFire(),"Could not fire after reload");
+            gunner.stopRiding();
             test.succeed();
         });
+    }
+
+    @GameTest(template="steps",timeoutTicks=60)
+    public static void shellIgnition(GameTestHelper test) {
+        var level=test.getLevel();
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,4);
+        var fire=ru.player.firesystem.fire.WorldFire.get(level);
+        // GameTestServer normally disables fire. Exercise both settings
+        // synchronously and restore the rule before the next world tick.
+        var rule=level.getGameRules().getRule(GameRules.RULE_DOFIRETICK);
+        boolean previous=rule.get();
+        var wall=test.absolutePos(new BlockPos(5,4,18));
+        try {
+            var blocks=java.util.List.of(Blocks.OAK_PLANKS,Blocks.WHITE_WOOL,Blocks.STONE,Blocks.OAK_LOG);
+            for (int i=0;i<blocks.size();i++) {
+                var block=blocks.get(i);
+                rule.set(i!=3,null);
+                for (int x=-2;x<=2;x++) for (int y=-2;y<=2;y++)
+                    level.setBlock(wall.offset(x,y,0),block.defaultBlockState(),2);
+                Vec3 point=Vec3.atCenterOf(wall).relative(Direction.NORTH,0.5);
+                var hit=new BlockHitResult(point,Direction.NORTH,wall,false);
+                SkySight.impact(level,sky,null,i,new SkySight.Hit(point,null,hit),new Vec3(0,0,1));
+                int burning=0;
+                for (var pos:BlockPos.betweenClosed(wall.offset(-2,-2,0),wall.offset(2,2,0))) {
+                    if (fire.burning(pos)) {
+                        test.assertTrue(level.getBlockState(pos).is(block),"Fire started off the wall");
+                        burning++;
+                    }
+                }
+                test.assertTrue(burning==(i<2 ? 1 : 0),"Unexpected ignition count "+burning+" on "+block
+                        +" doFireTick="+rule.get()+" after impact "+level.getBlockState(wall));
+                fire.clearNear(wall,4);
+            }
+        } finally {
+            rule.set(previous,null);
+            fire.clearNear(wall,4);
+        }
+        test.succeed();
     }
 
     @GameTest(template="flight")

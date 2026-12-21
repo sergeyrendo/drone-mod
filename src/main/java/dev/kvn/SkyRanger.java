@@ -34,10 +34,6 @@ import java.util.Optional;
 public final class SkyRanger extends Entity {
     public static final int DRIVER = 1, GUNNER = 2, COMMANDER = 3;
     public static final int CAPACITY = 256, RELOAD_TICKS = 60;
-    // Negative heat keeps the cutout engaged until fully cooled, even across reloads.
-    private static final int HEAT_PER_SHOT=12, MAX_HEAT=100*HEAT_PER_SHOT;
-    private static final int COOLING_TICKS=12*20;
-    private static final EntityDataAccessor<Integer> HEAT=integer();
     public static final float MIN_ELEVATION = -10, MAX_ELEVATION = 89;
     private static final List<EntityDataAccessor<Integer>> SEATS = List.of(integer(), integer(), integer());
     private static final EntityDataAccessor<Integer> AMMO = integer(), RELOAD = integer(), MARK_ENTITY = integer();
@@ -55,7 +51,7 @@ public final class SkyRanger extends Entity {
     private static final EntityDataAccessor<Vector3f> LEAD =
             SynchedEntityData.defineId(SkyRanger.class,EntityDataSerializers.VECTOR3);
     public static final int ACQUIRING = 0, TRACKING = 1, READY = 2, LIMIT = 3, BLOCKED = 4;
-    private final SkySight cannon = new SkySight();
+    final SkySight cannon = new SkySight();
     private int lookAroundUntil;
     private float barrelImpulse;
     private int nextDeflection;
@@ -83,7 +79,7 @@ public final class SkyRanger extends Entity {
     private Vec3 pushVelocity=Vec3.ZERO;
     private final SkyCabin cabin = new SkyCabin();
     private int throttle, steer, driveUntil, fireUntil, nextShot, markedUntil;
-    private int shotTick=-10;
+    private int shotTick=-200;
     private float shotPartial, armorStroke;
     private Vec3 destination;
     private boolean localDriver;
@@ -111,7 +107,6 @@ public final class SkyRanger extends Entity {
         builder.define(HULL, new Vector3f());
         builder.define(GUN, new Vector3f());
         builder.define(AMMO, CAPACITY);
-        builder.define(HEAT,0);
         builder.define(RELOAD, 0);
         builder.define(HATCHES, 0);
         builder.define(BELTS, 0);
@@ -409,9 +404,7 @@ public final class SkyRanger extends Entity {
     }
 
     public int ammo() { return entityData.get(AMMO); }
-    public float heat() { return Math.abs(entityData.get(HEAT))/(float)MAX_HEAT; }
-    public boolean overheated() { return entityData.get(HEAT)<0; }
-    public boolean canFire() { return !overheated() && reload()==0 && ammo()>0; }
+    public boolean canFire() { return reload()==0 && ammo()>0; }
     public void beginRecoil(float partial) {
         shotTick=tickCount;
         shotPartial=partial;
@@ -482,13 +475,6 @@ public final class SkyRanger extends Entity {
         }
         drive();
         cannon.tick((ServerLevel)level(),this);
-        int heat=entityData.get(HEAT);
-        if (heat<0 || (heat>0 && tickCount-shotTick>5)) {
-            // Distribute fractional heat units without changing saved heat values.
-            int phase=tickCount%COOLING_TICKS;
-            int cooling=(phase+1)*MAX_HEAT/COOLING_TICKS-phase*MAX_HEAT/COOLING_TICKS;
-            entityData.set(HEAT,heat<0 ? Math.min(0,heat+cooling) : Math.max(0,heat-cooling));
-        }
         if (reload() > 0) {
             entityData.set(RELOAD, reload()-1);
             if (reload() == 0) {
@@ -608,8 +594,6 @@ public final class SkyRanger extends Entity {
         if (fireUntil <= tickCount || tickCount < nextShot || !canFire()) return;
         nextShot = tickCount + 2;
         entityData.set(AMMO, ammo() - 1);
-        int heat=entityData.get(HEAT)+HEAT_PER_SHOT;
-        entityData.set(HEAT,heat>=MAX_HEAT ? -MAX_HEAT : heat);
         cannon.fire((ServerLevel) level(), this, gunner, camera(GUNNER,1), barrelDirection(1));
         beginRecoil(1);
     }
@@ -1136,7 +1120,7 @@ public final class SkyRanger extends Entity {
 
     private void writeWeapon(CompoundTag tag) {
         tag.putInt("Ammo", ammo());
-        tag.putInt("BarrelHeat",entityData.get(HEAT));
+        tag.putInt("AmmoCapacity",CAPACITY);
         tag.putInt("Reload", reload());
     }
 
@@ -1154,13 +1138,12 @@ public final class SkyRanger extends Entity {
     private void readWeapon(CompoundTag tag) {
         if (tag.contains("Ammo")) {
             int rounds=tag.getInt("Ammo");
-            // Preserve rounds spent on existing V5.3 vehicles with the old feed.
-            if (!tag.contains("BarrelHeat") && rounds>=0 && rounds<=35) rounds+=CAPACITY-35;
+            // Only the original 35-round feed lacks both format markers.
+            // A nearly empty 256-round belt must stay empty across save/load.
+            if (!tag.contains("AmmoCapacity") && !tag.contains("BarrelHeat") && rounds>=0 && rounds<=35)
+                rounds+=CAPACITY-35;
             entityData.set(AMMO,Mth.clamp(rounds,0,CAPACITY));
         }
-        // Older saves can contain positive heat above the new cutout.
-        int heat=tag.getInt("BarrelHeat");
-        entityData.set(HEAT,heat>=MAX_HEAT ? -MAX_HEAT : Math.max(-MAX_HEAT,heat));
         entityData.set(RELOAD, Mth.clamp(tag.getInt("Reload"), 0, RELOAD_TICKS));
     }
 

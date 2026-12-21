@@ -50,12 +50,17 @@ neoForge {
 
 repositories {
     exclusiveContent {
+        forRepository { maven { url = 'https://www.cursemaven.com' } }
+        filter { includeModule 'curse.maven', 'advanced-fire-system-1859550' }
+    }
+    exclusiveContent {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
         filter { includeGroup 'maven.modrinth' }
     }
 }
 
 dependencies {
+    implementation "curse.maven:advanced-fire-system-1859550:${firesystem_file}"
     implementation "maven.modrinth:1bokaNcj:${xaero_version}"
     runtimeOnly "maven.modrinth:3w6lq0GG:${snassets_version}"
     // TaCZ is only used for local client testing.
@@ -98,9 +103,11 @@ tasks.named('jar') { archiveClassifier = platform }
 // Keep third-party mods as separate jars for a local client installation.
 tasks.register('prepareMods', Copy) {
     group = 'build'
-    description = 'Place the mod and its two required client dependencies in build/mods.'
+    description = 'Place the mod and its required dependencies in build/mods.'
     from(tasks.jar)
     from(configurations.runtimeClasspath) {
+        include "advanced-fire-system-1859550-${firesystem_file}.jar"
+        rename "advanced-fire-system-1859550-(.*).jar", 'firesystem-1.0.0.jar'
         include "1bokaNcj-${xaero_version}.jar", "3w6lq0GG-${snassets_version}.jar"
         rename "1bokaNcj-(.*).jar", 'xaerominimap-$1.jar'
         rename "3w6lq0GG-(.*).jar", 'snassets_particles-$1.jar'

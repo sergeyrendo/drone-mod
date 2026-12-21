@@ -5,8 +5,9 @@ KVN FPV для Minecraft 1.21.1
 ---------
 
 Нужны Java 21 и NeoForge 21.1.268 для Minecraft 1.21.1.
-Для клиента скопируйте все три JAR из build/mods в папку mods игры.
-Для выделенного сервера достаточно KVN и SnAssets Particles.
+Для клиента скопируйте все четыре JAR из build/mods в папку mods игры.
+Для выделенного сервера нужны KVN, SnAssets Particles и Advanced Fire System.
+Обновите KVN на обеих сторонах одновременно.
 Суффикс windows-x86_64 означает Windows x64. Для другой системы
 соберите мод на ней. Клиенту и серверу нужны JAR для своих
 операционных систем.
@@ -15,8 +16,14 @@ KVN FPV для Minecraft 1.21.1
 
 * Xaero's Minimap 26.6.0 для NeoForge 1.21.1, только на клиенте
   https://modrinth.com/mod/1bokaNcj/version/irjR7dHk
-* SnAssets Particles 1.0.1 на клиенте и сервере
+* SnAssets Particles 1.0.1 или 1.0.3 на клиенте и сервере
   https://modrinth.com/mod/3w6lq0GG/version/LyEE9aSZ
+* Advanced Fire System 1.0.0 на клиенте и сервере
+  https://www.curseforge.com/minecraft/mc-mods/advanced-fire-system/files/10119886
+
+Снаряды SkyRanger могут поджигать горючие блоки при прямом попадании.
+При выключенном doFireTick снаряды не поджигают блоки. Распространение
+огня и обугливание зависят от настроек Advanced Fire System.
 
 TaCZ 1.2.0-hotfix2 используется для проверки совместимости в runClient.
 Для обычной игры он необязателен.

@@ -1,4 +1,4 @@
-// node blockbench/skySounds.mjs <recording directory> [ffmpeg] [--gun-only]
+// node blockbench/skySounds.mjs <recording directory> [ffmpeg] [--gun-only|--blast-only]
 // Use mono samples to preserve OpenAL positioning. Source list in credits.txt.
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -43,14 +43,41 @@ function save(name,...layers) {
     const gain=(drive || 0.88)/peak(mix);
     const ceiling=drive ? 0.88/Math.tanh(drive) : 1;
     for (let i=0;i<mix.length;i++) mix[i]=drive ? ceiling*Math.tanh(mix[i]*gain) : mix[i]*gain;
+    if (name.startsWith('blast')) {
+        // Double RMS at the source. Minecraft clamps gain above one and
+        // uses it to change attenuation distance. Keep the same falloff.
+        const target=4*mix.reduce((sum,x)=>sum+x*x,0);
+        let lo=2, hi=8;
+        for (let pass=0;pass<18;pass++) {
+            const factor=(lo+hi)/2;
+            const energy=mix.reduce((sum,x)=>sum+(0.88*Math.tanh(factor*x/0.88))**2,0);
+            if (energy<target) lo=factor;
+            else hi=factor;
+        }
+        for (let i=0;i<mix.length;i++) mix[i]=0.88*Math.tanh(lo*mix[i]/0.88);
+    }
     ff([...pcm,'-i','pipe:0','-c:a','libvorbis','-q:a','6',
         fileURLToPath(new URL(name+'.ogg',out))],Buffer.from(mix.buffer));
     console.log(name,mix.length/hz,'s');
 }
+const bass=read('162363_71257-hq.mp3');
+function blasts(hit) {
+    const boom=read('189778_71257-hq.mp3');
+    for (let i=0;i<2;i++) {
+        save('blast'+i,
+            cut(boom,i?4.123:2.023,1.36,0.94,'highpass=f=32,lowpass=f=7800'),
+            cut(hit,0.601,0.32,0.73,low));
+    }
+    save('blast_far',cut(bass,0,0.51,0.91,'lowpass=f=970',0.82),
+        cut(boom,4.224,1.43,0.52,'lowpass=f=1300'));
+}
+const low='highpass=f=38,lowpass=f=245,bass=g=5:f=95';
+if (process.argv.includes('--blast-only')) {
+    blasts(read('182797_71257-hq.mp3'));
+    process.exit(0);
+}
 const gun=read('oerlikon.webm');
 const sky=read('skyranger-unian.wav');
-const bass=read('162363_71257-hq.mp3');
-const low='highpass=f=38,lowpass=f=245,bass=g=5:f=95';
 // Two individual transients from the brief burst under the soundtrack.
 // End before the next round and use field recordings for the outdoor decay.
 const report='highpass=f=82,lowpass=f=4100,equalizer=f=420:t=q:w=1:g=3';
@@ -68,13 +95,6 @@ save('gun_far',
 
 if (process.argv.includes('--gun-only')) process.exit(0);
 const hit=read('182797_71257-hq.mp3');
-const boom=read('189778_71257-hq.mp3');
-for (let i=0;i<2;i++) {
-    save('blast'+i,
-        cut(boom,i?4.123:2.023,1.36,0.94,'highpass=f=32,lowpass=f=7800'),
-        cut(hit,0.601,0.32,0.73,low));
-}
-save('blast_far',cut(bass,0,0.51,0.91,'lowpass=f=970',0.82),
-    cut(boom,4.224,1.43,0.52,'lowpass=f=1300'));
+blasts(hit);
 save('metal',cut(gun,134.36,0.216,1,'highpass=f=390',1.09));
 save('strike',cut(hit,5.775,0.24,1,'highpass=f=570'));

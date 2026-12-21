@@ -1,6 +1,7 @@
 package dev.kvn;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.phys.BlockHitResult;
@@ -8,18 +9,26 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import ru.player.firesystem.api.FireSystemApi;
+import ru.player.firesystem.fire.FireConfig;
+import ru.player.firesystem.fire.FireMaterials;
+import ru.player.firesystem.fire.WorldFire;
 import java.util.ArrayList;
 import java.util.List;
 
 final class SkySight {
     private static final float SHELL_POWER = 0.3f * 4.0f; // 30% of vanilla TNT
     private static final int WAVE_RADIUS = 5;
+    private static final Direction[] FACES=Direction.values();
     record Hit(Vec3 point, Entity entity, BlockHitResult block) {}
     private final List<Round> rounds = new ArrayList<>();
+    private Explosion detonated;
     final SkyRoute route = new SkyRoute();
 
     static Hit trace(SkyRanger sky, Vec3 start, Vec3 direction) {
@@ -148,6 +157,7 @@ final class SkySight {
         var blast=event.getExplosion();
         if (!(blast.getDirectSourceEntity() instanceof SkyRanger sky)
                 || !(event.getLevel() instanceof ServerLevel level)) return;
+        sky.cannon.detonated=blast;
         var p=blast.center();
         // The outer pressure pulse adds motion only. Let vanilla handle
         // damage and the stronger inner knockback once.
@@ -180,22 +190,72 @@ final class SkySight {
         }
     }
 
-    private static void impact(ServerLevel level,SkyRanger sky,Player gunner,long id,Hit hit,Vec3 flight) {
+    static void impact(ServerLevel level,SkyRanger sky,Player gunner,long id,Hit hit,Vec3 flight) {
         // Sample the surface before the explosion removes it. One packet drives
         // the SnAssets effect instead of also sending the vanilla smoke cloud.
         FlightControl.broadcast(level,sky,SkyBurst.impact(level,id,hit,flight));
         // Put the origin just outside the struck face so adjacent windows
         // and entities are not shielded by the impact block itself.
         Vec3 p=hit.block()==null ? hit.point() : hit.point().relative(hit.block().getDirection(),0.015);
-        var blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
-                p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
-                ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
-        blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
+        var block=hit.block();
+        boolean fuel=block!=null && flammable(level,block.getBlockPos());
+        // AFS also listens for vanilla TNT. Give the shell exactly one fire
+        // path, with the real pre-blast material and surviving contact face.
+        FireSystemApi.withoutVanillaExplosionFire(()->{
+            sky.cannon.detonated=null;
+            var blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
+                    p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
+                    ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
+            boolean wentOff=sky.cannon.detonated==blast;
+            sky.cannon.detonated=null;
+            blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
+            if (wentOff && fuel && blast.interactsWithBlocks()) ignite(level,block);
+        });
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
         // without triggering the drone's own secondary warhead.
         if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();
         }
+    }
+
+    private static boolean flammable(ServerLevel level,BlockPos pos) {
+        if (!level.hasChunkAt(pos) || !level.getWorldBorder().isWithinBounds(pos)) return false;
+        var state=level.getBlockState(pos);
+        return state.getFluidState().isEmpty() && FireMaterials.burnable(state,level,pos);
+    }
+
+    private static void ignite(ServerLevel level,BlockHitResult hit) {
+        if (!FireConfig.enabled() || !level.getGameRules().getBoolean(GameRules.RULE_DOFIRETICK)) return;
+        var pos=hit.getBlockPos();
+        var face=hit.getDirection();
+        if (level.getBlockState(pos).isAir()) {
+            // Fragile blocks can disappear in the explosion. Only consider
+            // exposed neighbours of that exact hole, never through a wall.
+            for (var side:FACES) {
+                var next=pos.relative(side);
+                if (flammable(level,next) && kindle(level,next,side.getOpposite())) return;
+            }
+            // Wool and leaves can lose the entire first ring. Reach the
+            // crater rim through one empty cell, never across another block.
+            for (var side:FACES) {
+                var gap=pos.relative(side);
+                if (!level.hasChunkAt(gap) || !level.isEmptyBlock(gap)) continue;
+                for (var edge:FACES) {
+                    if (edge==side.getOpposite()) continue;
+                    var next=gap.relative(edge);
+                    if (flammable(level,next) && kindle(level,next,edge.getOpposite())) return;
+                }
+            }
+        } else if (flammable(level,pos)) kindle(level,pos,face);
+    }
+
+    private static boolean kindle(ServerLevel level,BlockPos pos,Direction face) {
+        if (WorldFire.get(level).burning(pos)) return true;
+        if (!FireSystemApi.ignite(level,pos,1.0f)) return false;
+        var point=Vec3.atCenterOf(pos).relative(face,0.54);
+        level.sendParticles(KvnMod.SKY_KINDLE.get(),point.x,point.y,point.z,0,
+                face.getStepX(),face.getStepY(),face.getStepZ(),1);
+        return true;
     }
 }

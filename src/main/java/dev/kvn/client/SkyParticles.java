@@ -37,6 +37,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import java.util.function.Supplier;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,7 @@ import static dev.kvn.SkyBurst.Kind.*;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class SkyParticles {
     private static final Map<Long,Sprite> tracers = new HashMap<>();
+    private static final ArrayDeque<Sprite> powder=new ArrayDeque<>();
     private static long lastTick;
     private static int detailBudget;
     private static int roadBudget;
@@ -78,6 +80,8 @@ public final class SkyParticles {
     @SubscribeEvent public static void register(RegisterParticleProvidersEvent event) {
         event.registerSpriteSet(SKY_HIT.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new SkyBlast(level,x,y,z,frames,GAS));
+        event.registerSpriteSet(SKY_KINDLE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
+                new Kindling(level,x,y,z,dx,dy,dz,frames));
         for (var entry : List.of(SKY_MUZZLE,SKY_GLOW,SKY_TRACER,SKY_PUFF,
                 SKY_FRAGMENTS,SKY_CHIP,SKY_SPLINTER,SKY_DIRT,SKY_SHARD)) {
             event.registerSpriteSet(entry.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
@@ -87,7 +91,9 @@ public final class SkyParticles {
 
     static void clear() {
         tracers.clear();
+        powder.clear();
         SkyBlast.clear();
+        SkyDust.clear();
         lastTick=0;
         detailBudget=roadBudget=blastBudget=0;
     }
@@ -170,14 +176,15 @@ public final class SkyParticles {
         budget(mc.level);
         if (roadBudget<=0) return;
         var rand=mc.level.random;
-        if (sky.overheated() && tick%(2*step)==0) {
-            // Independent of wheel motion and crew. Emit from the current bore
-            // pose and let each wisp rise freely after leaving the hot metal.
-            var drift=Vec3.ZERO.offsetRandom(rand,0.025f)
-                    .add(0,0.052+0.04*sky.heat(),0);
+        // Normal fire cadence is two ticks. A longer pause releases a thin
+        // stream from the moving muzzle, even after a single shot.
+        float tail=residualSmoke(sky.shotAge(1));
+        if (tail>0 && tick%(step*3)==0) {
+            var drift=sky.barrelDirection(1).scale(0.035*tail)
+                    .add(0,0.075+0.025*tail,0).offsetRandom(rand,0.017f);
             roadBudget--;
-            var smoke=emit(SKY_PUFF,sky.muzzle(1),drift,0.30f+0.39f*sky.heat(),14+rand.nextInt(9),
-                    0xbcb9b5,0.18f+0.26f*sky.heat());
+            var smoke=emit(SKY_PUFF,sky.muzzle(1),drift,0.18f+0.13f*tail,26+rand.nextInt(7),
+                    0xc0bdb7,0.11f+0.25f*tail);
             if (smoke!=null) smoke.barrel=sky;
         }
         float speed=0;
@@ -270,6 +277,28 @@ public final class SkyParticles {
         }
     }
 
+    static float residualSmoke(float age) {
+        if (age<4 || age>=80) return 0;
+        return 1-(float)Mth.smoothstep((age-4)/76);
+    }
+
+    // A held trigger fires ten rounds per second. Share the long-lived
+    // powder cloud between adjacent shots, keeping each short pressure puff.
+    private static boolean needsPowder(int vehicle,int interval) {
+        if (powder.size()>=32) return false;
+        for (var it=powder.descendingIterator();it.hasNext();) {
+            var cloud=it.next();
+            if (cloud.oldEnough(interval)) break;
+            if (cloud.source==vehicle) return false;
+        }
+        return true;
+    }
+
+    static float powderFade(float fraction) {
+        float f2=fraction*fraction;
+        return Math.max(0,1-f2*f2);
+    }
+
     public static void play(SkyBurst burst) {
         var mc = Minecraft.getInstance();
         if (mc.level==null) return;
@@ -313,18 +342,27 @@ public final class SkyParticles {
             if (flash!=null) flash.distantMuzzle=distant;
             if (detailBudget<=0) return;
             if (step==1 && !optic) emit(SKY_FRAGMENTS,p.add(n.scale(0.52)),n.scale(0.19),0.54f,2,0xfff5cc,0.7f);
+            boolean linger=needsPowder(burst.vehicleId(),step==1 ? 10 : 16);
             int count=step==1 && !optic ? 2 : 1;
             for (int i=0;i<count && detailBudget>0;i++) {
                 detailBudget--;
-                var drift = Vec3.ZERO.offsetRandom(rand,0.21f).add(n.scale(0.28+0.31*rand.nextDouble()));
+                boolean longPuff=linger && i==0;
+                var drift=longPuff ? Vec3.ZERO.offsetRandom(rand,0.09f).add(n.scale(0.19+rand.nextDouble()*0.11))
+                        .add(0,0.055,0) : Vec3.ZERO.offsetRandom(rand,0.21f).add(n.scale(0.28+0.31*rand.nextDouble()));
                 // Keep powder smoke visible through the sight while clearing the reticle.
                 if (optic) drift=drift.add(0,0.065,0);
                 var smoke=emit(SKY_PUFF,vehicle==null ? p : vehicle.muzzle(1),drift,1.31f+rand.nextFloat()*0.55f,
-                        distant ? 9 : 14+rand.nextInt(4),0xd4cdc5,optic ? 0.31f : step==1 ? 0.355f : 0.41f);
+                        longPuff ? 94+rand.nextInt(7) : distant ? 9 : 14+rand.nextInt(4),
+                        0xd4cdc5,optic ? 0.31f : step==1 ? 0.355f : 0.41f);
                 if (smoke!=null) {
                     smoke.muzzleGas=true;
                     smoke.distantMuzzle=distant;
                     smoke.barrel=vehicle;
+                    if (longPuff) {
+                        smoke.lingering=true;
+                        smoke.source=burst.vehicleId();
+                        powder.addLast(smoke);
+                    }
                 }
                 if (step==1 && !optic) emit(SKY_TRACER,front,Vec3.ZERO.offsetRandom(rand,0.28f).add(n.scale(0.41)),
                         0.043f+rand.nextFloat()*0.04f,2+rand.nextInt(2),0xffefc8,1);
@@ -340,23 +378,24 @@ public final class SkyParticles {
         // Debris from nearby impacts cannot exhaust the cloud allowance.
         int detail=blastBudget--<=3 ? 4 : step;
         var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),blast.x,blast.y,blast.z,0,0,0);
-        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,air,detail);
+        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,burst.kind(),detail);
         if (step>=4 || range>=48 || detailBudget<=0 || SkyEffectView.depthScale(range)<1) return;
         float heat=Mth.clamp((32f-range)/18f,0,1);
         if (hot && heat>0)
             emit(SKY_FRAGMENTS,at,n.scale(0.15),air ? 1.34f : 0.87f,4,0xffd18c,heat);
-        if (!air && detailBudget>=8) {
+        int tint=SkyDust.tint(burst.kind());
+        if (tint!=0 && detailBudget>=4) {
             // Short dust front tangent to the surface. It uses the unlit smoke sheet.
             var axis=n;
             var u=axis.cross(Math.abs(axis.y)>0.9 ? new Vec3(1,0,0) : new Vec3(0,1,0)).normalize();
             var v=axis.cross(u);
             float phase=rand.nextFloat()*Mth.TWO_PI;
-            for (int i=0;i<8;i+=step) {
+            for (int i=0;i<4;i+=step) {
                 detailBudget--;
-                float a=phase+i*Mth.TWO_PI/8;
+                float a=phase+i*Mth.TWO_PI/4;
                 var outward=u.scale(Mth.cos(a)).add(v.scale(Mth.sin(a)));
                 emit(SKY_PUFF,blast.add(outward.scale(0.34)),outward.scale(0.62).add(axis.scale(0.03)),
-                        0.59f,8,0xb59c7b,0.23f);
+                        0.59f,8,tint,0.23f);
             }
         }
         var chips = switch (burst.kind()) {
@@ -364,13 +403,6 @@ public final class SkyParticles {
             case GLASS -> SKY_SHARD;
             case SOIL, SOFT -> SKY_DIRT;
             default -> SKY_CHIP;
-        };
-        int tint = switch (burst.kind()) {
-            case WOOD -> 0xc9975d;
-            case SOIL -> 0x94765b;
-            case GLASS -> 0xbce1e9;
-            case AIRBURST -> 0x494442;
-            default -> 0xb4b1a9;
         };
         int count = air ? 6 : metal ? 7 : burst.kind()==SOFT ? 2 : 5;
         for (int i=0;i<count && detailBudget>0;i+=step) {
@@ -380,8 +412,49 @@ public final class SkyParticles {
             if (hot && heat>0) emit(SKY_TRACER,at,spray,0.07f+rand.nextFloat()*0.08f,4+rand.nextInt(5),0xffd797,heat);
             if (i<4 && burst.kind()!=SOFT) emit(chips,at,spray.scale(0.52),0.18f+rand.nextFloat()*0.13f,
                     7+rand.nextInt(6),0xffffff,1);
-            if (!air && i<2) emit(SKY_PUFF,at,spray.scale(0.19),0.72f,12,tint,0.48f);
         }
+    }
+
+    // AFS owns continued burning. One rising flame, smoke and embers mark
+    // successful ignition, with no world scans or per-block client tickers.
+    private static final class Kindling extends TextureSheetParticle {
+        private final SpriteSet frames;
+
+        Kindling(ClientLevel level,double x,double y,double z,double dx,double dy,double dz,SpriteSet frames) {
+            super(level,x,y,z);
+            this.frames=frames;
+            lifetime=18;
+            hasPhysics=false;
+            gravity=-0.095f;
+            friction=0.91f;
+            xd=dx*0.033;
+            yd=0.036+dy*0.023;
+            zd=dz*0.033;
+            quadSize=0.29f;
+            setSpriteFromAge(frames);
+        }
+
+        @Override public void tick() {
+            super.tick();
+            if (!isAlive()) return;
+            float f=(float)age/lifetime;
+            setSpriteFromAge(frames);
+            quadSize=0.26f+0.24f*Mth.sin(f*Mth.PI);
+            setColor(1,0.95f-0.46f*f,0.56f-0.43f*f);
+            setAlpha(1-f*f);
+            if (age%4!=1 || Minecraft.getInstance().level!=level) return;
+            budget(level);
+            if (detailBudget<2) return;
+            detailBudget-=2;
+            Vec3 pos=new Vec3(x,y,z);
+            Vec3 wind=ru.player.firesystem.client.BlockFireClient.wind().scale(0.035);
+            emit(SKY_PUFF,pos,wind.offsetRandom(random,0.03f).add(0,0.10,0),
+                    0.48f+0.34f*f,32,0x353535,0.43f);
+            emit(SKY_TRACER,pos,wind.offsetRandom(random,0.085f).add(0,0.16,0),
+                    0.033f,9,0xff9b3c,0.88f);
+        }
+        @Override public int getLightColor(float partial) { return LightTexture.FULL_BRIGHT; }
+        @Override public ParticleRenderType getRenderType() { return GAS; }
     }
 
     private static final class Sprite extends TextureSheetParticle {
@@ -391,7 +464,8 @@ public final class SkyParticles {
         private Vec3 origin;
         private SkyRanger emitter,barrel;
         private float ventX;
-        private boolean stopped,muzzleGas,distantMuzzle,foam;
+        private int source;
+        private boolean stopped,muzzleGas,distantMuzzle,foam,lingering;
         private SkyEffectView.Sightline sightline;
 
         Sprite(ClientLevel level,double x,double y,double z,double dx,double dy,double dz,
@@ -409,6 +483,8 @@ public final class SkyParticles {
             pickSprite(frames);
             configure(0.3f,8,0xffffff,1);
         }
+
+        boolean oldEnough(int ticks) { return age>=ticks; }
 
         void surfaceFoam() {
             foam=true;
@@ -456,6 +532,10 @@ public final class SkyParticles {
             if (foam) {
                 // The surface is animated per frame, including entry and fade.
                 quadSize=size*1.65f;
+            } else if (lingering) {
+                quadSize=size*(0.52f+0.64f*age/(age+7f)+0.22f*t);
+                alpha=opacity*powderFade(t);
+                if (alpha<0.1f) remove();
             } else if (smoke) {
                 quadSize = size*(0.52f+1.35f*t);
                 alpha = opacity*(1-t);
@@ -485,6 +565,7 @@ public final class SkyParticles {
 
         @Override public void remove() {
             if (round!=null) tracers.remove(round.round(),this);
+            if (lingering) powder.remove(this);
             super.remove();
         }
 

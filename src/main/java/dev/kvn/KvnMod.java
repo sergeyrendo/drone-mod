@@ -50,6 +50,7 @@ public final class KvnMod {
     public static final Supplier<SimpleParticleType> SKY_TRACER = skyParticle("sky_tracer");
     public static final Supplier<SimpleParticleType> SKY_PUFF = skyParticle("sky_puff");
     public static final Supplier<SimpleParticleType> SKY_HIT = skyParticle("sky_hit");
+    public static final Supplier<SimpleParticleType> SKY_KINDLE = skyParticle("sky_kindle");
     public static final Supplier<SimpleParticleType> SKY_FRAGMENTS = skyParticle("sky_fragments");
     public static final Supplier<SimpleParticleType> SKY_CHIP = skyParticle("sky_chip");
     public static final Supplier<SimpleParticleType> SKY_SPLINTER = skyParticle("sky_splinter");

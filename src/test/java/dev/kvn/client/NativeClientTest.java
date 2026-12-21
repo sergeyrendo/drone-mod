@@ -3,7 +3,9 @@ package dev.kvn.client;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import net.minecraft.util.RandomSource;
+import net.minecraft.client.ParticleStatus;
 import net.minecraft.world.phys.Vec3;
+import dev.kvn.SkyBurst.Kind;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -20,6 +22,35 @@ public final class NativeClientTest {
         controlsAndRadar();
         soundAndTerrain();
         blastSmoke();
+        dustAndPowder();
+    }
+
+    private static void dustAndPowder() {
+        assert SkyDust.DURATION==20*10;
+        assert SkyDust.tint(Kind.STONE)>SkyDust.tint(Kind.SOIL);
+        assert SkyDust.tint(Kind.SOIL)>SkyDust.tint(Kind.WOOD);
+        assert SkyDust.tint(Kind.WOOD)>SkyDust.tint(Kind.METAL);
+        assert SkyDust.tint(Kind.AIRBURST)==0 && SkyDust.tint(Kind.SOFT)==0;
+        var normal=new Vec3(0,1,0);
+        assert SkyDust.sameSurface(new Vec3(1.2,0,0),normal,normal);
+        assert !SkyDust.sameSurface(new Vec3(0,1,0),normal,normal);
+        assert !SkyDust.sameSurface(Vec3.ZERO,normal,normal.reverse());
+        assert SkyDust.detail(1024,ParticleStatus.ALL)==2;
+        assert SkyDust.detail(1,ParticleStatus.MINIMAL)==2;
+        assert SkyDust.detail(1,ParticleStatus.ALL)==6;
+        float previous=1;
+        for (int remaining=SkyDust.DURATION;remaining>=0;remaining--) {
+            float alpha=SkyDust.density(remaining);
+            assert alpha<=previous;
+            if (remaining>=10) assert alpha>0.1f;
+            previous=alpha;
+        }
+        assert previous==0;
+        assert SkyParticles.residualSmoke(2)==0;
+        assert SkyParticles.residualSmoke(5)>SkyParticles.residualSmoke(48);
+        assert SkyParticles.residualSmoke(48)>0 && SkyParticles.residualSmoke(80)==0;
+        assert SkyParticles.powderFade(80/94f)*0.31f>0.1f;
+        assert SkyParticles.powderFade(1)==0;
     }
 
     private static void blastSmoke() {

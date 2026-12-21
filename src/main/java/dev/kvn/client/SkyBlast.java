@@ -1,6 +1,7 @@
 package dev.kvn.client;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.kvn.SkyBurst;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.ParticleRenderType;
@@ -41,7 +42,9 @@ final class SkyBlast extends TextureSheetParticle {
 
     static void clear() { active.clear(); }
 
-    void ignite(long seed,Vec3 normal,boolean air,int detail) {
+    void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail) {
+        boolean air=material==SkyBurst.Kind.AIRBURST;
+        SkyDust.emit(level,center,normal,material,textures,sheet);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
