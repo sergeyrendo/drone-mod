@@ -112,6 +112,12 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.mavic").withStyle(ChatFormatting.GREEN));
         } else if (stack.is(KvnMod.SWIFT.get()) || stack.is(KvnMod.SWIFT_BATTERY.get()) || stack.getItem() instanceof Swift.Pod) {
             boolean frame = stack.is(KvnMod.SWIFT.get());
+            if (stack.getItem() instanceof Swift.Pod pod) {
+                String effect = pod.kind.shaped() ? "hint.kvn.swift.shaped"
+                        : pod.kind == Grenade.Kind.TBG_7V ? "hint.kvn.swift.thermal" : "hint.kvn.swift.fragments";
+                event.getToolTip().add(Component.translatable("hint.kvn.charge", pod.kind.grams).withStyle(ChatFormatting.GOLD));
+                event.getToolTip().add(Component.translatable(effect).withStyle(ChatFormatting.GRAY));
+            }
             event.getToolTip().add(Component.translatable(frame ? "hint.kvn.swift" : "hint.kvn.swift.attach").withStyle(ChatFormatting.GREEN));
             if (frame) event.getToolTip().add(Component.translatable("hint.kvn.swift.power").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.swift.remove").withStyle(ChatFormatting.GRAY));

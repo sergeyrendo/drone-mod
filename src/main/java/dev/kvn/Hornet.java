@@ -28,6 +28,7 @@ public final class Hornet extends Drone {
     public static final int RANGE = 15_000;
     public static final int START_TICKS = 24;
     public static final double PIVOT = 6.02 / 16;
+    private static final float RIGHT_DRIFT_DEGREES = 0.5f;
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Vector3f> OFFSET =
@@ -175,7 +176,10 @@ public final class Hornet extends Drone {
         pitchRate = (float) step[5];
         if (step[6] != 0) entityData.set(LOCK, Optional.empty());
         updateRotation();
-        return getLookAngle().scale(step[0]);
+        // A small sideslip relative to the nose, including in an unpowered glide.
+        // Ease it in after leaving the rail. Never accumulate it into the heading.
+        float drift = RIGHT_DRIFT_DEGREES * Mth.clamp((age - 6) / 12f, 0f, 1f);
+        return Vec3.directionFromRotation(getXRot(), getYRot() + drift).scale(step[0]);
     }
 
     @Override protected Vec3 spinOut(Vec3 velocity) {

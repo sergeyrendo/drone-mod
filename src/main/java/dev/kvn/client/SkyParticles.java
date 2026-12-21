@@ -370,6 +370,24 @@ public final class SkyParticles {
             return;
         }
 
+        impact(mc,burst,range,step,1);
+    }
+
+    // Swift already plays its explosion sound and has no cannon tracer to retire.
+    static void playImpact(SkyBurst burst,float scale) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null) return;
+        float range=(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(burst.point());
+        var setting=mc.options.particles().get();
+        int step=setting==ParticleStatus.MINIMAL || range>72 ? 4 :
+                setting==ParticleStatus.DECREASED || range>32 ? 2 : 1;
+        budget(mc.level);
+        impact(mc,burst,range,step,scale);
+    }
+
+    private static void impact(Minecraft mc,SkyBurst burst,float range,int step,float scale) {
+        var rand=mc.level.random;
+        Vec3 p=burst.point(), n=burst.vector().normalize();
         boolean air = burst.kind()==AIRBURST, metal = burst.kind()==METAL;
         boolean hot = air || metal || burst.kind()==STONE;
         Vec3 at = p.add(n.scale(0.065));
@@ -378,7 +396,11 @@ public final class SkyParticles {
         // Debris from nearby impacts cannot exhaust the cloud allowance.
         int detail=blastBudget--<=3 ? 4 : step;
         var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),blast.x,blast.y,blast.z,0,0,0);
+<<<<<<< Updated upstream
         if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,burst.kind(),detail);
+=======
+        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,air,detail,scale);
+>>>>>>> Stashed changes
         if (step>=4 || range>=48 || detailBudget<=0 || SkyEffectView.depthScale(range)<1) return;
         float heat=Mth.clamp((32f-range)/18f,0,1);
         if (hot && heat>0)

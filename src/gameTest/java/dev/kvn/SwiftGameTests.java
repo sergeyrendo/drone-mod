@@ -1,12 +1,15 @@
 package dev.kvn;
 
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
@@ -19,6 +22,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 
 @GameTestHolder("kvn")
@@ -145,6 +149,53 @@ public class SwiftGameTests {
                 && player.getInventory().countItem(KvnMod.SWIFT_BATTERY.get()) == 1
                 && player.getInventory().countItem(KvnMod.SWIFT_PODS.getLast().get()) == 1,
                 "Pickup did not return frame, X4 and pod");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void swiftCharges(GameTestHelper test) {
+        for (var item : KvnMod.SWIFT_PODS) {
+            var pod = (Swift.Pod)item.get();
+            var expected = switch (pod.getDescriptionId()) {
+                case "item.kvn.swift_standard", "item.kvn.swift_umber_copper" -> Grenade.Kind.PG_7;
+                case "item.kvn.swift_compact", "item.kvn.swift_compact_copper", "item.kvn.swift_copper" -> Grenade.Kind.PG_7VL;
+                case "item.kvn.swift_rib_spring", "item.kvn.swift_rib_copper" -> Grenade.Kind.OFSP_25;
+                case "item.kvn.swift_tbg_7_copper" -> Grenade.Kind.TBG_7V;
+                default -> throw new AssertionError(pod);
+            };
+            test.assertTrue(pod.kind == expected, "Wrong charge for " + pod);
+        }
+        float size = 0;
+        for (var kind : List.of(Grenade.Kind.PG_7, Grenade.Kind.OFSP_25, Grenade.Kind.PG_7VL, Grenade.Kind.TBG_7V)) {
+            test.assertTrue(kind.particleSize() > size, "Particle scale for " + kind);
+            size = kind.particleSize();
+            var impact = new SkyBurst(13, SkyBurst.Kind.SOIL, Vec3.ZERO, new Vec3(0, 1, 0));
+            var burst = new GrenadeBurst(impact.point(), kind, List.of(), impact);
+            var buf = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                burst.write(buf);
+                test.assertTrue(burst.equals(GrenadeBurst.read(buf)) && !buf.isReadable(), "Burst packet for " + kind);
+                var grenade = new GrenadeBurst(Vec3.ZERO, Grenade.Kind.VOG, List.of(new Vec3(0, 0, 2)));
+                grenade.write(buf);
+                test.assertTrue(grenade.equals(GrenadeBurst.read(buf)) && !buf.isReadable(), "Grenade packet");
+            } finally {
+                buf.release();
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void swiftDirectionalBlast(GameTestHelper test) {
+        var player = pilot(test);
+        var craft = place(test, player);
+        player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_PODS.getFirst().get()));
+        craft.interact(player, HAND);
+        var front = test.spawn(EntityType.IRON_GOLEM, 5, 3, 8);
+        var rear = test.spawn(EntityType.IRON_GOLEM, 5, 3, 2);
+        craft.detonate(test.getLevel(), 0, craft.position().add(0, 0.3, 0), player);
+        test.assertTrue(front.getHealth() < rear.getHealth() && rear.getHealth() < rear.getMaxHealth(),
+                "Shaped charge should deal more damage in front of the frame");
         test.succeed();
     }
 

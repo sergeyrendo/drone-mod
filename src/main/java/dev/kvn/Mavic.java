@@ -200,8 +200,7 @@ public final class Mavic extends Drone {
             Grenade grenade = new Grenade(KvnMod.FALLING_GRENADE.get(), level());
             grenade.setOwner(player);
             grenade.setItem(drum.getItem(slot).copy());
-            grenade.release(this, entityData.get(ROTATION));
-            if (level().addFreshEntity(grenade)) {
+            if (grenade.release(this, slot) && level().addFreshEntity(grenade)) {
                 drum.removeItem(slot, 1);
                 nextDrop = tickCount + 5;
                 level().playSound(null, blockPosition(), SoundEvents.DISPENSER_DISPENSE, SoundSource.PLAYERS, 0.6f, 1.4f);

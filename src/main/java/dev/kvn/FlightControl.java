@@ -287,7 +287,7 @@ public final class FlightControl {
     public static void chipa(Chipa.Action action) { PacketDistributor.sendToServer(action); }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("19");
+        var registrar = event.registrar("21");
         registrar.playToServer(KEYS, StreamCodec.ofMember(Keys::write, Keys::new),
                 (keys, ctx) -> keys.handle((ServerPlayer) ctx.player()));
         registrar.playToServer(CREW, StreamCodec.of(

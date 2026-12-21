@@ -1,11 +1,5 @@
 {
   "textures": [
-    "snassets_particles:fire0",
-    "snassets_particles:fire1",
-    "snassets_particles:fire2",
-    "snassets_particles:fire3",
-    "snassets_particles:fire4",
-    "snassets_particles:fire5",
-    "snassets_particles:fire6"
+    "snassets_particles:lighteffects/flash64_translucent"
   ]
 }

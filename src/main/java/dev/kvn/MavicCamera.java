@@ -5,7 +5,7 @@ import org.joml.Vector3f;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.util.Mth;
 
-// Keep the server's block pick and the rendered gimbal on the same axis.
+// The gimbal moves independently of the airframe and its drum.
 public final class MavicCamera {
     private MavicCamera() {}
 

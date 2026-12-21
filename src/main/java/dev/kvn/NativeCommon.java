@@ -26,5 +26,5 @@ final class NativeCommon {
     static native double lockScore(double dx, double dy, double dz, double lookX, double lookY, double lookZ,
                                    double range, boolean tracking);
     static native boolean missileStep(double[] destination, double x, double y, double z);
-    static native void grenadeVelocity(double[] result, double vx, double vy, double vz, double drag, boolean guided);
+    static native void grenadeVelocity(double[] result, double vx, double vy, double vz, double drag);
 }

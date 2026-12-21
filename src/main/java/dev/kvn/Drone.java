@@ -36,6 +36,7 @@ public class Drone extends Entity {
     private static final double IMPACT_SPEED = 0.50; // blocks per tick
     private UUID owner;
     private ServerPlayer pilot;
+    private boolean holdingThrottle;
     public static final float SCALE = 2f / 3f;
     protected static final EntityDataAccessor<Quaternionf> ROTATION =
             SynchedEntityData.defineId(Drone.class, EntityDataSerializers.QUATERNION);
@@ -113,11 +114,16 @@ public class Drone extends Entity {
     }
 
     void connect(ServerPlayer player) {
+        boolean resume = getType() == KvnMod.FLYING_DRONE.get() && !lostControl()
+                && (holdingThrottle || pilot == player);
+        holdingThrottle = false;
         owner = player.getUUID();
         pilot = player;
         resetInput();
-        entityData.set(POWER, lostControl() ? 0 : 50);
-        motorPower = power();
+        if (!resume) {
+            entityData.set(POWER, lostControl() ? 0 : 50);
+            motorPower = power();
+        }
         lastInput = tickCount;
     }
 
@@ -185,6 +191,7 @@ public class Drone extends Entity {
     }
 
     void clearFiber() {
+        if (holdingThrottle) disconnect();
         entityData.set(ANCHOR, Optional.empty());
         entityData.set(REMAINING, 0);
         entityData.set(WINDING, 0);
@@ -385,7 +392,31 @@ public class Drone extends Entity {
     }
 
     protected void disconnect() {
+        holdingThrottle = false;
         entityData.set(POWER, 0);
+    }
+
+    private void updatePilot() {
+        if (pilot == null) {
+            if (holdingThrottle && (damaged() || !ownerAvailable() || !signal())) disconnect();
+            return;
+        }
+        var radio = VideoDevice.controls(pilot);
+        boolean linked = FlightControl.linked(radio, this);
+        boolean valid = pilot.isAlive() && !pilot.isRemoved() && pilot.level() == level()
+                && available(pilot) && signal() && tickCount - lastInput <= 40;
+        if (valid && linked) return;
+
+        if (linked) {
+            FlightControl.stop(radio, level());
+            pilot.displayClientMessage(Component.translatable("kvn.link.lost"), true);
+        }
+        // Closing or putting away the TX12 releases the sticks, not the motors.
+        // Actual link failure, cable loss and other aircraft keep their own failsafes.
+        holdingThrottle = valid && !pilot.isSpectator() && !damaged() && getType() == KvnMod.FLYING_DRONE.get();
+        pilot = null;
+        if (holdingThrottle) resetInput();
+        else disconnect();
     }
 
     @Override
@@ -408,22 +439,14 @@ public class Drone extends Entity {
 
         BlockPos anchor = cableAnchor().orElse(null);
         if (anchor != null && level().hasChunkAt(anchor) && port() == null) clearFiber();
-        var radio = pilot == null ? ItemStack.EMPTY : VideoDevice.controls(pilot);
-        if (pilot != null && (!pilot.isAlive() || pilot.isRemoved() || pilot.level() != level()
-                || !available(pilot) || !signal() || tickCount - lastInput > 40 || !FlightControl.linked(radio, this))) {
-            if (FlightControl.linked(radio, this)) {
-                FlightControl.stop(radio, level());
-                pilot.displayClientMessage(Component.translatable("kvn.link.lost"), true);
-            }
-            pilot = null;
-            disconnect();
-            if (isRemoved()) return;
-        }
+        updatePilot();
+        if (isRemoved()) return;
         Vec3 velocity;
         if (netted()) {
             velocity = getDeltaMovement();
         } else {
-            velocity = lostControl() ? spinOut(getDeltaMovement()) : flightVelocity(getDeltaMovement(), pilot != null);
+            velocity = lostControl() ? spinOut(getDeltaMovement())
+                    : flightVelocity(getDeltaMovement(), pilot != null || holdingThrottle);
         }
         int refresh = this instanceof Hornet ? 5 : 10;
         if (!(this instanceof Mavic) && (!onGround() || velocity.y > 0) && tickCount % refresh == 1) {

@@ -40,6 +40,7 @@ import net.minecraft.nbt.CompoundTag;
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public class KvnGameTests {
+<<<<<<< Updated upstream
     // FakePlayer disables riding. Use a real seat-capable player with a local
     // packet sink. No login event or client pack sync is needed on GameTest.
     private static ServerPlayer crewMember(GameTestHelper test) {
@@ -56,6 +57,8 @@ public class KvnGameTests {
         return player;
     }
 
+=======
+>>>>>>> Stashed changes
     @GameTest(template="flight")
     public static void armourAcrossSection(GameTestHelper test) {
         // Pin the origin to the last half block of a section, independently

@@ -164,56 +164,78 @@ fn slew(current: f64, error: f64, limit: f64) -> f64 {
     current + (desired - current).clamp(-0.09, 0.09)
 }
 
+// Minecraft units: blocks per tick, positive pitch points down. Only the
+// component of gravity along the path changes airspeed. Steering sets the
+// direction separately, so a nearby click cannot act like an air brake.
+fn hornet_speed(speed: f64, throttle: f64, pitch: f64, bank: f64) -> f64 {
+    const LEVEL: f64 = 2.2;
+    const GRAVITY: f64 = 9.81 / (20.0 * 20.0);
+    const DRAG: f64 = 0.0048;
+    let thrust = DRAG * LEVEL * LEVEL * throttle.powf(1.6);
+    let gravity = GRAVITY * pitch.to_radians().sin();
+    let bank_load = bank.to_radians().tan().powi(2);
+    // Extra resistance above level cruise keeps long dives bounded without
+    // clipping the speed on pull-out. All coefficients are game tuning.
+    let drag = DRAG * speed * speed * (1.0 + bank_load)
+        + 0.032 * (speed - LEVEL).max(0.0).powi(2);
+    // At very low speed the nose drops instead of parking mid-air in a climb.
+    (speed + thrust + gravity - drag).max(speed.min(0.28))
+}
+
 fn hornet(input: [f64; 14]) -> [f64; 7] {
     let [speed, age, power, mut yaw, mut pitch, mut bank, mut turn, mut tilt, has_point, x, y, z, ahead, ceiling] =
         input;
-    let (mut desired, mut response, mut release) = (1.05, 0.17, 0.0);
+    let throttle = (power / 100.0).clamp(0.0, 1.0);
+    let mut release = 0.0;
     if age >= 7.0 {
-        let cruise = 0.35 + power * 0.0185;
-        desired = cruise;
         let (mut yaw_error, mut target_pitch) = (0.0, 0.0);
         if has_point != 0.0 {
-            let distance = length(x, y, z);
-            if distance < 0.5 || ahead <= 0.0 {
+            if length(x, y, z) < 0.5 || ahead <= 0.0 {
                 release = 1.0;
             } else {
-                yaw_error = wrap((-x).atan2(z).to_degrees() - yaw);
-                target_pitch = (-y).atan2(x.hypot(z)).to_degrees();
-                let ticks = (yaw_error.abs() / 0.9).max((target_pitch - pitch).abs() / 0.8);
-                if ticks > 1.0 {
-                    desired = cruise.min((distance / (2.0 * ticks)).max(0.35));
+                let horizontal = x.hypot(z);
+                // Heading is undefined directly below the plane.
+                if horizontal > 0.5 {
+                    yaw_error = wrap((-x).atan2(z).to_degrees() - yaw);
                 }
+                target_pitch = (-y).atan2(horizontal).to_degrees();
             }
         }
-        if power == 0.0 {
-            target_pitch = 4.0;
-            response = 0.055;
-        } else if desired < cruise {
-            response = 0.14;
-        }
-        turn = slew(turn, yaw_error, 0.9);
+        // Ease into a shallow glide as the motor winds down. At low airspeed
+        // the wing can no longer sustain a climb, so let the nose fall.
+        let powered = (throttle / 0.20).min(1.0);
+        target_pitch = 4.0 + powered * (target_pitch - 4.0);
+        let slow = ((0.59 - speed) / 0.31).clamp(0.0, 1.0);
+        target_pitch += slow * (target_pitch.max(18.0) - target_pitch);
+        let authority = (speed / 0.75).clamp(0.35, 1.0) / (speed / 1.7).max(1.0);
+        turn = slew(turn, yaw_error, 0.9 * authority);
         tilt = slew(
             tilt,
             target_pitch - pitch,
-            if has_point == 0.0 { 0.65 } else { 0.8 },
+            if has_point == 0.0 || release != 0.0 {
+                0.65
+            } else {
+                0.8
+            },
         );
+        if pitch < 0.0 && slow > 0.0 {
+            tilt = tilt.max(slow * (1.0 - pitch * 0.06));
+        }
         yaw += turn;
         pitch = (pitch + tilt).clamp(-89.0, 89.0);
-        bank += 0.1 * (turn * 12.0 - bank);
+        let target_bank = (turn * speed * 13.0).clamp(-22.0, 22.0);
+        bank += 0.1 * (target_bank - bank);
     }
     if ceiling != 0.0 && pitch < 0.0 {
         pitch = 0.0;
         tilt = 0.0;
     }
-    [
-        speed + response * (desired - speed),
-        yaw,
-        pitch,
-        bank,
-        turn,
-        tilt,
-        release,
-    ]
+    let next = if age < 7.0 {
+        speed + 0.17 * (1.05 - speed)
+    } else {
+        hornet_speed(speed, throttle, pitch, bank)
+    };
+    [next, yaw, pitch, bank, turn, tilt, release]
 }
 
 macro_rules! step {
@@ -295,6 +317,57 @@ mod tests {
         state[3] = 0.;
         state[5] = 0.;
         assert_eq!(mavic(state)[2], coast[2]);
+    }
+
+    #[test]
+    fn hornet_near_and_distant_clicks_have_the_same_airspeed() {
+        let mut state = [2.2, 60., 100., 0., 0., 0., 0., 0., 1., 0., -10., 1., 1., 0.];
+        let near = hornet(state);
+        state[10] *= 100.;
+        state[11] *= 100.;
+        state[12] *= 100.;
+        let far = hornet(state);
+        assert_eq!(near[0], far[0]);
+        assert!(near[0] > 2.2);
+        assert!(near[2] > 0. && near[2] < 0.1);
+        state[4] = 65.;
+        state[11] = 0.;
+        state[3] = 78.;
+        let vertical = hornet(state);
+        assert_eq!(vertical[1], 78.);
+        assert!(vertical[0] > near[0]);
+    }
+
+    #[test]
+    fn hornet_conserves_momentum_and_settles_after_diving() {
+        let mut speed = 2.2;
+        for _ in 0..400 {
+            let next = hornet_speed(speed, 1., 80., 0.);
+            assert!(next >= speed && next < 2.9);
+            speed = next;
+        }
+        assert!(speed > 2.6);
+        let exit = hornet_speed(speed, 1., 0., 0.);
+        assert!(exit > 2.5 && exit < speed);
+        for _ in 0..400 {
+            speed = hornet_speed(speed, 1., 0., 0.);
+        }
+        assert!((speed - 2.2).abs() < 0.001);
+        assert!(hornet_speed(2.2, 1., -30., 0.) < 2.2);
+        assert!(hornet_speed(2.2, 1., 0., 20.) < 2.2);
+    }
+
+    #[test]
+    fn hornet_glides_and_recovers_from_a_slow_climb() {
+        let mut state = [0.7, 60., 0., 0., -55., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+        for _ in 0..1200 {
+            let step = hornet(state);
+            assert!(step[0] > 0. && step[0] < 1.);
+            state[0] = step[0];
+            state[3..8].copy_from_slice(&step[1..6]);
+        }
+        assert!((state[4] - 4.).abs() < 0.01);
+        assert!((0.59..0.61).contains(&state[0]));
     }
 
     #[test]

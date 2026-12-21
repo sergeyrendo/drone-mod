@@ -19,6 +19,7 @@ import dev.kvn.Handheld;
 import dev.kvn.VideoDevice;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -66,6 +67,7 @@ public final class Display {
     // All video passes share a second terrain mesh and culling queue. Never move
     // the local player's meshes to the drone, even when both cameras are close.
     private static LevelRenderer screenRenderer;
+    private static RenderBuffers screenBuffers;
     private static ClientLevel screenLevel;
     private static Drone screenCamera;
     private static long lastScreenFrame, lastCapture;
@@ -130,8 +132,18 @@ public final class Display {
         if (screenRenderer == null) {
             rendererWidth = main.width;
             rendererHeight = main.height;
+            // Each section dispatcher has its own worker mailbox. Sharing Minecraft's
+            // pool lets one worker discard a mesh still queued for upload by the other.
+            // Native buffers live for the client lifetime, across feed changes.
+            if (screenBuffers == null) {
+                screenBuffers = new RenderBuffers(3);
+                var pool = screenBuffers.sectionBufferPool();
+                // A disposed video dispatcher can still return in-flight packs after
+                // the next feed opens. Only the video pool needs this handoff.
+                pool.freeBuffers = new java.util.concurrent.ConcurrentLinkedQueue<>(pool.freeBuffers);
+            }
             screenRenderer = new LevelRenderer(mc, mc.getEntityRenderDispatcher(),
-                    mc.getBlockEntityRenderDispatcher(), mc.renderBuffers());
+                    mc.getBlockEntityRenderDispatcher(), screenBuffers);
             screenRenderer.onResourceManagerReload(mc.getResourceManager());
             screenLevel = mc.level;
             screenRenderer.setLevel(screenLevel);

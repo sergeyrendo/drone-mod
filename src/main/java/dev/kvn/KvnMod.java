@@ -81,17 +81,18 @@ public final class KvnMod {
     public static final Supplier<Item> SWIFT_BATTERY = ITEMS.register("swift_battery",
             () -> new Item(new Item.Properties().stacksTo(16)));
     public static final List<Supplier<Item>> SWIFT_PODS = List.of(
-            swiftPod("standard", 0.090, Swift.Shape.LONG, 0),
-            swiftPod("copper", 0.085, Swift.Shape.LONG, 18.62f),
-            swiftPod("compact", 0.070, Swift.Shape.COMPACT, 0),
-            swiftPod("compact_copper", 0.065, Swift.Shape.COMPACT, 13.53f),
-            swiftPod("rib_spring", 0.100, Swift.Shape.RIB, 0),
-            swiftPod("rib_copper", 0.095, Swift.Shape.RIB, 17.76f),
-            swiftPod("tbg_7_copper", 0.110, Swift.Shape.TBG, 14.49f),
-            swiftPod("umber_copper", 0.080, Swift.Shape.UMBER, 16.87f));
+            // The unmarked RPG model uses the baseline PG-7 effect.
+            swiftPod("standard", Grenade.Kind.PG_7, 0.090, Swift.Shape.LONG, 0),
+            swiftPod("copper", Grenade.Kind.PG_7VL, 0.085, Swift.Shape.LONG, 18.62f),
+            swiftPod("compact", Grenade.Kind.PG_7VL, 0.070, Swift.Shape.COMPACT, 0),
+            swiftPod("compact_copper", Grenade.Kind.PG_7VL, 0.065, Swift.Shape.COMPACT, 13.53f),
+            swiftPod("rib_spring", Grenade.Kind.OFSP_25, 0.100, Swift.Shape.RIB, 0),
+            swiftPod("rib_copper", Grenade.Kind.OFSP_25, 0.095, Swift.Shape.RIB, 17.76f),
+            swiftPod("tbg_7_copper", Grenade.Kind.TBG_7V, 0.110, Swift.Shape.TBG, 14.49f),
+            swiftPod("umber_copper", Grenade.Kind.PG_7, 0.080, Swift.Shape.UMBER, 16.87f));
 
-    private static Supplier<Item> swiftPod(String name, double mass, Swift.Shape shape, float loopEnd) {
-        return ITEMS.register("swift_" + name, () -> new Swift.Pod(mass, shape, loopEnd));
+    private static Supplier<Item> swiftPod(String name, Grenade.Kind kind, double mass, Swift.Shape shape, float loopEnd) {
+        return ITEMS.register("swift_" + name, () -> new Swift.Pod(kind, mass, shape, loopEnd));
     }
 
     public static final Supplier<Block> FIBER_MODEM = BLOCKS.register("fiber_modem", FiberModem::new);

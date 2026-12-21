@@ -37,8 +37,8 @@ public final class NativeCommonTest {
         motion[2] = 4;
         check(!NativeCommon.missileStep(motion, 0, 0, 0) && motion[2] == 1.65, "First projectile step");
         check(NativeCommon.missileStep(motion, 0, 0, 1), "Final projectile step");
-        NativeCommon.grenadeVelocity(motion, 0, -1, 0, 0.125, true);
-        check(motion[1] == -0.85, "Guided velocity");
+        NativeCommon.grenadeVelocity(motion, 0, -2, 0, 0.125);
+        check(motion[0] == 0 && motion[1] == -1.6 && motion[2] == 0, "Vertical drop with drag");
 
         check(SkyArmor.hatch(1, 100).degrees() == 180, "Hatch upper limit");
         check(SkyArmor.coverAngle(-10, 4) == 0, "Cover lower limit");

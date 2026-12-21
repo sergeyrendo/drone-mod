@@ -1,8 +1,5 @@
 {
   "textures": [
-    "snassets_particles:sparkbulletbig0_translucent",
-    "snassets_particles:sparkbulletbig1_translucent",
-    "snassets_particles:sparkbulletbig2_translucent",
-    "snassets_particles:sparkbulletbig3_translucent"
+    "snassets_particles:lighteffects/flash64_translucent"
   ]
 }

@@ -5,15 +5,12 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -21,10 +18,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 @EventBusSubscriber(modid = KvnMod.ID)
 public final class Grenade extends ThrowableItemProjectile {
@@ -39,16 +33,26 @@ public final class Grenade extends ThrowableItemProjectile {
 
     public float releaseYaw() { return entityData.get(RELEASE_YAW); }
 
-    // The label in grams is independent of the Minecraft balance values.
+    // Grams drive the tooltip and visuals. Strength and damage are Minecraft balance values.
     public enum Kind {
         OFSP_25(600, 3.6f, 48, 9, 8, 0.044f, 0.065),
         VOG_17(36, 1.45f, 0, 0, 0, 0.036f, 0.018),
-        VOG(50, 1.8f, 36, 7, 6, 0.052f, 0.032);
+        VOG(50, 1.8f, 36, 7, 6, 0.052f, 0.032),
+        // PG-7V and PG-7VL fills from GICHD, Explosive Ordnance Guide, 3rd ed., pp. 109–110.
+        PG_7(390, 2.0f),
+        PG_7VL(1030, 2.8f),
+        // Approximate charge from S. Fedoseev, Weapons of Modern Infantry, part II.
+        TBG_7V(1800, 4.2f);
 
         public final int grams;
         final float strength, shardDamage, gravity;
         final int shards, reach;
         final double drag;
+
+        // Swift-only charges never fly as independent projectiles.
+        Kind(int grams, float strength) {
+            this(grams, strength, 0, 0, 0, 0, 0);
+        }
 
         Kind(int grams, float strength, int shards, int reach, float shardDamage, float gravity, double drag) {
             this.grams = grams;
@@ -58,6 +62,19 @@ public final class Grenade extends ThrowableItemProjectile {
             this.shardDamage = shardDamage;
             this.gravity = gravity;
             this.drag = drag;
+        }
+
+        public boolean shaped() {
+            return this == PG_7 || this == PG_7VL;
+        }
+
+        public float particleSize() {
+            // Preserve the existing small grenade effects and use OFSP as the Swift reference.
+            return switch (this) {
+                case VOG -> 2.18f;
+                case VOG_17 -> 1.58f;
+                default -> 3.45f * (float)Math.cbrt((double)grams / OFSP_25.grams);
+            };
         }
 
         public static Kind of(ItemStack stack) {
@@ -83,26 +100,17 @@ public final class Grenade extends ThrowableItemProjectile {
         return getItem().getHoverName();
     }
 
-    void release(Mavic craft, Quaternionf camera) {
-        entityData.set(RELEASE_YAW, craft.getYRot());
-        setPos(craft.getX(), craft.getY() + 0.025, craft.getZ());
-        if (Kind.of(getItem()) != Kind.VOG_17) {
+    boolean release(Mavic craft, int slot) {
+        // Use the loaded round's world-space centre before it leaves the drum.
+        for (var part : new Airframe(craft, 1).boxes()) {
+            if (part.part != OrientedBox.Part.POD || part.index != slot) continue;
+            entityData.set(RELEASE_YAW, craft.getYRot());
+            double bottom = Math.max(craft.getY() + 0.001, part.center.y - getBbHeight() / 2);
+            setPos(part.center.x, bottom, part.center.z);
             setDeltaMovement(craft.getDeltaMovement().add(0, -0.06, 0));
-            return;
+            return true;
         }
-
-        // Snapshot the crosshair once. Never follow a moving target or use a client-supplied position.
-        var lens = MavicCamera.lens(craft, 1, camera);
-        Vec3 eye = craft.position().add(lens.x, lens.y, lens.z);
-        var forward = camera.transform(new Vector3f(0, 0, 1));
-        Vec3 far = eye.add(forward.x * 64, forward.y * 64, forward.z * 64);
-        BlockHitResult pick = level().clip(new ClipContext(eye, far, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
-        if (pick.getType() == HitResult.Type.BLOCK && pick.getLocation().y < getY()) {
-            setNoGravity(true);
-            adjustVelocity(pick.getLocation().subtract(position()));
-        } else {
-            setDeltaMovement(0, -0.16, 0);
-        }
+        return false;
     }
 
     @Override
@@ -113,15 +121,9 @@ public final class Grenade extends ThrowableItemProjectile {
     @Override
     public void tick() {
         super.tick();
-        if (isRemoved()) return;
-        // A missed pick (e.g. a block removed in flight) must still fall back to earth.
-        if (isNoGravity() && (tickCount >= 80 || isInWater())) setNoGravity(false);
-        if (isInWater()) return;
-        adjustVelocity(getDeltaMovement());
-    }
-
-    private void adjustVelocity(Vec3 velocity) {
-        NativeCommon.grenadeVelocity(motion, velocity.x, velocity.y, velocity.z, Kind.of(getItem()).drag, isNoGravity());
+        if (isRemoved() || isInWater()) return;
+        Vec3 velocity = getDeltaMovement();
+        NativeCommon.grenadeVelocity(motion, velocity.x, velocity.y, velocity.z, Kind.of(getItem()).drag);
         setDeltaMovement(motion[0], motion[1], motion[2]);
     }
 
@@ -144,23 +146,13 @@ public final class Grenade extends ThrowableItemProjectile {
     }
 
     void detonate(ServerLevel server, Vec3 center) {
-        Kind kind = Kind.of(getItem());
-        // Keep vanilla damage and NeoForge hooks while sending our custom particle packet.
-        Explosion blast = new Explosion(server, this, center.x, center.y, center.z, kind.strength,
-                false, Explosion.BlockInteraction.KEEP);
-        if (EventHooks.onExplosionStart(server, blast)) return;
-        blast.explode();
-        blast.finalizeExplosion(false);
-        blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
-        server.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),
-                SoundSource.BLOCKS, 4, 1.1f - 0.1f * kind.strength);
-        GrenadeBurst.emit(server, this, center, kind);
+        GrenadeBurst.detonate(server, this, getOwner(), center, Kind.of(getItem()));
     }
 
     @SubscribeEvent
     public static void respectCover(ExplosionEvent.Detonate event) {
         var explosion = event.getExplosion();
-        if (explosion.getDirectSourceEntity() instanceof Grenade) {
+        if (explosion.getDirectSourceEntity() instanceof Grenade || explosion.getDirectSourceEntity() instanceof Swift) {
             // Vanilla adds one point of damage even if exposure is zero.
             event.getAffectedEntities().removeIf(e -> e instanceof LivingEntity
                     && Explosion.getSeenPercent(explosion.center(), e) == 0);

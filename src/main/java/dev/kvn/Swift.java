@@ -47,11 +47,13 @@ public final class Swift extends Drone {
     }
 
     public static final class Pod extends Item {
+        public final Grenade.Kind kind;
         final double mass;
         final float[] mount;
 
-        Pod(double mass, Shape shape, float loopEnd) {
+        Pod(Grenade.Kind kind, double mass, Shape shape, float loopEnd) {
             super(new Properties().stacksTo(16));
+            this.kind = kind;
             this.mass = mass;
             mount = new float[]{shape.clearance, shape.back, shape.front, shape.diameter, loopEnd};
         }
@@ -80,7 +82,10 @@ public final class Swift extends Drone {
     }
 
     @Override protected void detonate(ServerLevel server, int slot, Vec3 point, Entity attacker) {
-        if (!payload().isEmpty()) super.detonate(server, slot, point, attacker);
+        if (isRemoved() || !(payload().getItem() instanceof Pod pod)) return;
+        FlightControl.crashed(server, this);
+        discard();
+        GrenadeBurst.detonate(server, this, attacker, point, pod.kind);
     }
 
     boolean fits() {

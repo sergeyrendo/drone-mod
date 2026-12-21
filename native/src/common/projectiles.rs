@@ -48,14 +48,9 @@ fn missile_step(destination: &mut Point, position: Point) -> bool {
     false
 }
 
-fn grenade_velocity(v: Point, drag: f64, guided: bool) -> Point {
-    let length = dot(v, v).sqrt();
-    if guided {
-        normalized(v, length).map(|c| c * 0.85)
-    } else {
-        let scale = 1. / (1. + drag * length);
-        v.map(|c| c * scale)
-    }
+fn grenade_velocity(v: Point, drag: f64) -> Point {
+    let scale = 1. / (1. + drag * dot(v, v).sqrt());
+    v.map(|c| c * scale)
 }
 
 #[no_mangle]
@@ -100,13 +95,8 @@ unsafe extern "system" fn Java_dev_kvn_NativeCommon_grenadeVelocity(
     vy: jdouble,
     vz: jdouble,
     drag: jdouble,
-    guided: jboolean,
 ) {
-    write(
-        env,
-        output,
-        &grenade_velocity([vx, vy, vz], drag, guided != JNI_FALSE),
-    );
+    write(env, output, &grenade_velocity([vx, vy, vz], drag));
 }
 
 #[cfg(test)]
@@ -135,11 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn drag_and_speed_hold() {
-        let falling = grenade_velocity([0., -2., 0.], 0.125, false);
+    fn drag_preserves_the_drop_direction() {
+        let falling = grenade_velocity([0., -2., 0.], 0.125);
         assert_eq!(falling, [0., -1.6, 0.]);
-        let directed = grenade_velocity([3., 4., 0.], 0.125, true);
-        assert!((dot(directed, directed).sqrt() - 0.85).abs() < 1e-12);
-        assert_eq!(grenade_velocity([0.; 3], 0.125, true), [0.; 3]);
+        assert_eq!(grenade_velocity([3., -4., 0.], 0.2), [1.5, -2., 0.]);
+        assert_eq!(grenade_velocity([0.; 3], 0.125), [0.; 3]);
     }
 }

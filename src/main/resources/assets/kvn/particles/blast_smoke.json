@@ -1,16 +1,9 @@
 {
   "textures": [
-    "snassets_particles:smoke/big_smoke_0",
-    "snassets_particles:smoke/big_smoke_1",
-    "snassets_particles:smoke/big_smoke_2",
-    "snassets_particles:smoke/big_smoke_3",
-    "snassets_particles:smoke/big_smoke_4",
-    "snassets_particles:smoke/big_smoke_5",
-    "snassets_particles:smoke/big_smoke_6",
-    "snassets_particles:smoke/big_smoke_7",
-    "snassets_particles:smoke/big_smoke_8",
-    "snassets_particles:smoke/big_smoke_9",
-    "snassets_particles:smoke/big_smoke_10",
-    "snassets_particles:smoke/big_smoke_11"
+    "snassets_particles:smoke/smokecluster0_translucent",
+    "snassets_particles:smoke/smokecluster1_translucent",
+    "snassets_particles:smoke/smokecluster2_translucent",
+    "snassets_particles:smoke/smokecluster3_translucent",
+    "snassets_particles:smoke/smokecluster4_translucent"
   ]
 }
