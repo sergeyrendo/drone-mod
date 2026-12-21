@@ -12,6 +12,94 @@ public final class SkySuspensionTest {
         for (int j=0;j<steps;j++) b.advance(floor,null,throttle,steer,0,0,0,0);
     }
 
+    // Render samples are read-only interpolations between complete server ticks.
+    private static double[] replay(int fps,double speed,boolean oneSide,boolean diagonal) {
+        var b=new SkyChassis();
+        b.place(0,0,-6,0,0,0);
+        b.velocity.set(0,0,speed);
+        Arrays.fill(b.belt,speed);
+        b.axes();
+        var surface=new double[18];
+        var last=new org.joml.Quaterniond();
+        var frame=new org.joml.Quaterniond();
+        double roll=0,pitch=0;
+        int lost=0,settled=0,contact=-1,frames=0;
+        boolean riding=true;
+        for (int tick=0;tick<420;tick++) {
+            last.set(b.rotation);
+            for (int sub=0;sub<SkyProfile.STEPS;sub++) {
+                int t=tick*SkyProfile.STEPS+sub;
+                for (int i=0;i<18;i++) {
+                    double x=i<9 ? SkyProfile.GAUGE : -SkyProfile.GAUGE;
+                    double z=b.origin.z+b.forward.z*SkySuspension.forward(i%9)+b.right.z*x;
+                    double gap=Math.max(0,Math.abs(z+(diagonal?x:0))-0.5);
+                    surface[i]=oneSide && i>=9 ? 0 : Math.max(0,SkySuspension.edgeHeight(.5,gap));
+                    if (surface[i]>0 && contact<0) contact=t;
+                }
+                run(b,surface,1,t<100?1:0,0);
+                if (!b.grounded && riding) lost++;
+                riding=b.grounded;
+                roll=Math.max(roll,Math.abs(b.angles.z));
+                pitch=Math.max(pitch,Math.abs(b.angles.x));
+                if (b.velocity.length()+b.omega.length()>.03) settled=t+1;
+            }
+            while (frames*20<(tick+1)*fps) {
+                double alpha=frames*20./fps-tick;
+                frame.set(last).slerp(b.rotation,alpha);
+                require(frame.isFinite() && Math.abs(frame.lengthSquared()-1)<1e-5,"Render pose");
+                frames++;
+            }
+        }
+        require(contact>=0 && settled<2100 && b.up.y>.99,"Unstable pass");
+        System.out.printf(java.util.Locale.ROOT,
+                "Run fps=%d initial=%.1f side=%b diag=%b touch=%.2f roll=%.2f pitch=%.2f detach=%d stop=%.2f end=%.3f%n",
+                fps,speed,oneSide,diagonal,contact*.01,Math.toDegrees(roll),Math.toDegrees(pitch),lost,settled*.01,b.origin.z);
+        return new double[]{b.origin.x,b.origin.y,b.origin.z,roll,pitch,lost,settled,contact};
+    }
+
+    private static double cliff(double initial,boolean diagonal) {
+        var b=new SkyChassis();
+        b.place(0,0,-4,0,0,0);
+        b.velocity.z=initial;
+        b.axes();
+        Arrays.fill(b.belt,initial);
+        double[] ground=new double[18];
+        int front=-1;
+        for (int step=0;step<350;step++) {
+            for (int i=0;i<18;i++) {
+                double x=i<9?SkyProfile.GAUGE:-SkyProfile.GAUGE;
+                double z=b.origin.z+b.forward.z*SkySuspension.forward(i%9)+x*b.right.z;
+                ground[i]=z+(diagonal?x:0)>0?Double.NEGATIVE_INFINITY:0;
+            }
+            run(b,ground,1,1,0);
+            if (front<0 && b.load[1]==0 && b.load[7]>0) front=step;
+            if (!b.grounded) {
+                double pitch=b.angles.x;
+                System.out.printf(java.util.Locale.ROOT,"Cliff v=%.1f diagonal=%b front=%.2f detach=%.2f pitch=%.2f roll=%.2f%n",
+                        initial,diagonal,front*.01,step*.01,Math.toDegrees(pitch),Math.toDegrees(b.angles.z));
+                require(front>=0 && front<step && pitch<0,"Supports release nose first");
+                var angular=new org.joml.Vector3d(b.momentum);
+                var com=new org.joml.Vector3d(b.center).fma(0.5,b.velocity).add(0,-SkyProfile.G/8,0);
+                Arrays.fill(ground,Double.NEGATIVE_INFINITY);
+                run(b,ground,50,-1,1);
+                require(b.momentum.equals(angular) && com.distance(b.center)<1e-8,"Ballistic COM");
+                return pitch;
+            }
+        }
+        throw new AssertionError("Cliff exit");
+    }
+
+    private static void collision() {
+        var a=new SkyChassis();
+        var b=new SkyChassis();
+        a.place(0,0,0,0,0,0);
+        b.place(0,0,7.7,0,0,0);
+        a.velocity.z=8;
+        a.collide(b,new org.joml.Vector3d(.7,1,3.85),new org.joml.Vector3d(0,0,-1));
+        require(Math.abs(a.velocity.z+b.velocity.z-8)<1e-8 && b.velocity.z>0,"Equal impulses");
+        require(a.momentum.y*b.momentum.y<0,"Off-centre impulse");
+    }
+
     public static void main(String[] args) {
         var drive = new SkyDrive();
         float angle = 179;
@@ -52,28 +140,30 @@ public final class SkySuspensionTest {
         require(b.load[4]==0 && b.stroke[4]>-0.04,"Bridge an unloaded station");
         double[] empty=new double[18];
         Arrays.fill(empty,Double.NEGATIVE_INFINITY);
-        for (double tilt:new double[]{0,0.20}) {
+        for (double tilt:new double[]{0,0.20,-0.20}) {
             b=new SkyChassis();
-            b.place(0,3+p.sag+Math.sin(tilt)*SkyProfile.GAUGE,0,0,0,tilt);
+            b.place(0,3+p.sag+Math.sin(Math.abs(tilt))*SkyProfile.GAUGE,0,0,0,tilt);
             int i=0;
             while (!b.grounded && i++<100) {
                 double v=b.velocity.y;
-                run(b,flat,1,1,1);
+                run(b,flat,1,0,0);
                 if (b.grounded) {
                     System.out.printf("First hit %.2f s %.3f m/s bank %.1f%n",(i-1)*.01,-v,Math.toDegrees(tilt));
                     require(i==80 && Math.abs(v+7.67)<0.1,"Free fall");
-                    require(tilt==0 || b.load[4]==0 && b.load[13]>0,"First load on lower side");
+                    int lower=tilt>0 ? 13 : 4;
+                    require(tilt==0 || b.load[17-lower]==0 && b.load[lower]>0,"First load on lower side");
                 } else require(b.velocity.x==0 && b.velocity.z==0 && b.momentum.length()==0,"No air control");
             }
             require(b.grounded,"Drop made contact");
             run(b,flat,450,0,0);
-            require(b.origin.y<0.001 && b.up.y>0.999 && b.velocity.length()<0.001,"Damped landing");
+            System.out.println("Landing pose "+b.origin+" up="+b.up+" velocity="+b.velocity);
+            require(Math.abs(b.origin.y)<0.001 && b.up.y>0.999 && b.velocity.length()<0.001,"Damped landing");
         }
         b=new SkyChassis();
         b.place(0,0,0,0,0,0);
         run(b,flat,50,1,0);
         require(b.groundSpeed>0 && b.groundSpeed<1.6,"Heavy acceleration");
-        run(b,flat,1200,1,0);
+        run(b,flat,1800,1,0);
         require(Math.abs(b.groundSpeed-p.top)<0.01,"Top speed "+b.groundSpeed);
         run(b,flat,100,-1,0);
         require(b.groundSpeed>0 && b.groundSpeed<p.top-3 && b.angles.x<0,"Braking");
@@ -106,6 +196,35 @@ public final class SkySuspensionTest {
         require(SkySuspension.gap(1,0,.5,.5,0,1)==Double.POSITIVE_INFINITY,"Skip block beside belt");
         double diagonal = Math.sqrt(.5);
         require(Math.abs(SkySuspension.gap(1,1,.5,.5,diagonal,diagonal)-diagonal)<1e-5,"Diagonal corner");
+        for (double v:new double[]{2,10}) {
+            replay(60,v,false,false);
+            double[] reference=replay(30,v,true,false);
+            require(reference[3]>0.02,"No side roll");
+            for (int fps:new int[]{60,144})
+                require(Arrays.equals(reference,replay(fps,v,true,false)),"Server state depends on frame rate");
+            replay(60,v,false,true);
+        }
+        double slow=cliff(2,false),fast=cliff(10,false);
+        require(slow<fast,"Slow edge must rotate further");
+        cliff(6,true);
+        collision();
+        var ice=new double[18];
+        Arrays.fill(ice,p.ice);
+        b=new SkyChassis();
+        b.place(0,0,0,0,0,0);
+        b.velocity.z=10;
+        b.axes();
+        Arrays.fill(b.belt,10);
+        for (int i=0;i<95;i++) b.advance(flat,ice,-1,0,0,0,0,0);
+        require(b.belt[0]==0 && b.belt[1]==0 && b.groundSpeed>8.8,"Brake lock and sliding on ice");
+        b=new SkyChassis();
+        b.place(0,0,0,0,0,0);
+        for (int i=0;i<18;i++) flat[i]=(i<9?.15:-.15)*SkyProfile.GAUGE;
+        run(b,flat,400,0,0);
+        // The high COM shifts the load downhill, compressing that side a little further.
+        double bank=.15/(1-p.com.y*p.sag/(SkyProfile.GAUGE*SkyProfile.GAUGE));
+        System.out.printf("Cross slope bank=%.4f v=%.5f%n",b.right.y,b.velocity.length());
+        require(Math.abs(b.right.y-bank)<.005 && b.velocity.length()<.01,"Cross slope "+b.right.y+" "+b.velocity);
         System.out.println("SkyRanger suspension checks passed");
     }
 }

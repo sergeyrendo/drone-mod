@@ -200,10 +200,15 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
     }
 
     private static void axle(Pantsir truck,int axle,float partial,PoseStack pose,VertexConsumer out,int light) {
-        var beam=truck==null ? Pantsir.AxlePose.REST : truck.axlePose(axle,partial);
         pose.pushPose();
-        pose.translate(0,beam.rise(),0);
-        joint("axle"+axle,Axis.ZP.rotation(beam.roll()),pose,out,light);
+        // An item uses the mesh's bind pose without loading the vehicle suspension.
+        Quaternionf tilt=null;
+        if (truck!=null) {
+            var beam=truck.axlePose(axle,partial);
+            pose.translate(0,beam.rise(),0);
+            tilt=Axis.ZP.rotation(beam.roll());
+        }
+        joint("axle"+axle,tilt,pose,out,light);
         for (int side=0;side<2;side++) {
             var rotation=truck==null ? null : Axis.YP.rotationDegrees(truck.steering(side,axle,partial))
                     .rotateX(truck.wheelSpin(side,axle,partial));

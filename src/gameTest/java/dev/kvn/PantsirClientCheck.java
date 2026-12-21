@@ -3,6 +3,8 @@ package dev.kvn;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.api.distmarker.Dist;
@@ -15,7 +17,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class PantsirClientCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.pantsir.benchmark");
-    private static volatile boolean done;
+    private static volatile boolean ready,done;
     private static volatile String capture;
     private static volatile int tick;
     private static long deadline;
@@ -29,13 +31,19 @@ public final class PantsirClientCheck {
             mc.stop();
             return;
         }
-        if (mc.player==null || mc.level==null) return;
-        mc.options.hideGui=true;
+        if (mc.player==null || mc.level==null || mc.screen!=null || mc.getOverlay()!=null) return;
+        ready=true;
+        // Vanilla skips the first-person hand pass when the GUI is hidden.
+        mc.options.hideGui=tick<20 || tick>=85;
         if (tick>=270 && mc.player.getVehicle() instanceof Pantsir p) {
             mc.player.setYRot(p.heading(1)+(tick<342 ? 30 : 0));
             mc.player.setXRot(tick<342 ? 41 : 34);
         }
         if (capture!=null) {
+            var held=mc.player.getMainHandItem();
+            if (("held-pantsir.png".equals(capture) && !held.is(KvnMod.PANTSIR.get())) ||
+                    ("held-skyranger.png".equals(capture) && !held.is(KvnMod.SKYRANGER.get())))
+                throw new AssertionError("Unexpected held model "+held+" at "+capture);
             Screenshot.grab(mc.gameDirectory,capture,mc.getMainRenderTarget(),
                     m->com.mojang.logging.LogUtils.getLogger().info("Pantsir check {}",m.getString()));
             capture=null;
@@ -50,7 +58,7 @@ public final class PantsirClientCheck {
 
     @SubscribeEvent public static void tick(ServerTickEvent.Post event) {
         var server=event.getServer();
-        if (!ENABLED || done || server.isDedicatedServer() || server.getPlayerCount()!=1
+        if (!ENABLED || !ready || done || server.isDedicatedServer() || server.getPlayerCount()!=1
                 || !server.getWorldPath(LevelResource.ROOT).normalize().getFileName().toString().equals("FlightBench")) return;
         var level=server.overworld();
         var player=server.getPlayerList().getPlayers().getFirst();
@@ -73,6 +81,11 @@ public final class PantsirClientCheck {
             level.addFreshEntity(truck);
         }
         switch (++tick) {
+            case 20 -> player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.PANTSIR.get()));
+            case 45 -> capture="held-pantsir.png";
+            case 52 -> player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.SKYRANGER.get()));
+            case 77 -> capture="held-skyranger.png";
+            case 85 -> player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
             case 95 -> capture="vehicle.png";
             case 100 -> { for (int i=1;i<=4;i++) truck.toggleHatch(i); }
             case 125 -> capture="doors.png";

@@ -29,6 +29,24 @@ sourceSets {
     }
 }
 
+// NeoForge loads classes lazily. Gradle can remove previous javac outputs while
+// a game is running, so expose a copy owned by a separate task to FML.
+def runTasks = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
+def launchingClient = 'runClient' in runTasks
+def gameRun = runTasks.find { it in ['runClient', 'runGameTestServer', 'runServer'] }
+if (gameRun) {
+    def bench = launchingClient && (project.hasProperty('pantsirBench') || project.hasProperty('flightBench'))
+    def instance = bench ? 'Bench' : gameRun.substring(3)
+    def snapshot = tasks.register("stage${instance}Mod", Sync) {
+        from sourceSets.main.output, sourceSets.gameTest.output
+        into layout.buildDirectory.dir("stagedMods/${instance}")
+    }
+    sourceSets.create('gameSnapshot') {
+        output.dir(snapshot)
+    }
+    tasks.matching { it.name == gameRun }.configureEach { dependsOn snapshot }
+}
+
 neoForge {
     version = project.neo_version
     runs {
@@ -62,8 +80,12 @@ neoForge {
     }
     mods {
         "${mod_id}" {
-            sourceSet sourceSets.main
-            sourceSet sourceSets.gameTest
+            if (gameRun) {
+                sourceSet sourceSets.gameSnapshot
+            } else {
+                sourceSet sourceSets.main
+                sourceSet sourceSets.gameTest
+            }
         }
     }
 }
@@ -115,7 +137,7 @@ dependencies {
     implementation "maven.modrinth:1bokaNcj:${xaero_version}"
     runtimeOnly "maven.modrinth:3w6lq0GG:${snassets_version}"
     // TaCZ is only used for local client testing.
-    if (!project.hasProperty('withoutTacz') && gradle.startParameter.taskNames.any { it.tokenize(':').last() == 'runClient' }) {
+    if (!project.hasProperty('withoutTacz') && launchingClient) {
         runtimeOnly "maven.modrinth:SzzJttH8:${tacz_version}"
     }
 }

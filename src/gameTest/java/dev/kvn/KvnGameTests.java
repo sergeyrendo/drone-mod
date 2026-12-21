@@ -500,6 +500,8 @@ public class KvnGameTests {
                 base.getX()+6,base.getY()-0.035,base.getZ()+26-start);
         for (int i=1;i<=135;i++) test.runAtTickTime(i,()->{
             var up=sky.armor().hullUp();
+            if (sky.tickCount%10==0) System.out.printf("Ledge fall=%d tick=%d y=%.5f up=%.5f speed=%.5f on=%b%n",
+                    fall,sky.tickCount,sky.getY()-base.getY(),up.y,sky.getDeltaMovement().length()*20,sky.onGround());
             lowest[0]=Math.min(lowest[0],up.y);
             test.assertTrue(sky.getY()>=base.getY()-0.5 && !sky.armor().overlaps(underground),"Fell through ground at "+sky.position());
         });
@@ -508,11 +510,39 @@ public class KvnGameTests {
             var up=sky.armor().hullUp();
             test.assertTrue(lowest[0]<(fall>0 ? -0.3 : 0.25) && up.y<0.4,
                     "No rollover: "+lowest[0]+" up="+up+" xyz="+sky.position().subtract(Vec3.atBottomCenterOf(base)));
-            test.assertTrue(sky.onGround() && rest[0].distanceTo(sky.position())<0.001,"Still moving after rollover");
+            test.assertTrue(sky.onGround() && rest[0].distanceTo(sky.position())<0.001,"Still moving after rollover "+sky.position().subtract(Vec3.atBottomCenterOf(base))+" up="+up+" v="+sky.getDeltaMovement());
             var data=new CompoundTag();
             sky.addAdditionalSaveData(data);
             sky.readAdditionalSaveData(data);
             test.assertTrue(sky.armor().hullUp().distanceTo(up)<0.002,"Lost rollover on reload");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=195,skyAccess=true)
+    public static void roofLanding(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,12));
+        for (int x=-5;x<=5;x++) for (int z=-10;z<=10;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,12);
+        sky.setYRot(0);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,6,0));
+        var data=new CompoundTag();
+        sky.addAdditionalSaveData(data);
+        data.putDouble("Roll",Math.PI);
+        sky.readAdditionalSaveData(data);
+        var rest=new Vec3[1];
+        var first=new int[]{-1};
+        for (int t=1;t<180;t++) test.runAtTickTime(t,()->{
+            if (sky.onGround() && first[0]<0) first[0]=sky.tickCount;
+            test.assertTrue(sky.armor().bounds().minY>=base.getY()-.04,"Roof through ground");
+        });
+        test.runAtTickTime(154,()->rest[0]=sky.position());
+        test.runAtTickTime(180,()->{
+            var up=sky.armor().hullUp();
+            System.out.println("Roof first contact tick="+first[0]+" up="+up+" drift="+sky.position().distanceTo(rest[0]));
+            test.assertTrue(first[0]>0 && sky.onGround() && up.y<-.35
+                    && rest[0].distanceTo(sky.position())<.001,"Unstable roof "+up+" at "+sky.position());
             test.succeed();
         });
     }
@@ -550,7 +580,7 @@ public class KvnGameTests {
         for (int i=1;i<=165;i++) test.runAtTickTime(i,()->{
             if (sky.getY()>base.getY()+3) sky.controls(driver,forward);
             double y=sky.getY()-base.getY();
-            test.assertTrue(y>-2.35 && sky.armor().hullUp().y>0.58,"Sank at "+y+", "+(sky.getZ()-base.getZ()));
+            test.assertTrue(y>-2.35 && sky.armor().hullUp().y>0.58,"Sank at "+y+", "+(sky.getZ()-base.getZ())+" up="+sky.armor().hullUp());
         });
         test.runAtTickTime(166,()->{
             double y=sky.getY()-base.getY();

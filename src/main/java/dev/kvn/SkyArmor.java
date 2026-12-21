@@ -352,7 +352,12 @@ public final class SkyArmor {
     // Only the lower hull and belts transmit drive force. Compare both mesh
     // sweeps because the native narrow phase uses an OBB for its second body.
     double driveContact(SkyArmor other,Vec3 travel) {
+        return driveContact(other,travel,null);
+    }
+
+    double driveContact(SkyArmor other,Vec3 travel,org.joml.Vector3d contact) {
         double limit=1;
+        AABB patch=null;
         Vec3 reverse=travel.reverse();
         for (var a:boxes) {
             if (a.part!=BODY && a.part!=TRACK) continue;
@@ -360,8 +365,19 @@ public final class SkyArmor {
             for (var b:other.boxes) {
                 if ((b.part!=BODY && b.part!=TRACK) || !path.intersects(b.bounds)) continue;
                 double time=a.contact(b,travel);
-                if (time<limit) limit=Math.min(limit,Math.max(time,b.contact(a,reverse)));
+                if (time>limit || time>=1) continue;
+                time=Math.max(time,b.contact(a,reverse));
+                if (time>limit || time>=1) continue;
+                if (contact!=null) {
+                    var overlap=a.bounds.move(travel.scale(time)).intersect(b.bounds);
+                    patch=patch==null || time<limit-1e-6 ? overlap : patch.minmax(overlap);
+                }
+                limit=time;
             }
+        }
+        if (patch!=null) {
+            var p=patch.getCenter();
+            contact.set(p.x,p.y,p.z);
         }
         return limit;
     }

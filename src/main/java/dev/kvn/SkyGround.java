@@ -29,7 +29,9 @@ final class SkyGround {
         for (int i=0;i<9;i++) along[i]=SkySuspension.forward(i);
     }
 
-    void capture(SkyRanger sky,SkyChassis b) {
+    private long supportShape;
+
+    boolean capture(SkyRanger sky,SkyChassis b) {
         blocks.clear();
         double margin=Math.min(6,0.35+0.32*b.omega.length());
         var area=sky.armor().bounds().inflate(margin).expandTowards(b.velocity.x*0.05,b.velocity.y*0.05,b.velocity.z*0.05);
@@ -37,6 +39,7 @@ final class SkyGround {
         // Include the tangent plane below both return wheels, even on level ground.
         area=area.minmax(new AABB(b.origin.x-4.7,b.origin.y-1,b.origin.z-4.7,
                 b.origin.x+4.7,b.origin.y+2.5,b.origin.z+4.7));
+        long hash=1;
         var level=sky.level();
         for (var shape:level.getBlockCollisions(sky,area)) for (var box:shape.toAabbs()) {
             var pos=BlockPos.containing(box.getCenter());
@@ -48,7 +51,11 @@ final class SkyGround {
                     state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.MUD)
                             || state.is(Blocks.SNOW_BLOCK) ? P.loose : P.grip;
             blocks.add(new Surface(box,mu,top));
+            hash=31*hash+box.hashCode();
         }
+        boolean unchanged=hash==supportShape;
+        supportShape=hash;
+        return unchanged;
     }
 
     private boolean lip(AABB box,double fx,double fz,double ceiling,Vector3d o) {
@@ -82,7 +89,7 @@ final class SkyGround {
                 grip[i]=P.grip;
                 for (var surface:blocks) {
                     var a=surface.box;
-                    if (!surface.exposed || a.maxY<=floor[i] || a.maxY<y-0.65 || a.maxY>ceiling+(end?1:0)
+                    if (!surface.exposed || a.maxY<=floor[i] || a.maxY<y-0.65+Math.min(0,b.velocity.y*DT) || a.maxY>ceiling+(end?1:0)
                             || a.minX>px+1.12 || a.maxX<px-1.12 || a.minZ>pz+1.12 || a.maxZ<pz-1.12) continue;
                     double gap=SkySuspension.gap((a.minX+a.maxX)*.5-px,(a.minZ+a.maxZ)*.5-pz,
                             a.getXsize()*.5,a.getZsize()*.5,fx,fz);
@@ -123,24 +130,12 @@ final class SkyGround {
     }
 
     void resolve(SkyRanger sky,SkyChassis b,SkySuspension s,Vector3d start,org.joml.Quaterniond previous) {
-        boolean upright=b.up.y>0.48 && Math.abs(b.right.y)<0.37;
+        boolean upright=b.onTreads();
         lift=Double.NEGATIVE_INFINITY;
         var center=b.center;
         double sweep=0.42+Math.max(0,-b.velocity.y*DT)+6*b.omega.length()*DT;
         var up=new Vec3(0,sweep,0);
         var down=new Vec3(0,-sweep-0.003,0);
-        // At the stroke limit use a non-elastic constraint. Keep it independent
-        // from a block on the far side of a gap or above the return sprocket.
-        if (upright) for (int i=1;i<17;i++) {
-            if (i%9==0 || i%9==8 || !Double.isFinite(floor[i])) continue;
-            arm.set(b.origin).sub(center).fma(i<9?GAUGE:-GAUGE,b.right).fma(along[i%9],b.forward).fma(P.bump,b.up);
-            double penetration=floor[i]-center.y-arm.y;
-            if (penetration>0 && b.velocity.y< -2) {
-                if (Math.abs(b.up.y-1)<1e-5 && floor[1]==floor[7] && floor[1]==floor[10] && floor[1]==floor[16]) {
-                    support(penetration,0,0,arm.y);
-                } else support(penetration,arm.x,arm.z,arm.y);
-            }
-        }
         SkyArmor pose=null, before=null;
         boolean stop=false;
         var delta=vec(center).subtract(vec(start));
@@ -156,7 +151,7 @@ final class SkyGround {
             if (!upright) {
                 for (var part:pose.boxes()) {
                     var a=part.bounds;
-                    if (a.minY>box.maxY+.003 || a.maxY<box.minY || a.minX>=box.maxX
+                    if (a.minY>box.maxY+.003 || a.maxY+sweep<box.minY || a.minX>=box.maxX
                             || a.maxX<=box.minX || a.minZ>=box.maxZ || a.maxZ<=box.minZ) continue;
                     double t=part.contact(box,up,down);
                     if (t>=1) continue;
@@ -192,7 +187,9 @@ final class SkyGround {
         if (Double.isFinite(lift)) {
             center.y+=Math.max(0,lift+0.0001);
             normal.set(0,1,0);
+            double fall=b.velocity.y;
             for (int j=0;j<5;j++) for (var r:patch) b.impact(r,normal);
+            if (!upright) b.rollingResistance(Math.max(0,b.velocity.y-fall)*P.mass);
             b.grounded=true;
             b.axes();
         }

@@ -894,7 +894,13 @@ public class SkyRanger extends Entity {
             setDeltaMovement(Vec3.ZERO);
             return;
         }
-        ground.capture(this,body);
+        boolean unchanged=ground.capture(this,body);
+        if (rest>=12 && throttle==0 && steer==0 && unchanged && body.velocity.lengthSquared()<1e-8
+                && body.momentum.lengthSquared()<1e-8) {
+            setDeltaMovement(Vec3.ZERO);
+            return;
+        }
+        if (!unchanged && rest>=12) rest=0;
         var nearby=level().getEntities(this,armor().bounds().expandTowards(point(body.velocity).scale(.05)).inflate(.35),
                 e->e instanceof SkyRanger && e.isAlive());
         var start=new org.joml.Vector3d();
@@ -946,7 +952,8 @@ public class SkyRanger extends Entity {
         for (var entity:nearby) {
             var other=(SkyRanger)entity;
             var target=other.armor();
-            double t=shape.driveContact(target,motion);
+            var contact=new org.joml.Vector3d();
+            double t=shape.driveContact(target,motion,contact);
             boolean rotate=t>=1 && new SkyArmor(this,1,point(body.origin),new Quaternionf(body.rotation))
                     .driveContact(target,Vec3.ZERO)<1 && shape.driveContact(target,Vec3.ZERO)==1;
             if (!rotate && t>=1) continue;
@@ -956,7 +963,7 @@ public class SkyRanger extends Entity {
             if (!n.isFinite()) continue;
             if (Math.abs(n.y)<0.28) n.set(n.x,0,n.z).normalize();
             if (motion.dot(point(n))>=0 && !rotate) continue;
-            var contact=start.lerp(otherCenter,0.5,new org.joml.Vector3d());
+            if (rotate || other instanceof Pantsir) start.lerp(otherCenter,0.5,contact);
             if (other instanceof Pantsir p) p.truck.collide(p,body,point(contact),point(n).reverse());
             else body.collide(other.collisionBody(),contact,n);
             body.center.lerp(start,rotate?1:1-Math.max(0,t-0.00001));

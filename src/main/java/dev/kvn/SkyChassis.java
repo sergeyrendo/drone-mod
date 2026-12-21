@@ -90,8 +90,15 @@ final class SkyChassis {
         other.impulse(b,reaction.negate());
     }
 
-    private void power(int throttle,int steer,double wet) {
-        double hill=Math.max(0,throttle*forward.y);
+    void rollingResistance(double impulse) {
+        // Energy dissipated by the armour scraping the ground. Bound the
+        // resisting torque by the pressure patch and the real normal impulse.
+        double l=momentum.length();
+        if (l>0) momentum.mul(Math.max(0,1-0.43*impulse/l));
+    }
+
+    private void power(int throttle,int steer,double wet,double[] grip) {
+        double hill=Math.max(0,throttle*forward.y-0.04);
         double limit=(throttle>=0 ? P.top : -P.reverse)/(1+hill*9);
         boolean brake=throttle*groundSpeed< -0.12;
         double a=throttle==0 ? -Math.clamp(groundSpeed*5,-0.94,0.94)
@@ -105,13 +112,21 @@ final class SkyChassis {
             double target=groundSpeed-x*yaw+powerDemand/7;
             // Free-running links can slip on ice or keep spinning off the ground.
             if (throttle==0 && steer==0 && Math.abs(groundSpeed)<0.025) target=0;
+            if (brake && grip!=null) {
+                double traction=0,weight=0;
+                for (int i=side*9+1;i<=side*9+7;i++) {
+                    traction+=load[i]*grip[i];
+                    weight+=load[i];
+                }
+                if (weight>0 && traction*G<weight*Math.abs(powerDemand)) target=0;
+            }
             if (wet>0) target+=(throttle*4-x*yaw-target)*wet;
             belt[side]+=Math.clamp(target-belt[side],-DT*13,DT*13);
             travel[side]+=belt[side]*DT;
         }
     }
 
-    private void contact(int side,int i,double[] floor,double[] grip,double wet) {
+    private void contact(int side,int i,double[] floor,double[] grip) {
         int id=side*9+i;
         double x=side==0 ? GAUGE : -GAUGE;
         double z=(i-4)*PITCH;
@@ -134,7 +149,7 @@ final class SkyChassis {
         lastFloor[id]=level;
         stroke[id]=Math.clamp(extension,-P.sag,P.bump);
         double compression=P.sag+extension;
-        if (compression<=0 || up.y<=0 || Math.abs(right.y)>0.37) return;
+        if (compression<=0 || !onTreads()) return;
         arm.set(origin).sub(center).fma(x,right).fma(-z,forward).fma(stroke[id],up);
         omega.cross(arm,speed).add(velocity);
         double road=Double.isFinite(prior) ? Math.clamp((level-prior)/DT,-2,2) : 0;
@@ -160,6 +175,42 @@ final class SkyChassis {
         torque.add(arm.cross(reaction,tmp));
     }
 
+    // Resolve one impact at the centre of the deepest contact patch. Find its
+    // depth first so the impulse is independent of which tread is scanned first.
+    private final Vector3d vertical=new Vector3d(0,1,0), patch=new Vector3d();
+    private final double[] penetration=new double[18];
+    private void bottom(double[] floor) {
+        if (velocity.y>=-2 || !onTreads()) return;
+        double depth=0;
+        for (int side=0;side<2;side++) {
+            double base=origin.y+(side==0?GAUGE:-GAUGE)*right.y+P.bump*up.y;
+            for (int i=1;i<=7;i++) {
+                int id=side*9+i;
+                penetration[id]=floor[id]-base-(4-i)*PITCH*forward.y;
+                depth=Math.max(depth,penetration[id]);
+            }
+        }
+        if (depth<=0) return;
+        int count=0;
+        patch.zero();
+        for (int side=0;side<2;side++) for (int i=1;i<=7;i++) {
+            double d=penetration[side*9+i];
+            if (d<=0 || d<depth-.012) continue;
+            arm.set(origin).sub(center).fma(side==0?GAUGE:-GAUGE,right)
+                    .fma((4-i)*PITCH,forward).fma(P.bump,up);
+            patch.add(arm);
+            count++;
+        }
+        patch.div(count);
+        if (count==14) patch.set(0,patch.y,0);
+        center.y+=depth;
+        impact(patch,vertical);
+        grounded=true;
+        axes();
+    }
+
+    boolean onTreads() { return up.y>0.48 && Math.abs(right.y)<0.37; }
+
     private void tension(int start) {
         for (int i=start+1;i<=start+6;i++) stroke[i]=Math.max(stroke[i],stroke[i-1]-0.215);
         for (int i=start+5;i>=start;i--) stroke[i]=Math.max(stroke[i],stroke[i+1]-0.215);
@@ -176,10 +227,10 @@ final class SkyChassis {
         force.set(0,-P.mass*G,0);
         torque.zero();
         total=0;
+        power(throttle,steer,wet,grip);
         Arrays.fill(load,0);
-        power(throttle,steer,wet);
         for (int side=0;side<2;side++) {
-            for (int i=1;i<=7;i++) contact(side,i,floor,grip,wet);
+            for (int i=1;i<=7;i++) contact(side,i,floor,grip);
             tension(side*9+1);
         }
         grounded=total>0;
@@ -192,7 +243,10 @@ final class SkyChassis {
             force.fma(P.mass*wet*accel*(grounded?0.35:1),forward);
             force.fma(-P.mass*wet*2.9*velocity.dot(right),right);
             // Metacentric restoring moment and yaw drag exist only in water.
-            tmp.set((trim-angles.x)*17,(turn-steer*0.286)*3.1,
+            // Limit the entry impulse on very tall drops. Once afloat only the
+            // steady restoring moment remains.
+            double entrySpeed=Math.clamp(-velocity.y,0,20);
+            tmp.set((trim-angles.x)*(17+entrySpeed*9),(turn-steer*0.286)*3.1,
                     (heel-Math.IEEEremainder(angles.z,Math.TAU))*17);
             tmp.x-=omega.dot(right)*6.4;
             tmp.z+=omega.dot(forward)*6.4;
@@ -208,5 +262,6 @@ final class SkyChassis {
         double spin=omega.length();
         if (spin>1e-12) rotation.premul(change.rotationAxis(spin*DT,omega.x/spin,omega.y/spin,omega.z/spin)).normalize();
         axes();
+        bottom(floor);
     }
 }
