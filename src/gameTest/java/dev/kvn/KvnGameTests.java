@@ -158,6 +158,65 @@ public class KvnGameTests {
         });
     }
 
+    @GameTest(template="steps",timeoutTicks=70)
+    public static void fireAcrossBatches(GameTestHelper test) {
+        var level=test.getLevel();
+        var fire=ru.player.firesystem.fire.WorldFire.get(level);
+        var first=test.absolutePos(new BlockPos(1,4,2));
+        var last=first.offset(8,0,15);
+        for (var pos:BlockPos.betweenClosed(first,last)) {
+            level.setBlock(pos.below(),Blocks.STONE.defaultBlockState(),3);
+            level.setBlock(pos,Blocks.AIR.defaultBlockState(),3);
+            test.assertTrue(fire.igniteSurface(level,pos,20,(byte)0),"Could not seed batch "+pos);
+        }
+        test.runAtTickTime(6,()->{
+            for (var pos:BlockPos.betweenClosed(first,last))
+                test.assertTrue(fire.burning(pos) && fire.scorch(pos.below())>=2,"Skipped cell "+pos);
+        });
+        test.runAtTickTime(50,()->{
+            for (var pos:BlockPos.betweenClosed(first,last))
+                test.assertTrue(!fire.burning(pos) && fire.scorch(pos.below())>=3,"Unfinished cell "+pos);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=480)
+    public static void nativeFireResidue(GameTestHelper test) {
+        var level=test.getLevel();
+        var fire=ru.player.firesystem.fire.WorldFire.get(level);
+        var pos=test.absolutePos(new BlockPos(5,5,15));
+        var wet=pos.east(3);
+        var surface=pos.west(3);
+        for (var spot:java.util.List.of(pos,wet,surface)) {
+            level.setBlock(spot.below(),Blocks.DIRT.defaultBlockState(),3);
+            level.setBlock(spot,Blocks.AIR.defaultBlockState(),3);
+            level.setBlock(spot.above(2),Blocks.STONE.defaultBlockState(),3);
+        }
+        level.setBlock(pos,Blocks.WHITE_CARPET.defaultBlockState(),3);
+        level.setBlock(wet,Blocks.OAK_LOG.defaultBlockState(),3);
+        test.assertTrue(fire.igniteBlock(level,pos,1),"Carpet did not catch");
+        test.assertTrue(fire.igniteBlock(level,wet,1),"Log did not catch");
+        test.assertTrue(fire.igniteSurface(level,surface,20,(byte)0),"Surface did not catch");
+        test.assertTrue(fire.scorch(pos)>=2 && fire.scorch(pos.below())>=2
+                && fire.scorch(surface.below())>=2,"Initial soot missing");
+        level.setBlock(wet.above(),Blocks.WATER.defaultBlockState(),2);
+        test.runAtTickTime(5,()->{
+            test.assertTrue(!fire.burning(wet) && level.getBlockState(wet).is(Blocks.OAK_LOG),"Water burned a log");
+            level.setBlock(wet.above(),Blocks.AIR.defaultBlockState(),3);
+            test.assertTrue(fire.describe(pos).split("/")[1].equals("5"),"Expected one solver tick "+fire.describe(pos));
+        });
+        test.runAtTickTime(45,()->test.assertTrue(!fire.burning(surface),"Surface did not exhaust fuel"));
+        test.runAtTickTime(450,()->{
+            test.assertTrue(!fire.burning(pos) && level.getBlockState(pos).is(KvnMod.ASH.get()),
+                    "No residue after carpet burnout "+fire.describe(pos)+" "+level.getBlockState(pos));
+            test.assertTrue(fire.scorch(pos)==0 && fire.scorch(pos.below())>=2,"Stale or missing soot");
+            test.assertTrue(level.getBlockState(pos).getCollisionShape(level,pos).isEmpty(),"Ash blocked movement");
+            level.removeBlock(pos.below(),false);
+            test.assertTrue(level.isEmptyBlock(pos),"Unsupported ash floated");
+            test.succeed();
+        });
+    }
+
     @GameTest(template="steps",timeoutTicks=60)
     public static void shellIgnition(GameTestHelper test) {
         var level=test.getLevel();

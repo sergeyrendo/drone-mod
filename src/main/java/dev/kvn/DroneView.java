@@ -245,6 +245,12 @@ public final class DroneView {
                 && link.sent.contains(new ChunkPos(x, z));
     }
 
+    public static boolean seesFire(ServerPlayer player, long key) {
+        DroneView link = LINKS.get(player);
+        return link != null && link.level == player.level() && link.drone.distanceToSqr(
+                BlockPos.getX(key) + 0.5, BlockPos.getY(key) + 0.5, BlockPos.getZ(key) + 0.5) <= 96 * 96;
+    }
+
     static boolean sees(ServerPlayer player, Vec3 pos) {
         DroneView link = LINKS.get(player);
         return link != null && link.level == player.level() && link.drone.distanceToSqr(pos) <= 96 * 96;

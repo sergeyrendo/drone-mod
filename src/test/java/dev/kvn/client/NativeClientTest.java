@@ -31,6 +31,18 @@ public final class NativeClientTest {
     }
 
     private static void fires() throws IOException {
+        var order = new FireOrder();
+        for (int size : new int[]{3000, 33, 1, 5000}) {
+            order.begin();
+            var candidates = new java.util.ArrayList<Object>();
+            for (int i=size; i>0; i--) {
+                order.record((double)i*i);
+                candidates.add(i);
+            }
+            order.nearest(candidates, (a,b) -> Integer.compare((int)a,(int)b), 120);
+            assert candidates.size() == Math.min(size,120);
+            for (int i=0; i<candidates.size(); i++) assert (int)candidates.get(i)==i+1;
+        }
         assert FireDetail.fade(0, 0) == 0;
         for (int range : new int[]{8, 24, 32, 64, 144}) {
             assert FireDetail.fade(0, range) == 1;
@@ -69,7 +81,7 @@ public final class NativeClientTest {
                     }
                     if (stage == 2) {
                         assert ash > 0 && ash < 40 : path;
-                        if (tile.equals("log_%da") || tile.equals("planks_%db")) assert charred >= 4 : path;
+                        assert charred == 0 : "deep recess in " + path;
                     }
                     assert amount < previous && amount > 32 * 256 : path;
                     previous = amount;

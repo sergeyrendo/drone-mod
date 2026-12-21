@@ -271,13 +271,12 @@ final class SkySight {
     private static void ignite(ServerLevel level,BlockHitResult hit) {
         if (!FireConfig.enabled() || !level.getGameRules().getBoolean(GameRules.RULE_DOFIRETICK)) return;
         var pos=hit.getBlockPos();
-        var face=hit.getDirection();
         if (level.getBlockState(pos).isAir()) {
             // Fragile blocks can disappear in the explosion. Only consider
             // exposed neighbours of that exact hole, never through a wall.
             for (var side:FACES) {
                 var next=pos.relative(side);
-                if (flammable(level,next) && kindle(level,next,side.getOpposite())) return;
+                if (flammable(level,next) && kindle(level,next)) return;
             }
             // Wool and leaves can lose the entire first ring. Reach the
             // crater rim through one empty cell, never across another block.
@@ -287,18 +286,13 @@ final class SkySight {
                 for (var edge:FACES) {
                     if (edge==side.getOpposite()) continue;
                     var next=gap.relative(edge);
-                    if (flammable(level,next) && kindle(level,next,edge.getOpposite())) return;
+                    if (flammable(level,next) && kindle(level,next)) return;
                 }
             }
-        } else if (flammable(level,pos)) kindle(level,pos,face);
+        } else if (flammable(level,pos)) kindle(level,pos);
     }
 
-    private static boolean kindle(ServerLevel level,BlockPos pos,Direction face) {
-        if (WorldFire.get(level).burning(pos)) return true;
-        if (!FireSystemApi.ignite(level,pos,1.0f)) return false;
-        var point=Vec3.atCenterOf(pos).relative(face,0.54);
-        level.sendParticles(KvnMod.SKY_KINDLE.get(),point.x,point.y,point.z,0,
-                face.getStepX(),face.getStepY(),face.getStepZ(),1);
-        return true;
+    private static boolean kindle(ServerLevel level,BlockPos pos) {
+        return WorldFire.get(level).burning(pos) || FireSystemApi.ignite(level,pos,1.0f);
     }
 }
