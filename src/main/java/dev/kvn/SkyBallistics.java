@@ -1,6 +1,18 @@
 package dev.kvn;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.ArrayList;
 
 /** SkyRanger's in-game round. Distances in blocks, time in Minecraft ticks. */
 public final class SkyBallistics {
@@ -11,6 +23,41 @@ public final class SkyBallistics {
     // A steep shot takes longer than a horizontal one. Distance, not
     // elapsed ticks, ends the flight. This is a safety limit for stalled rounds.
     public static final int LIFETIME = 150;
+
+    static boolean timber(BlockState state) {
+        return state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES) || state.is(Blocks.BAMBOO)
+                || state.is(Blocks.MANGROVE_ROOTS) || state.getBlock() instanceof ru.player.firesystem.block.CharredBlocks.Log;
+    }
+
+    /** Prediction only. The server checks permission and removes each timber block on contact. */
+    public static ClipContext prediction(Vec3 from, Vec3 to, Entity source) {
+        return new Path(from,to,source,false);
+    }
+
+    // Vanilla walks voxels front-to-back. Collect contacts lazily during that
+    // same traversal. Resolve them only after the first entity hit is known.
+    static final class Path extends ClipContext {
+        private final boolean collect;
+        ArrayList<BlockHitResult> crossed;
+
+        Path(Vec3 from,Vec3 to,Entity source,boolean collect) {
+            super(from,to,Block.COLLIDER,Fluid.NONE,source);
+            this.collect=collect;
+        }
+
+        @Override public VoxelShape getBlockShape(BlockState state,BlockGetter level,BlockPos pos) {
+            VoxelShape shape=super.getBlockShape(state,level,pos);
+            if (shape.isEmpty() || !timber(state) || state.getDestroySpeed(level,pos)<0) return shape;
+            if (collect) {
+                BlockHitResult hit=shape.clip(getFrom(),getTo(),pos.immutable());
+                if (hit!=null) {
+                    if (crossed==null) crossed=new ArrayList<>(4);
+                    crossed.add(hit);
+                }
+            }
+            return Shapes.empty();
+        }
+    }
 
     record Solution(Vec3 aim, double ticks, boolean inRange) {}
 

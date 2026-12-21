@@ -9,6 +9,7 @@ group = mod_group_id
 base { archivesName = "${mod_id}-neoforge-${minecraft_version}" }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 sourceSets.main.resources.srcDir 'src/generated/resources'
+apply from: 'gradle/charred-wood.gradle'
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
 sourceSets {
     gameTest {
@@ -59,14 +60,36 @@ repositories {
     }
 }
 
+// Client and dedicated server share run/mods. Keep the jar off their Java
+// runtime classpath so NeoForge only discovers it once, including in the IDE.
+configurations {
+    fireSystem { transitive = false }
+    compileOnly.extendsFrom fireSystem
+}
 dependencies {
-    implementation "curse.maven:advanced-fire-system-1859550:${firesystem_file}"
+    fireSystem "curse.maven:advanced-fire-system-1859550:${firesystem_file}"
     implementation "maven.modrinth:1bokaNcj:${xaero_version}"
     runtimeOnly "maven.modrinth:3w6lq0GG:${snassets_version}"
     // TaCZ is only used for local client testing.
     if (!project.hasProperty('withoutTacz') && gradle.startParameter.taskNames.any { it.tokenize(':').last() == 'runClient' }) {
         runtimeOnly "maven.modrinth:SzzJttH8:${tacz_version}"
     }
+}
+
+def fireJar = 'firesystem-1.0.0.jar'
+def installFire = { String taskName, destination ->
+    tasks.register(taskName, Copy) {
+        from configurations.fireSystem
+        rename { fireJar }
+        into destination
+    }
+}
+def prepareFireSystem = installFire('prepareFireSystem', file('run/mods'))
+neoForge.ideSyncTask prepareFireSystem
+neoForge.runs.each { run ->
+    // Game tests and data generation have isolated game directories.
+    run.taskBefore(run.name in ['client', 'server'] ? prepareFireSystem :
+            installFire("prepare${run.name.capitalize()}FireSystem", run.gameDirectory.dir('mods')))
 }
 
 def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
@@ -105,9 +128,8 @@ tasks.register('prepareMods', Copy) {
     group = 'build'
     description = 'Place the mod and its required dependencies in build/mods.'
     from(tasks.jar)
+    from(configurations.fireSystem) { rename { fireJar } }
     from(configurations.runtimeClasspath) {
-        include "advanced-fire-system-1859550-${firesystem_file}.jar"
-        rename "advanced-fire-system-1859550-(.*).jar", 'firesystem-1.0.0.jar'
         include "1bokaNcj-${xaero_version}.jar", "3w6lq0GG-${snassets_version}.jar"
         rename "1bokaNcj-(.*).jar", 'xaerominimap-$1.jar'
         rename "3w6lq0GG-(.*).jar", 'snassets_particles-$1.jar'
@@ -124,7 +146,7 @@ tasks.withType(JavaCompile).configureEach {
         dependsOn testClasses, jar
         workingDir layout.buildDirectory
         jvmArgs '-Xcheck:jni'
-        classpath = files(sourceSets.test.output, tasks.jar.archiveFile, configurations.runtimeClasspath)
+        classpath = files(sourceSets.test.output, tasks.jar.archiveFile, configurations.runtimeClasspath, configurations.fireSystem)
         mainClass = "dev.kvn.${suite}Test"
         enableAssertions = true
     }

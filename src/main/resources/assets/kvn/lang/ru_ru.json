@@ -1,6 +1,7 @@
 {
   "item.kvn.swift": "Рама Swift FPV",
   "entity.kvn.swift": "Дрон Swift FPV",
+  "entity.kvn.falling_door": "Сорванная дверь",
   "item.kvn.swift_battery": "Аккумулятор X4 для Swift",
   "item.kvn.swift_standard": "Граната РПГ • Swift, пружинный усик",
   "item.kvn.swift_copper": "ПГ-7ВЛ • Swift, медный усик",

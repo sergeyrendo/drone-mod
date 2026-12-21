@@ -1,6 +1,7 @@
 {
   "item.kvn.swift": "Swift FPV Frame",
   "entity.kvn.swift": "Swift FPV Drone",
+  "entity.kvn.falling_door": "Detached Door",
   "item.kvn.swift_battery": "Swift X4 Battery",
   "item.kvn.swift_standard": "RPG Round • Swift, Spring Wire",
   "item.kvn.swift_copper": "PG-7VL • Swift, Copper Wire",
