@@ -3,7 +3,8 @@ package dev.kvn;
 /** Receiver state shared with the scanner and the HUD packet encoder. */
 public final class ChuykaScan {
     public static final int RANGE = 256;
-    public static final int BAND_TICKS = 40;
+    public static final int SEARCH_TICKS = 20;
+    public static final int BAND_TICKS = 40; // Display cursor and initial VRX band.
     public static final int BANDS = 3, PER_BAND = 9, CHANNELS = BANDS * PER_BAND;
     // Manual channel, tuned channel, previous mask, channel levels, transmitter IDs.
     private static final int LEVELS = 3, IDS = LEVELS + CHANNELS;
@@ -22,7 +23,6 @@ public final class ChuykaScan {
     static int channel(int identity) { return NativeCore.channel(identity); }
 
     boolean manual() { return state[0] >= 0; }
-    int manualBand() { return band(state[0]); }
     int tuned() { return state[1]; }
     int target() { return tuned() < 0 ? -1 : state[IDS + tuned()]; }
 

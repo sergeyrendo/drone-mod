@@ -71,7 +71,7 @@ fn envelope() {
             r.v[15] = 1.;
             r.steps(300);
             r.show("cruise");
-            assert!(r.v[10] > 24.);
+            assert!((34.0..39.0).contains(&r.v[8].hypot(r.v[10])));
             r.v[15] = 0.;
             r.steps(500);
             r.show("glide");
@@ -264,7 +264,7 @@ fn all_swift_loads_change_mass_and_lift_response() {
         r.v[21] = kg;
         r.v[15] = 1.;
         r.steps(10);
-        assert!((r.out[55] - 1.06 - kg).abs() < 1e-8);
+        assert!((r.out[55] - 1.20 - kg).abs() < 1e-8);
         if kg > 0. {
             assert!(r.out[57] < 0. && r.out[58] > 0.);
         }
@@ -292,6 +292,97 @@ fn replay_at_several_frame_rates_and_tick_schedules() {
         for fps in [30, 60, 120, 144, 240] {
             for tps in [10, 15, 20] {
                 assert_eq!(trace(fps, tps), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_horizon_packets_fall_back_to_acro() {
+    for model in [0, 3] {
+        let mut r = Run::new(model, 200);
+        r.v[2] = 2.;
+        r.steps(1);
+        assert_eq!(r.out[30], 0.);
+    }
+}
+
+#[test]
+fn fpv_short_tap_and_sustained_roll() {
+    for (model, rate) in [(0, 400.), (3, 440.)] {
+        for hz in [100, 200, 400, 500, 1000] {
+            let mut r = Run::new(model, hz);
+            r.steps(40);
+            r.v[18] = 1.;
+            r.steps(1);
+            r.v[18] = 0.;
+            r.steps(20);
+            let bank = r.out[11].abs();
+            assert!((2.0..10.0).contains(&bank), "tap rotated {bank} degrees");
+            r.v[18] = -1.;
+            r.steps(20);
+            let speed = r.out[8].to_degrees();
+            println!("model {model} at {hz} Hz: tap {bank:.2} deg, held {speed:.1} deg/s");
+            assert!((speed + rate).abs() < rate * 0.1);
+        }
+    }
+}
+
+#[test]
+fn swift_keeps_pitch_and_roll_after_stick_release() {
+    for hz in [100, 200, 400, 500, 1000] {
+        for (pitch, roll) in [(0.2, 0.), (0., -0.2), (-0.2, 0.2)] {
+            let mut r = Run::new(3, hz);
+            r.steps(40);
+            r.v[16] = pitch;
+            r.v[18] = roll;
+            r.steps(8);
+            r.v[16..19].fill(0.);
+            r.steps(20); // Let the rate controller stop the rotation.
+            let up = DQuat::from_slice(&r.v[11..15]) * DVec3::Y;
+            assert!(up.y < 20_f64.to_radians().cos());
+            r.steps(60);
+            let held = DQuat::from_slice(&r.v[11..15]) * DVec3::Y;
+            assert_eq!(r.out[30], 0.);
+            assert!(
+                held.dot(up) > 2_f64.to_radians().cos(),
+                "{hz} Hz: {up} -> {held}"
+            );
+        }
+    }
+}
+
+#[test]
+fn low_recovery_and_swift_only_bank_compensation() {
+    let pad = [
+        1., 1., 0.1, 0., 0., 0., 0., 0., 0., 1., 0.14, 0.1, 0.14, 0., -30., -1., -30., 30., 0.,
+        30., 0.,
+    ];
+    for model in [0, 3] {
+        for hz in [100, 200, 500] {
+            let mut r = Run::new(model, hz);
+            r.v[2] = 1.;
+            // Spin up to hover before beginning the near-surface pass.
+            r.steps(100);
+            r.v[6] = 0.45;
+            r.v[9] = -0.75;
+            r.v[15] = 0.65;
+            r.steps_in(10, &pad);
+            assert!(r.v[9] > 0. && r.out[44] == 0. && r.v[6] > 0.25);
+            let mut r = Run::new(model, hz);
+            r.v[2] = 1.;
+            r.steps(100);
+            r.v[6] = 0.55;
+            r.v[9] = 0.;
+            r.v[15] = 0.5;
+            r.v[18] = 0.32;
+            r.steps_in(30, &pad);
+            assert!(r.out[44] == 0. && r.v[8].abs() > 1.);
+            // Only Swift adds collective to offset bank at mid-stick.
+            if model == 3 {
+                assert!(r.v[6] > 0.4);
+            } else {
+                assert!(r.v[6] < 0.4);
             }
         }
     }

@@ -26,6 +26,7 @@ neoForge {
             if (project.hasProperty('flightBench')) {
                 gameDirectory = file('build/flightClient')
                 systemProperty 'kvn.flight.benchmark', 'true'
+                systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                 programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
             }
         }
@@ -120,7 +121,7 @@ def prepareFireSystem = installFire('prepareFireSystem', file('run/mods'))
 neoForge.ideSyncTask prepareFireSystem
 neoForge.runs.each { run ->
     // Game tests and data generation have isolated game directories.
-    run.taskBefore(run.name in ['client', 'server'] ? prepareFireSystem :
+    run.taskBefore((run.name == 'server' || (run.name == 'client' && !project.hasProperty('flightBench'))) ? prepareFireSystem :
             installFire("prepare${run.name.capitalize()}FireSystem", run.gameDirectory.dir('mods')))
 }
 

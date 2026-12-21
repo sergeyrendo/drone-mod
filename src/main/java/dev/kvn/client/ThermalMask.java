@@ -4,15 +4,19 @@ import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.kvn.Drone;
 import dev.kvn.KvnMod;
+import dev.kvn.Launcher;
+import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.client.event.RenderNameTagEvent;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -26,7 +30,7 @@ import java.util.List;
 /** Alpha mask used only during the white-hot camera pass. */
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ThermalMask {
-    private record Subject(LivingEntity entity, PoseStack pose) {}
+    private record Subject(Entity entity, PoseStack pose, float partial) {}
 
     private static final List<Subject> subjects = new ArrayList<>();
     private static final MultiBufferSource.BufferSource buffers =
@@ -38,10 +42,19 @@ public final class ThermalMask {
         collecting = true;
     }
 
+    static boolean collecting() {
+        return collecting;
+    }
+
+    // EntityRenderer posts this before testing name visibility, even for unnamed vehicles.
+    // At this point each renderer has restored the camera-relative pose of its model.
     @SubscribeEvent
-    public static void collect(RenderLivingEvent.Post<?, ?> event) {
+    public static void collect(RenderNameTagEvent event) {
+        if (drawing) event.setCanRender(TriState.FALSE);
         if (!collecting) return;
-        LivingEntity entity = event.getEntity();
+        Entity entity = event.getEntity();
+        if (!(entity instanceof LivingEntity || entity instanceof Drone || entity instanceof SkyRanger
+                || entity instanceof Launcher || entity instanceof VehicleEntity)) return;
         if (!entity.isAlive() || entity.isSpectator() || entity.isInvisible() || entity instanceof ArmorStand) return;
 
         // Preserve the camera-relative transform, including interpolation and renderer offsets.
@@ -49,12 +62,7 @@ public final class ThermalMask {
         var original = event.getPoseStack().last();
         pose.last().pose().set(original.pose());
         pose.last().normal().set(original.normal());
-        subjects.add(new Subject(entity, pose));
-    }
-
-    @SubscribeEvent
-    public static void hideName(RenderNameTagEvent event) {
-        if (drawing) event.setCanRender(TriState.FALSE);
+        subjects.add(new Subject(entity, pose, event.getPartialTick()));
     }
 
     static int draw(Minecraft mc, float partial, Matrix4f view, Matrix4f projection) {
@@ -69,7 +77,7 @@ public final class ThermalMask {
             mask.resize(scene.width, scene.height, Minecraft.ON_OSX);
         }
         mask.clear(Minecraft.ON_OSX);
-        if (subjects.isEmpty()) return mask.getColorTextureId();
+        if (subjects.isEmpty() && !FiberCable.hasCables()) return mask.getColorTextureId();
 
         // Depth-test the models against the finished scene so walls also hide partial silhouettes.
         mask.copyDepthFrom(scene);
@@ -87,11 +95,12 @@ public final class ThermalMask {
         try {
             var dispatcher = mc.getEntityRenderDispatcher();
             for (Subject subject : subjects) {
-                LivingEntity entity = subject.entity();
-                float yaw = Mth.lerp(partial, entity.yRotO, entity.getYRot());
-                dispatcher.getRenderer(entity).render(entity, yaw, partial, subject.pose(), buffers, LightTexture.FULL_BRIGHT);
+                Entity entity = subject.entity();
+                float yaw = Mth.lerp(subject.partial(), entity.yRotO, entity.getYRot());
+                dispatcher.getRenderer(entity).render(entity, yaw, subject.partial(), subject.pose(), buffers, LightTexture.FULL_BRIGHT);
             }
             buffers.endBatch();
+            FiberCable.drawThermal(mc, buffers, dispatcher.camera.getPosition(), partial, projection);
         } finally {
             drawing = false;
             modelView.popMatrix();

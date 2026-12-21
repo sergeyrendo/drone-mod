@@ -31,6 +31,7 @@ public final class FlightClientBenchmark {
     private static volatile boolean telemetry, done;
     private static volatile String capture;
     private static volatile boolean checkKeys, sport;
+    private static Drone fpv;
 
     @SubscribeEvent public static void frame(RenderFrameEvent.Post event) {
         if (!ENABLED) return;
@@ -68,6 +69,10 @@ public final class FlightClientBenchmark {
                 || !server.getWorldPath(LevelResource.ROOT).normalize().getFileName().toString().equals("FlightBench")) return;
         var level = server.overworld();
         var pilot = server.getPlayerList().getPlayers().getFirst();
+        if (Boolean.getBoolean("kvn.flight.fpvCheck")) {
+            fpvCheck(pilot);
+            return;
+        }
         if (ticks == 0 && stage == 0) {
             x = pilot.getBlockX();
             z = pilot.getBlockZ();
@@ -117,6 +122,73 @@ public final class FlightClientBenchmark {
                 FLEET.forEach(Drone::discard);
                 done = true;
             }
+        }
+    }
+
+    // Exercise the real video feed and OSD in the disposable benchmark world.
+    private static void fpvCheck(net.minecraft.server.level.ServerPlayer pilot) {
+        var level = pilot.serverLevel();
+        if (ticks == 0) {
+            x = pilot.getBlockX();
+            z = pilot.getBlockZ();
+            level.setBlockAndUpdate(new BlockPos(x, 149, z), Blocks.STONE.defaultBlockState());
+            pilot.teleportTo(level, x + .5, 150., z + .5, 0, 0);
+            for (int i = -10; i <= 10; i++)
+                for (int j = 5; j < 31; j++)
+                    level.setBlockAndUpdate(new BlockPos(x+i, 149, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(new BlockPos(x+2, 150, z), KvnMod.FIBER_MODEM.get().defaultBlockState());
+        }
+        if (ticks == 25 || ticks == 170) {
+            if (fpv != null) fpv.discard();
+            fpv = ticks == 25 ? KvnMod.FLYING_DRONE.get().create(level) : KvnMod.SWIFT_ENTITY.get().create(level);
+            if (fpv == null) throw new IllegalStateException("FPV creation failed");
+            // Leave room for altitude loss while Swift stays banked at half throttle.
+            fpv.setPos(x + .5, fpv instanceof Swift ? 169 : 154, z + 8.);
+            if (fpv instanceof Swift) {
+                var save = fpv.saveWithoutId(new CompoundTag());
+                save.put("Battery", new ItemStack(KvnMod.SWIFT_BATTERY.get()).save(level.registryAccess()));
+                save.put("Payload", new ItemStack(KvnMod.SWIFT_PODS.get(1).get()).save(level.registryAccess()));
+                fpv.readAdditionalSaveData(save);
+            }
+            level.addFreshEntity(fpv);
+            if (!(fpv instanceof Swift)) {
+                var port = (FiberModem.Port) level.getBlockEntity(new BlockPos(x+2, 150, z));
+                if (!port.connect(pilot, fpv, 5000)) throw new IllegalStateException("FPV connection failed");
+            }
+            var radio = new ItemStack(KvnMod.CONTROLLER.get());
+            var goggles = new ItemStack(KvnMod.FPV_GOGGLES.get());
+            StackData.update(radio, tag -> tag.putUUID("Drone", fpv.getUUID()));
+            StackData.update(goggles, tag -> tag.putUUID("Drone", fpv.getUUID()));
+            pilot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, goggles);
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, radio);
+            FlightControl.activate(pilot, radio, fpv);
+        }
+        if (ticks == 105) {
+            fpv.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf().rotateX(.35f).rotateZ(.27f));
+            fpv.getEntityData().set(Drone.POWER, 70);
+        }
+        // Briefly steer Swift, then leave both axes neutral until the next sweep.
+        if (ticks >= 235 && ticks < 243) fpv.steer(pilot, 0, 0, 3f, 2f);
+        // Check pitch alone, then combined pitch and bank on both sides of the sight.
+        if (ticks == 300 || ticks == 330 || ticks == 360) {
+            float pitch = ticks == 300 ? 20 : ticks == 330 ? 45 : -25;
+            float roll = ticks == 300 ? 0 : ticks == 330 ? -32 : 35;
+            fpv.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf()
+                    .rotateX((float) Math.toRadians(pitch)).rotateZ((float) Math.toRadians(roll)));
+        }
+        if (ticks == 95 || ticks == 130 || ticks == 230 || ticks == 245 || ticks == 255 || ticks == 290
+                || ticks == 303 || ticks == 333 || ticks == 363) {
+            capture = "fpv-" + ticks + ".png";
+            var data = fpv.telemetry();
+            var up = fpv.getEntityData().get(Drone.ROTATION).transformPositiveY(new org.joml.Vector3f());
+            System.out.printf(java.util.Locale.ROOT, "FPV check %d mode %.0f charge %.6f tilt %.3f%n",
+                    ticks, data[30], data[27], Math.toDegrees(Math.acos(Math.clamp(up.y, -1f, 1f))));
+        }
+        if (++ticks == 380) {
+            fpv.discard();
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            pilot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, ItemStack.EMPTY);
+            done = true;
         }
     }
 }

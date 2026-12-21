@@ -55,7 +55,7 @@ public final class FpvHud {
         if (stack.getItem() instanceof Chuyka) {
             var use = Minecraft.getInstance().options.keyUse.getTranslatedKeyMessage();
             event.getToolTip().add(Component.translatable("hint.kvn.chuyka", ChuykaScan.RANGE,
-                    ChuykaScan.BAND_TICKS * ChuykaScan.BANDS / 20).withStyle(ChatFormatting.GREEN));
+                    ChuykaScan.SEARCH_TICKS / 20).withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.chuyka.excluded").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.chuyka.mode", use,
                     Minecraft.getInstance().options.keyShift.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
@@ -126,6 +126,7 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.swift.radio").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.fiber").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.use").withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.throttle").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.fly").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.channel").withStyle(ChatFormatting.GRAY));
         } else if (event.getItemStack().is(KvnMod.FPV_GOGGLES.get())) {
@@ -193,8 +194,7 @@ public final class FpvHud {
         } else if (screen == 0 && drone != null) {
             // The camera is live immediately. Fade in just the instruments as the radio rises.
             float opacity = Mth.clamp((ticks + partial) / HUD_FADE_TICKS, 0f, 1f);
-            float pitch = Math.round(drone.noseAngle() * 10) / 10f;
-            int color = crosshairColor(pitch);
+            float pitch = FpvAttitude.pitch(drone.orientation(partial));
             // Offset a dark copy for readability against the sky and snow.
             for (int pass = 0; pass < 2; pass++) {
                 g.pose().pushPose();
@@ -205,13 +205,17 @@ public final class FpvHud {
                     RenderSystem.setShaderColor(1, 1, 1, opacity);
                 }
                 telemetry(g, drone, ticks, pitch, w, h);
-                if (drone.power() >= 100) caption(g, SPEED, w / 2, h / 2 + 98);
-                if (pass == 1) {
-                    RenderSystem.setShaderColor((color >> 16) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, opacity);
-                }
-                region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);
+                if (drone.power() >= 70) caption(g, SPEED, w / 2, h / 2 + 98);
                 g.pose().popPose();
             }
+            // Centre on the unrounded viewport, outside the offset OSD shadow pass.
+            g.pose().pushPose();
+            g.pose().translate(width * .5f / scale, height * .5f / scale, 0);
+            RenderSystem.setShaderColor(1, 1, 1, 1);
+            int alpha = Math.round(255 * opacity) << 24;
+            cross(g, 19, 4, alpha);
+            cross(g, 17, 2, alpha | crosshairColor(-pitch));
+            g.pose().popPose();
             if (drone.cableAnchor().isPresent()) {
                 RenderSystem.setShaderColor(1, 1, 1, opacity);
                 g.pose().pushPose();
@@ -222,14 +226,12 @@ public final class FpvHud {
                 g.drawString(mc.font, label, -mc.font.width(label), 0, remaining <= 100 ? 0xffff483b : 0xffecffff);
                 g.pose().popPose();
             }
-            if (Math.abs(drone.winding()) >= 360) {
+            if (drone.tangled()) {
                 RenderSystem.setShaderColor(1, 1, 1, 1);
                 g.pose().pushPose();
                 g.pose().translate(w / 2f, h / 2f - 105, 0);
                 g.pose().scale(2.5f, 2.5f, 1);
-                Component warning = drone.tangled() ? Component.translatable("kvn.fiber.jam")
-                        : Component.translatable("kvn.fiber.twist", Math.abs(drone.winding()) * 100 / Drone.JAM_DEGREES);
-                g.drawCenteredString(mc.font, warning, 0, 0, drone.tangled() ? 0xffff483b : 0xffffc648);
+                g.drawCenteredString(mc.font, Component.translatable("kvn.fiber.jam"), 0, 0, 0xffff483b);
                 g.pose().popPose();
             }
         } else {
@@ -251,6 +253,12 @@ public final class FpvHud {
         g.blit(texture, x - 255, y - 85, 510, 170, 0f, 0f, 1500, 500, 1500, 500);
     }
 
+    private static void cross(GuiGraphics g, int arm, int halfWidth, int color) {
+        g.fill(-arm, -halfWidth, arm, halfWidth, color);
+        g.fill(-halfWidth, -arm, halfWidth, -halfWidth, color);
+        g.fill(-halfWidth, halfWidth, halfWidth, arm, color);
+    }
+
     private static int crosshairColor(float pitch) {
         // Positive pitch is nose-down, in degrees.
         if (pitch >= 60) return 0xFF3535;
@@ -267,11 +275,19 @@ public final class FpvHud {
         g.pose().pushPose();
         g.pose().scale(3.5f, 3.5f, 1);
         if (!mode.equals("ACRO")) g.drawString(font, mode, 5, 5, 0xffffffff, false);
-        int battery = FlightHud.battery(drone);
-        if (battery >= 0) g.drawCenteredString(font, "BAT " + battery + "%", w / 7, 5, 0xffffffff);
         g.pose().popPose();
         region(g, 0, 425 + bottom, 0, 425, 212, 165);                     // link
-        region(g, 1025 + right, 390 + bottom, 1025, 390, 255, 117);
+        // The reference atlas has baked-in example digits. Sample only its unit labels.
+        var data = drone.telemetry();
+        if (data[29] > 0) {
+            int start = 1050 + right;
+            int amps = number(g, start, 404 + bottom, decimal(data[28] / 22.2));
+            region(g, amps + 8, 400 + bottom, 1132, 400, 26, 32);
+            int mahEnd = number(g, start, 439 + bottom, Integer.toString(FpvAttitude.remainingMah(data[27])));
+            region(g, mahEnd + 8, 435 + bottom, 1159, 435, 81, 32);
+            int charge = number(g, start, 475 + bottom, Integer.toString(FlightHud.battery(drone)));
+            region(g, charge + 8, 469 + bottom, 1080, 469, 30, 36);
+        }
         region(g, 1025 + right, 507 + bottom, 1025, 507, 96, 37);
         int percent = number(g, 1130 + right, 513 + bottom, Integer.toString(drone.power()));
         region(g, percent + 8, 507 + bottom, 1179, 507, 27, 37);

@@ -1,5 +1,5 @@
 use super::{
-    profile::{Frame, MAVIC},
+    profile::{Frame, MAVIC, SWIFT},
     rigid_body::{Body, G},
 };
 use glam::{DQuat, DVec3, DVec4};
@@ -28,8 +28,47 @@ impl RatePid {
 }
 
 #[derive(Default, Clone, Copy)]
+struct FpvInput {
+    axes: DVec3,
+    throttle: Option<f64>,
+}
+
+impl FpvInput {
+    fn step(&mut self, axes: DVec3, power: f64, dt: f64) -> (DVec3, f64) {
+        // Filter the pilot's commands at the physics rate, never the measured attitude.
+        let blend = 1. - (-dt / 0.025).exp();
+        let ramp = 5. * dt;
+        let brake = 16. * dt;
+        for i in 0..3 {
+            let current = self.axes[i];
+            let delta = axes[i] - current;
+            // Return to neutral faster, without carrying the braking rate past centre.
+            let limit = if current * delta < 0. {
+                brake.min(current.abs().max(ramp))
+            } else {
+                ramp
+            };
+            self.axes[i] = if delta.abs() < 1e-5 {
+                axes[i]
+            } else {
+                current + (delta * blend).clamp(-limit, limit)
+            };
+        }
+        // Keep the requested percentage intact for the HUD and next keyboard tick.
+        let throttle = self.throttle.get_or_insert(power);
+        if power == 0. {
+            *throttle = 0.;
+        } else {
+            *throttle += (power - *throttle) * blend;
+        }
+        (self.axes, *throttle)
+    }
+}
+
+#[derive(Default, Clone, Copy)]
 pub struct Controller {
     rates: RatePid,
+    fpv: FpvInput,
     anchor: Option<DVec3>,
     height: Option<f64>,
     drift: DVec3,
@@ -61,7 +100,7 @@ impl Command {
         let mode = match (frame.model, v[2] as i32) {
             (MAVIC, m @ 3..=5) => m,
             (MAVIC, _) => 4,
-            (_, m @ 0..=2) => m,
+            (_, m @ 0..=1) => m,
             _ => 0,
         };
         let rate = DVec3::from_array(frame.spec.rates_deg)
@@ -87,17 +126,26 @@ impl Controller {
             return [0.; 4];
         }
         let yaw = b.angles().y;
-        let mut demand = c.axes * c.rate;
+        let (axes, power) = if matches!(f.model, 0 | SWIFT) {
+            self.fpv.step(c.axes, c.power, dt)
+        } else {
+            (c.axes, c.power)
+        };
+        let mut demand = axes * c.rate;
         let weight = f.mass * G;
         let max = f.spec.max_n;
-        // RC midpoint is trim, the remaining travel accesses available thrust.
-        let mut thrust = if c.power < 0.5 {
-            weight * 2. * c.power
+        // Swift softens throttle changes around hover. KVN keeps its
+        // linear response from hover to full collective.
+        let mut thrust = if power < 0.5 {
+            weight * 2. * power
+        } else if f.model == SWIFT {
+            let x = 2. * power - 1.;
+            weight * (1. + x) + (4. * max - 2. * weight) * x * x
         } else {
-            weight + (4. * max - weight) * (2. * c.power - 1.)
+            weight + (4. * max - weight) * (2. * power - 1.)
         };
         if c.mode != 0 {
-            let mut tilt = DVec3::new(-c.axes.z, 0., c.axes.x).clamp_length_max(1.);
+            let mut tilt = DVec3::new(-axes.z, 0., axes.x).clamp_length_max(1.);
             let mut limit = 45_f64.to_radians();
             let mut heading = yaw;
             let mut desired_yaw = demand.y;
@@ -155,12 +203,13 @@ impl Controller {
             let local_up = b.q.conjugate() * world_up;
             let error = DQuat::from_rotation_arc(DVec3::Y, local_up).to_scaled_axis();
             let level = error * if f.model == MAVIC { 4.3 } else { 6.5 };
-            let blend = if c.mode == 2 {
-                c.axes.x.abs().max(c.axes.z.abs()).powi(3)
-            } else {
-                0.
-            };
-            demand = level.lerp(demand, blend).with_y(desired_yaw);
+            if f.model == SWIFT {
+                // Compensate for lost vertical lift only in ANGLE.
+                let up = (b.q * DVec3::Y).y;
+                let support = ((up - 0.3) / 0.4).clamp(0., 1.);
+                thrust *= 1. + support * (up.max(0.7).recip() - 1.);
+            }
+            demand = level.with_y(desired_yaw);
         }
         let torque = self.rates.torque(demand.clamp(-c.rate, c.rate), b, f, dt);
         let mix = f.mix * DVec4::new(thrust.clamp(0., 4. * max), torque.x, torque.y, torque.z);
@@ -172,5 +221,48 @@ impl Controller {
         (mix + DVec4::splat(shift))
             .to_array()
             .map(|n| (n * ratio / max).clamp(0., 1.).sqrt())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fpv_ramps_brakes_and_preserves_small_inputs() {
+        for hz in [100, 200, 400, 500, 1000] {
+            let dt = 1. / hz as f64;
+            let mut input = FpvInput::default();
+            input.step(DVec3::ZERO, 0.5, dt);
+            let target = DVec3::new(1., -1., 0.03);
+            for _ in 0..hz / 20 {
+                input.step(target, 0.51, dt);
+            }
+            assert!((input.axes.x - 0.25).abs() < 1e-8);
+            assert_eq!(input.axes.y, -input.axes.x);
+            assert!((0.025..0.03).contains(&input.axes.z));
+            assert!((0.508..0.51).contains(&input.throttle.unwrap()));
+            for _ in 0..hz / 4 {
+                input.step(target, 0.51, dt);
+            }
+            assert!(input.axes.x > 0.99 && input.axes.z == target.z);
+            for _ in 0..hz / 10 {
+                let prev = input.axes;
+                let (axes, power) = input.step(DVec3::NEG_Y, 0., dt);
+                assert!(axes.x >= 0. && axes.x <= prev.x);
+                assert!(axes.y <= -0.99);
+                assert_eq!(power, 0.);
+            }
+            assert!(input.axes.x < 0.05);
+            for _ in 0..hz / 4 {
+                let prev = input.axes.y;
+                let (axes, _) = input.step(DVec3::Y, 0., dt);
+                assert!(axes.y >= prev && axes.y <= 1.);
+                if prev <= 0. && axes.y > 0. {
+                    assert!(axes.y <= 5. * dt);
+                }
+            }
+            assert!(input.axes.y > 0.85);
+        }
     }
 }

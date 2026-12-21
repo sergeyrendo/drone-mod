@@ -1,6 +1,6 @@
 {
-  "mass_kg": 1.06,
-  "inertia": [0.008, 0.016, 0.0095],
+  "mass_kg": 1.20,
+  "inertia": [0.0094, 0.0185, 0.011],
   "cda": [0.022, 0.043, 0.018],
   "arm_xz": [0.117, 0.097],
   "diameter": 0.1905,
@@ -10,7 +10,7 @@
   "fall": 0.067,
   "rotor_inertia": 0.000013,
   "reaction_arm": 0.014,
-  "rates_deg": [690, 340, 650],
+  "rates_deg": [425, 245, 440],
   "battery_wh": 66.6,
   "efficiency": 0.59,
   "pitch_speed": 50

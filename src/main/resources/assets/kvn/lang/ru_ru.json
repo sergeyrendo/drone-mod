@@ -207,7 +207,7 @@
   "item.kvn.chuyka": "Чуйка • графит",
   "item.kvn.chuyka_pink": "Чуйка • розовая",
   "hint.kvn.chuyka": "Радиус %s блоков • цикл сканирования %s с",
-  "hint.kvn.chuyka.excluded": "Принимает только Swift FPV с аккумулятором X4",
+  "hint.kvn.chuyka.excluded": "Ловит Swift FPV с X4. КВН на оптоволокне не виден",
   "hint.kvn.chuyka.mode": "%1$s — приблизить экран, %2$s + %1$s — AUTO / VRX",
   "hint.kvn.chuyka.tune": "В VRX приблизьте экран и вращайте колесо для смены частоты",
   "kvn.chuyka.scan": "ПОИСК СИГНАЛА",
@@ -224,8 +224,8 @@
   "kvn.link.paired": "Пульт привязан к дрону. ПКМ — включить",
   "kvn.link.active": "Связь с дроном установлена",
   "kvn.link.lost": "Связь с дроном потеряна",
-  "kvn.fiber.twist": "Скручивание кабеля %s%%",
   "kvn.fiber.jam": "Кабель заблокировал винт!",
-  "hint.kvn.fly": "W/S — тяга, A/D — поворот, мышь — наклон и бочка",
+  "hint.kvn.throttle": "W — газ, отпустить W — плавный сброс до 0%",
+  "hint.kvn.fly": "S — быстрый сброс, A/D — поворот, мышь — наклон и бочка",
   "hint.kvn.channel": "Shift + ПКМ — сменить экран. Пустая рука — забрать дрон"
 }

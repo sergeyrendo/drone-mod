@@ -207,7 +207,7 @@
   "item.kvn.chuyka": "Chuyka • Graphite",
   "item.kvn.chuyka_pink": "Chuyka • Pink",
   "hint.kvn.chuyka": "Range %s blocks • %s s scan cycle",
-  "hint.kvn.chuyka.excluded": "Receives only Swift FPV with an X4 battery installed",
+  "hint.kvn.chuyka.excluded": "Detects Swift FPV with an X4 battery. Fiber-optic KVN is invisible",
   "hint.kvn.chuyka.mode": "%1$s to zoom, %2$s + %1$s to switch AUTO / VRX",
   "hint.kvn.chuyka.tune": "In VRX, zoom in and scroll to tune the frequency",
   "kvn.chuyka.scan": "SCANNING",
@@ -224,8 +224,8 @@
   "kvn.link.paired": "Controller paired. Right-click to power on",
   "kvn.link.active": "Drone connected",
   "kvn.link.lost": "Drone disconnected",
-  "kvn.fiber.twist": "Cable twist %s%%",
   "kvn.fiber.jam": "Cable jammed the propeller!",
-  "hint.kvn.fly": "W/S throttle, A/D yaw, mouse to pitch and roll",
+  "hint.kvn.throttle": "Hold W to increase throttle, release to ease down to 0%",
+  "hint.kvn.fly": "S cuts throttle faster, A/D yaw, mouse to pitch and roll",
   "hint.kvn.channel": "Sneak + right-click to cycle screens. Empty hand to pick up drone"
 }

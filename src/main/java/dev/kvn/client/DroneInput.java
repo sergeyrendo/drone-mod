@@ -111,7 +111,7 @@ public final class DroneInput {
         var radio = VideoDevice.controls(player);
         mavic = drone instanceof Mavic || drone == null && radio.is(KvnMod.RC_PRO.get());
         hornet = drone instanceof Hornet || drone == null && radio.is(KvnMod.LAPTOP.get());
-        mode = mavic ? 4 : 0;
+        mode = drone == null ? -1 : drone.defaultFlightMode();
         pilotYaw = player.getYRot();
         pilotPitch = Mth.clamp(player.getXRot(), -75, 75);
     }
@@ -195,6 +195,7 @@ public final class DroneInput {
             active = new DroneInput(player, drone, id, radioLink);
         } else {
             active.drone = drone;
+            if (active.mode < 0 && drone != null) active.mode = drone.defaultFlightMode();
             if (active.live(mc)) {
                 NativeClient.routeLook(active.look, player.getYRot() - active.pilotYaw, player.getXRot() - active.pilotPitch,
                         active.zoom, active.hornet);
@@ -234,8 +235,8 @@ public final class DroneInput {
             if (active != null && active.pilot && active.live(mc)) active.debug = !active.debug;
         }
         while (MODE.consumeClick()) {
-            if (active != null && active.pilot && !active.hornet && active.live(mc)) {
-                active.mode = active.mavic ? 3 + (active.mode - 2) % 3 : (active.mode + 1) % 3;
+            if (active != null && active.drone != null && active.pilot && !active.hornet && active.live(mc)) {
+                active.mode = active.mavic ? 3 + (active.mode - 2) % 3 : (active.mode + 1) % 2;
                 mc.player.displayClientMessage(Component.literal(FlightHud.mode(active.mode)), true);
             }
         }
@@ -265,7 +266,7 @@ public final class DroneInput {
                 live ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0,
                 hornet ? forward : live ? look[PITCH] : 0, hornet ? right : live ? look[ROLL] : 0,
                 live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && drop,
-                mode, analog ? sticks[0] : -2, yaw, pitch, roll, tuning.deadzone, tuning.expo,
+                mode >= 0 ? mode : (mavic ? 4 : 0), analog ? sticks[0] : -2, yaw, pitch, roll, tuning.deadzone, tuning.expo,
                 tuning.ratePitch, tuning.rateYaw, tuning.rateRoll);
         if (pilot && drone != null) drone.predict(sample);
         sample.send();

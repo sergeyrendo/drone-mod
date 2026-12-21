@@ -60,6 +60,35 @@ public class SwiftGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void chuykaFindsSwiftBesideWiredKvn(GameTestHelper test) {
+        var player = pilot(test);
+        var craft = place(test, player);
+        var observer = KvnGameTests.crewMember(test);
+        observer.setPos(craft.position());
+        var fiber = test.spawn(KvnMod.FLYING_DRONE.get(), 8, 3, 8);
+        var pos = test.absolutePos(new BlockPos(2, 2, 2));
+        test.getLevel().setBlockAndUpdate(pos, KvnMod.FIBER_MODEM.get().defaultBlockState());
+        var port = (FiberModem.Port) test.getLevel().getBlockEntity(pos);
+        test.assertTrue(port.connect(player, fiber, 5000) && fiber.signal(), "KVN fiber link inactive");
+        test.assertTrue(!fiber.analogVideo(), "Wired KVN advertised an analog signal");
+        var receiver = new Chuyka.Receiver(observer);
+        test.assertTrue(receiver.tick(observer) != fiber, "AUTO picked up wired KVN");
+        player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_BATTERY.get()));
+        craft.interact(player, HAND);
+        test.assertTrue(craft.signal(), "X4 installation failed");
+        test.runAfterDelay(20, () -> {
+            test.assertTrue(receiver.tick(observer) == craft, "AUTO missed newly powered Swift");
+            test.assertTrue(new Chuyka.Receiver(observer).tick(observer) == craft, "Cold start missed Swift");
+            craft.flight.battery = 0;
+            test.assertTrue(receiver.tick(observer) != craft, "Depleted Swift still transmitting");
+            port.release();
+            fiber.discard();
+            craft.discard();
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "flight")
     public static void chuykaOnlyReceivesPoweredSwift(GameTestHelper test) {
         var player = pilot(test);
         var craft = place(test, player);
@@ -117,6 +146,8 @@ public class SwiftGameTests {
                 "Cannot start battery-only Swift on TX12");
         craft.steer(player, 1, 0, 0, 0);
         craft.tick();
+        test.assertTrue(craft.defaultFlightMode() == 0 && craft.telemetry()[30] == 0,
+                "Swift must start in ACRO without a mode packet");
         double firstRpm = craft.telemetry()[12];
         for (int tick = 0; tick < 7; tick++) {
             craft.steer(player, 1, 0, 0, 0);
@@ -147,7 +178,7 @@ public class SwiftGameTests {
             aim(player, craft);
             craft.interact(player, HAND);
             test.assertTrue(craft.payload().is(item.get()) && pod.getCount() == 1, "Duplicate insert for " + item.get());
-            test.assertTrue(craft.flightMass() > Swift.EMPTY_MASS && craft.flightMass() < 1.18, "Incorrect mass");
+            test.assertTrue(craft.flightMass() > Swift.EMPTY_MASS && craft.flightMass() <= Swift.EMPTY_MASS + .110, "Incorrect mass");
             masses.add(craft.flightMass());
             var copy = new Swift(KvnMod.SWIFT_ENTITY.get(), test.getLevel());
             copy.load(craft.saveWithoutId(new CompoundTag()));

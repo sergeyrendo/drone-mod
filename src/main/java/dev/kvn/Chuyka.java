@@ -5,7 +5,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -39,7 +38,7 @@ public final class Chuyka extends Item {
 
     static final class Receiver {
         private final long start;
-        private final List<Drone> detected = new ArrayList<>();
+        private List<Swift> detected = List.of();
         private final ChuykaScan scan = new ChuykaScan();
         private Reading last;
         private boolean changed;
@@ -60,29 +59,25 @@ public final class Chuyka extends Item {
                     && drone.distanceToSqr(player) <= ChuykaScan.RANGE * ChuykaScan.RANGE;
         }
 
-        private void sample(ServerPlayer player, int band) {
-            detected.removeIf(d -> ChuykaScan.band(d.videoChannel()) == band);
-            detected.addAll(player.level().getEntitiesOfClass(Drone.class,
-                    player.getBoundingBox().inflate(ChuykaScan.RANGE),
-                    d -> ChuykaScan.band(d.videoChannel()) == band && inRange(player, d)));
-        }
-
         Drone tick(ServerPlayer player) {
             long age = player.level().getGameTime() - start;
-            boolean sweep = age % ChuykaScan.BAND_TICKS == 0;
-            // Validate the active camera every tick, including between antenna sweeps.
-            if (!changed && age % 5 != 0 && (camera == null || inRange(player, camera))) return camera;
-            if (sweep) sample(player, ChuykaScan.sweep(age));
-            if (scan.manual() && (changed || age % 20 == 0)
-                    && !(sweep && scan.manualBand() == ChuykaScan.sweep(age))) sample(player, scan.manualBand());
-            detected.removeIf(d -> !inRange(player, d));
+            boolean refresh = last == null || changed || age % ChuykaScan.SEARCH_TICKS == 0;
+            // Check the live camera every tick, even between signal strength updates.
+            if (!refresh && age % 5 != 0 && (camera == null || inRange(player, camera))) return camera;
+            if (refresh) {
+                // Search all bands together. VRX still locks only to the selected channel.
+                detected = player.level().getEntitiesOfClass(Swift.class,
+                        player.getBoundingBox().inflate(ChuykaScan.RANGE));
+            }
             scan.begin();
-            for (Drone d : detected) scan.add(d.videoChannel(), d.getId(), d.distanceToSqr(player));
+            for (Swift d : detected) {
+                if (inRange(player, d)) scan.add(d.videoChannel(), d.getId(), d.distanceToSqr(player));
+            }
             int pulses = scan.finish();
             camera = null;
-            for (Drone d : detected) if (d.getId() == scan.target()) camera = d;
+            for (Swift d : detected) if (d.getId() == scan.target()) camera = d;
             byte[] levels = scan.levels();
-            if (changed || sweep || last == null || last.target != scan.target()
+            if (refresh || last.target != scan.target()
                     || pulses > 0 || !Arrays.equals(levels, last.levels)) {
                 last = new Reading(start, scan.manual(), scan.tuned(), scan.target(), levels, pulses);
                 FlightControl.reading(player, last);

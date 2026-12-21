@@ -19,6 +19,7 @@ import java.util.zip.GZIPInputStream;
 public final class NativeClientTest {
     public static void main(String[] args) throws IOException {
         camera();
+        swiftHorizon();
         pilotSettings();
         tracks();
         meshAndSling();
@@ -198,7 +199,36 @@ public final class NativeClientTest {
         assert Math.abs(bounded.dot(new Quaternionf().rotationYXZ(-27 * rad, -35 * rad, 0))) > .999999f;
     }
 
+    private static void swiftHorizon() {
+        float rad = (float) Math.PI / 180;
+        for (int yaw : new int[]{-160, 0, 70, 179}) {
+            for (int pitch : new int[]{-90, -85, -20, 0, 20, 45, 85, 90}) {
+                for (int roll : new int[]{-180, -90, -35, 0, 35, 90, 180}) {
+                    var body = new Quaternionf().rotationYXZ(yaw * rad, -pitch * rad, roll * rad);
+                    var original = new Quaternionf(body);
+                    var line = FpvAttitude.horizon(body);
+                    assert body.equals(original);
+                    assert Math.abs(line.offset() - pitch / 90f) < 1e-5;
+                    if (Math.abs(pitch) == 90) {
+                        assert line.rotation() == 0;
+                    } else {
+                        // Screen roll opposes the bank, including past a knife edge.
+                        assert Math.abs(Math.IEEEremainder(line.rotation() + roll * rad, 2 * Math.PI)) < 1e-5;
+                    }
+                }
+            }
+        }
+    }
+
     private static void pilotSettings() {
+        float rad = (float) Math.PI / 180;
+        var noseDown = new Quaternionf().rotateX(20 * rad).rotateZ(15 * rad);
+        assert Math.abs(FpvAttitude.pitch(noseDown) + 20) < .001;
+        assert Math.abs(FpvAttitude.pitch(new Quaternionf().rotateX(-10 * rad)) - 10) < .001;
+        assert FpvAttitude.remainingMah(1) == 22_118;
+        assert FpvAttitude.remainingMah(.5) == 11_059;
+        assert FpvAttitude.remainingMah(0) == 0;
+        assert FpvAttitude.remainingMah(-.1) == 0 && FpvAttitude.remainingMah(1.1) == 22_118;
         var config = new Properties();
         config.setProperty("kvnFov", "NaN");
         config.setProperty("swiftTilt", "-15");

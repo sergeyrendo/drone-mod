@@ -55,6 +55,9 @@ public class Drone extends Entity {
     private int fiberMeters;
     private double paidOut;
     private static final EntityDataAccessor<Integer> WINDING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
+    // Prediction must distinguish the initial throttle setting from a released W key.
+    private static final EntityDataAccessor<Boolean> KEYBOARD_THROTTLE =
+            SynchedEntityData.defineId(Drone.class, EntityDataSerializers.BOOLEAN);
     public static final int JAM_DEGREES = 720;
     private float cableYaw, cablePitch, cableRoll;
     private int lastShotId, lastShotTick = -1;
@@ -117,6 +120,7 @@ public class Drone extends Entity {
         owner = player.getUUID();
         pilot = player;
         resetInput();
+        entityData.set(KEYBOARD_THROTTLE, false);
         if (!resume) {
             entityData.set(POWER, lostControl() ? 0 : 50);
         }
@@ -385,6 +389,7 @@ public class Drone extends Entity {
     private Vec3 predictedPosition;
 
     public double[] telemetry() { return flight.out; }
+    public int defaultFlightMode() { return this instanceof Mavic ? 4 : 0; }
 
     void controls(FlightControl.Keys packet) { sticks = packet; }
 
@@ -486,12 +491,23 @@ public class Drone extends Entity {
         afterMove(hull, travel, velocity);
     }
 
-    protected double flightMass() { return 1.5; }
+    protected double flightMass() { return 1.65; }
+
+    double fpvThrottle(int direction, FlightControl.Keys keys) {
+        if (keys != null && keys.analog()) return (keys.throttleStick() + 1) * .5;
+        if (direction == 0 && !entityData.get(KEYBOARD_THROTTLE)) return power() * .01;
+        // W and S change throttle by two percentage points per tick. Release drops one.
+        int delta = direction == 0 ? -1 : 2 * direction;
+        return Mth.clamp(power() + delta, 0, 100) * .01;
+    }
 
     protected void command(double[] input, boolean powered, FlightControl.Keys keys) {
         if (!powered || lostControl()) return;
-        input[15] = keys != null && keys.analog() ? (keys.throttleStick() + 1) * .5
-                : Mth.clamp(power() + powerChange, 0, 100) * .01;
+        if (!holdingThrottle) {
+            if (keys != null && keys.analog()) entityData.set(KEYBOARD_THROTTLE, false);
+            else if (powerChange != 0) entityData.set(KEYBOARD_THROTTLE, true);
+            input[15] = fpvThrottle(powerChange, keys);
+        }
         input[16] += pitchDelta / 18.;
         input[17] += turn;
         input[18] += rollDelta / 18.;
@@ -615,6 +631,7 @@ public class Drone extends Entity {
         builder.define(OUTLET, Direction.NORTH);
         builder.define(REMAINING, 0);
         builder.define(WINDING, 0);
+        builder.define(KEYBOARD_THROTTLE, false);
     }
 
     @Override

@@ -60,7 +60,7 @@ final class NativeFlight implements AutoCloseable {
     void prepare(Drone d, Vec3 velocity, Quaternionf q, boolean powered, FlightControl.Keys keys) {
         in[0] = d instanceof Mavic ? 1 : d instanceof Hornet ? 2 : d instanceof Swift ? 3 : 0;
         in[1] = HZ;
-        in[2] = keys == null ? 0 : keys.mode();
+        in[2] = keys == null ? d.defaultFlightMode() : keys.mode();
         in[3] = powered ? 1 : 0;
         in[4] = d.level().getGameTime() * .05;
         in[5] = d.getX(); in[6] = d.getY(); in[7] = d.getZ();
@@ -117,7 +117,8 @@ final class NativeFlight implements AutoCloseable {
             in[19] = k.analog() ? k.throttleStick() : k.lift();
             in[23] = out[31] + Mth.clamp(k.roll(), -90, 90);
         } else {
-            in[15] = k.analog() ? (k.throttleStick() + 1) * .5 : in[15] + k.power() * (d instanceof Hornet ? .02 : .01);
+            if (d instanceof Hornet) in[15] = k.analog() ? (k.throttleStick() + 1) * .5 : in[15] + k.power() * .02;
+            else in[15] = d.fpvThrottle(k.power(), k);
             double scale = d instanceof Hornet ? 1 : 1. / 18.;
             in[16] += k.pitch() * scale; in[17] += k.yaw(); in[18] += k.roll() * scale;
         }

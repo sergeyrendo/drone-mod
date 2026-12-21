@@ -19,7 +19,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 public final class Swift extends Drone {
-    static final double EMPTY_MASS = 1.06; // Flight-ready frame with X4, without payload.
+    static final double EMPTY_MASS = 1.20; // Flight-ready frame with X4, without payload.
     public static final double UNIT = 1.0 / 24;
     public static final float NET_X = 0.76f, NET_Y = 0.26f, NET_Z = 0.78f;
     private static final EntityDataAccessor<ItemStack> BATTERY =

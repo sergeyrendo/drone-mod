@@ -2,7 +2,6 @@ package dev.kvn.client;
 
 import dev.kvn.Drone;
 import dev.kvn.Hornet;
-import dev.kvn.Mavic;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
@@ -19,7 +18,6 @@ final class FlightHud {
         return switch (index) {
             case 0 -> "ACRO";
             case 1 -> "ANGLE";
-            case 2 -> "HORIZON";
             case 3 -> "ALT HOLD";
             case 4 -> "POS HOLD";
             case 5 -> "SPORT";
@@ -30,7 +28,7 @@ final class FlightHud {
     static String mode(Drone craft) {
         if (craft instanceof Hornet) return "FIXED WING";
         var data = craft.telemetry();
-        return mode(data[29] > 0 ? (int) data[30] : craft instanceof Mavic ? 4 : 0);
+        return mode(data[29] > 0 ? (int) data[30] : craft.defaultFlightMode());
     }
 
     static int battery(Drone drone) {

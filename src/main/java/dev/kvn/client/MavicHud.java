@@ -16,6 +16,7 @@ import java.io.IOException;
 
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class MavicHud {
+    static final int SENSOR_HEIGHT = 240;
     private static ShaderInstance shader;
 
     @SubscribeEvent
@@ -28,7 +29,7 @@ public final class MavicHud {
         RenderSystem.disableDepthTest();
         RenderSystem.disableBlend();
         RenderSystem.setShader(() -> shader);
-        shader.safeGetUniform("Aspect").set(aspect);
+        shader.safeGetUniform("SensorSize").set((float) Math.round(SENSOR_HEIGHT * aspect), (float) SENSOR_HEIGHT);
         RenderSystem.setShaderTexture(0, texture);
         RenderSystem.setShaderTexture(1, heatMask);
         var b = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);

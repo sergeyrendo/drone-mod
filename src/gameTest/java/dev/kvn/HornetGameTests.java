@@ -67,7 +67,7 @@ public class HornetGameTests {
         for (int i = 0; i < 300; i++) velocity = craft.flightVelocity(velocity, true);
         Vec3 wind = NativeFlight.vector(craft.telemetry(), 23).scale(.05);
         double speed = velocity.subtract(wind).length() * 20;
-        test.assertTrue(speed > 24 && speed < 33 && Math.abs(velocity.y) < .04,
+        test.assertTrue(speed > 34 && speed < 39 && Math.abs(velocity.y) < .04,
                 "Unstable airspeed or altitude in a crosswind " + velocity);
         Vec3 coast = craft.flightVelocity(velocity, false);
         test.assertTrue(coast.dot(velocity) > .95 * velocity.lengthSqr() && craft.power() == 0,

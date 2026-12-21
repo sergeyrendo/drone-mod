@@ -63,7 +63,7 @@ mod tests {
         v[5] = 1.8;
         let center = catch_net(v);
         assert_eq!(&center[3..], &[0.; 3]);
-        assert!(((1.5 + MESH_KG) * center[2] - 1.5 * v[2] - MESH_KG * v[5]).abs() < 1e-10);
+        assert!(((1.65 + MESH_KG) * center[2] - 1.65 * v[2] - MESH_KG * v[5]).abs() < 1e-10);
         v[6] = 0.3;
         let left = catch_net(v);
         v[6] = -0.3;

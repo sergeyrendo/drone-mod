@@ -1,6 +1,6 @@
 use super::{
     controller::Command,
-    profile::{Frame, MAVIC, SPIN},
+    profile::{Frame, MAVIC, SPIN, SWIFT},
     rigid_body::{G, RHO},
 };
 use glam::DVec3;
@@ -40,8 +40,17 @@ impl Motors {
         let descent = (-air.y / induced).max(0.);
         // The wake is carried away in forward flight. Peak recirculation is
         // near the induced descent velocity, not in ballistic free fall.
-        let wash =
-            0.24 * descent / (1. + 4. * (descent - 1.).powi(2)) / (1. + (planar / induced).powi(2));
+        // Close to a surface the downwash spreads radially instead of
+        // recirculating through the disks as it does in a deep descent.
+        let free_wake = if f.model != SWIFT {
+            1.
+        } else {
+            let x = ((height / radius - 0.7) / 5.).clamp(0., 1.);
+            x * x * (3. - 2. * x)
+        };
+        let wash = 0.24 * free_wake * descent
+            / (1. + 4. * (descent - 1.).powi(2))
+            / (1. + (planar / induced).powi(2));
         let ground = (radius / (4. * height.max(radius * 0.65)))
             .powi(2)
             .min(0.14);

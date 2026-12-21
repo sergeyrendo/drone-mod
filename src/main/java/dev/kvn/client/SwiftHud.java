@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import com.mojang.math.Axis;
 import dev.kvn.KvnMod;
 import dev.kvn.Swift;
 import net.minecraft.client.Minecraft;
@@ -25,8 +26,9 @@ final class SwiftHud {
         g.pose().pushPose();
         g.pose().scale(scale, scale, 1);
 
-        // Fixed sight and three short marks on each side. Its optical centre is (1016,770).
-        sprite(g, w/2 - 296, h/2 - 50, 720, 720, 588, 100);
+        horizon(g, FpvAttitude.horizon(drone.orientation(partial)), w / 2, h / 2);
+        // The sight stays fixed above the moving horizon.
+        sprite(g, w/2 - 68, h/2 - 50, 948, 720, 136, 100);
         String mode = FlightHud.mode(drone);
         if (mode.equals("ACRO")) sprite(g, left + 130, 185, 130, 185, 268, 68);
         else label(g, left + 130, 185, mode);
@@ -72,6 +74,25 @@ final class SwiftHud {
         sprite(g, x, y, 1564, 1150, 68, 23);
         if (fill < 76) g.blit(PANEL, x, y + 23, 68, 76 - fill, 1564, 1175, 68, 30, WIDTH, HEIGHT);
         g.blit(PANEL, x, y + 99 - fill, 68, fill + 3, 1564, 1214, 68, 37, WIDTH, HEIGHT);
+    }
+
+    private static void horizon(GuiGraphics g, FpvAttitude.Horizon line, int cx, int cy) {
+        g.pose().pushPose();
+        g.pose().translate(cx, cy, 0);
+        g.pose().mulPose(Axis.ZP.rotation(line.rotation()));
+        // Move perpendicular to the banked line. Both ends fit even at ±90° pitch.
+        g.pose().translate(0, 480 * line.offset(), 0);
+        for (int i = 0; i < 6; i++) {
+            int x = 92 + i * 66;
+            dash(g, x);
+            dash(g, -x - 48);
+        }
+        g.pose().popPose();
+    }
+
+    private static void dash(GuiGraphics g, int x) {
+        g.fill(x, -7, x + 48, 7, 0xff080808);
+        g.fill(x + 3, -4, x + 45, 4, 0xffffffff);
     }
 
     private static void sprite(GuiGraphics g, int x, int y, int u, int v, int width, int height) {
