@@ -122,6 +122,9 @@ public final class Display {
 
     private static LevelRenderer screenRenderer(Minecraft mc) {
         lastCapture = mc.level.getGameTime();
+        // Sodium centres its own section manager on the supplied camera.
+        // Reuse it without taking ownership of the main renderer's resources.
+        if (net.neoforged.fml.ModList.get().isLoaded("sodium")) return mc.levelRenderer;
         var main = mc.getMainRenderTarget();
         if (screenRenderer == null) {
             rendererWidth = main.width;

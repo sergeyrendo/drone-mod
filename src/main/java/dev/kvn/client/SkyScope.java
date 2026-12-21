@@ -30,7 +30,7 @@ final class SkyScope {
         this(gui,gui.guiWidth()-radius-26,gui.guiHeight()-radius-34,radius);
     }
 
-    private SkyScope(GuiGraphics gui,int cx,int cy,int radius) {
+    SkyScope(GuiGraphics gui,int cx,int cy,int radius) {
         this.gui = gui;
         r = radius;
         x = cx;
@@ -94,7 +94,7 @@ final class SkyScope {
 
     // A single batch of thin annular sectors avoids an individual draw
     // call for every pixel of a circle. Angles are clockwise from the top.
-    private void arc(double inner,double outer,double from,double to,int color) {
+    void arc(double inner,double outer,double from,double to,int color) {
         int count = Math.max(1,(int)Math.ceil((to-from)/4));
         double a = Math.toRadians(from), sx = Math.sin(a), sy = -Math.cos(a);
         for (int i=1;i<=count;i++) {
@@ -108,7 +108,7 @@ final class SkyScope {
         }
     }
 
-    private void ray(double angle,double start,double end,double width,int color) {
+    void ray(double angle,double start,double end,double width,int color) {
         double a = Math.toRadians(angle), dx = Math.sin(a), dy = -Math.cos(a);
         double ox = width*dy*0.5, oy = -width*dx*0.5;
         point(start*dx+ox,start*dy+oy,color);
@@ -143,14 +143,15 @@ final class SkyScope {
         label(Component.literal("270°"),x-r-12,y-7,0.78f);
         label(Component.literal("90°"),x+r+11,y-7,0.78f);
         label(Component.literal("360°"),x-r-12,y+2,0.73f);
-        label(Component.translatable("kvn.sky.range",SkyRadar.RANGE),x+r+13,y+2,0.73f);
+        label(Component.translatable("kvn.sky.range",SkyRadarScreen.range),x+r+13,y+2,0.73f);
     }
 
     private void echo(SkyRanger sky,Contact c,Vec3 origin,Vec3 forward,Vec3 right,float partial,boolean focus) {
         var delta = c.position(sky.level(),partial).subtract(origin);
         double side = delta.dot(right), ahead = delta.dot(forward);
-        int px = x+(int)Math.round(side*r/SkyRadar.RANGE);
-        int py = y-(int)Math.round(ahead*r/SkyRadar.RANGE);
+        if (delta.horizontalDistance()>SkyRadarScreen.range) return;
+        int px = x+(int)Math.round(side*r/SkyRadarScreen.range);
+        int py = y-(int)Math.round(ahead*r/SkyRadarScreen.range);
         double speed = c.motion().horizontalDistance();
         if (speed>0.02) {
             for (int i=2;i<=7;i++) {

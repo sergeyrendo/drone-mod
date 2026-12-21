@@ -20,10 +20,16 @@ fn step(state: &mut [f64; 3], throttle: i32, steer: i32, slope: f64, grounded: b
     }
     let mut velocity = *speed / DT;
     let brake = throttle as f64 * velocity < 0.;
+    let grade = MASS * 9.81 * slope.sin();
+    // Low gear restores tractive effort on a climb, tapering out with
+    // speed. Level-road acceleration and the governor remain unchanged.
+    let low = (1. - velocity.abs() / 8.).clamp(0., 1.);
+    let uphill = (grade * throttle as f64).max(0.);
     let force = if brake {
         0.
     } else {
-        throttle as f64 * if throttle > 0 { 116000. } else { 89000. }
+        let base = if throttle > 0 { 116000. } else { 89000. };
+        throttle as f64 * (base + low * uphill * 0.92).min(315000.)
     };
     *traction = approach(
         *traction,
@@ -39,9 +45,13 @@ fn step(state: &mut [f64; 3], throttle: i32, steer: i32, slope: f64, grounded: b
         *traction = 0.;
     } else {
         let drag = 17500. + 88. * velocity * velocity + turn.abs() * 7500.;
-        let resistance = if throttle == 0 { 93000. } else { drag };
-        let force = *traction - MASS * 9.81 * slope.sin();
+        // The parking brake must also hold the vehicle on a 1:1 staircase.
+        let resistance = if throttle == 0 { 93000_f64.max(grade.abs() + 20000.) } else { drag };
+        let force = *traction - grade;
         velocity = approach(velocity + force * DT / MASS, 0., resistance * DT / MASS);
+        if uphill > 0. && velocity * (throttle as f64) < 0. {
+            velocity = 0.;
+        }
     }
     *speed = (velocity * DT).clamp(-0.29, TOP_SPEED);
 

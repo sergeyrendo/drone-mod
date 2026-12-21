@@ -163,8 +163,8 @@ const angles = keys[0].map((_,i) => keys.map(k => k[i][1]));
 // Stable runtime ids, independent of Blockbench's changing HB_nn indices.
 const hitboxes = [];
 
-// The glacis is part of the hull's sloped envelope.
-hitboxes.push([28],[23,0,14.1,0.5,32.4,14.85,112,0]);
+// The fixed hull (28), including its underside, is read directly from the
+// same mesh as the renderer. Do not bridge its recesses with a convex shell.
 hitboxes.push([55]);
 for (const [id,side] of [[13,'l'],[22,'r']]) {
     const {vertices,pivot} = parts.get('shoe_'+side+'_00');
@@ -172,17 +172,13 @@ for (const [id,side] of [[13,'l'],[22,'r']]) {
     const x = pivot[0]+(Math.min(...xs)+Math.max(...xs))/2;
     const width = Math.max(...xs)-Math.min(...xs);
     assert(Math.abs(x-(id===13?21.8:-21.8))<0.1 && width>9 && width<11);
-    hitboxes.push([id,x,6.85,0,width,13.65,74.4,0]);
-    for (const sign of [-1,1]) {
-        hitboxes.push([id,x,10.26,46.66*sign,width,12.85,20.1,-19.8*sign]);
-    }
+    // Search bounds include full wheel travel. SkyTrack supplies the moving outline.
+    hitboxes.push([id,x,8.5,0,width,26.5,114.8,0]);
 }
 // Turret body and cheeks, hatches, radar, mantlet, shroud and muzzle.
 hitboxes.push([33],[24],[35],[39],[42],[43],[46],[47],[49],[44]);
 const wrap = (...args)=>contour(parts,hitboxes,...args);
 const contours = [
-    wrap(28,'hull',(x,y,z)=>z<=62 && y>=8.6,[[0,1,-0.35],[0,1,0.5],[1,0,-0.25],[1,0,0.25],
-        [1,0.3,0],[1,-0.3,0],[1,0,0.08],[1,0,-0.08],[0,1,0.27],[0,1,-0.18]]),
     wrap(55,'hitch'),
     wrap(33,'turret',(x,y)=>y<=54.12,[[0,1,-0.51],[1,0,0.45],[1,0,-0.45],[1,0.25,0],[1,-0.25,0],
         [1,0,0.17],[1,0,-0.17],[1,0.32,0.45],[1,-0.32,-0.45],[1,0.32,-0.45],[1,-0.32,0.45]]),
@@ -213,7 +209,7 @@ const physics = {angles,boxes:hitboxes,hatches,scanner:byName('scanner').origin,
 const physicsDir = new URL('../../data/kvn/',assets);
 mkdirSync(physicsDir,{recursive:true});
 writeFileSync(new URL('skyranger_35.json',physicsDir),JSON.stringify(physics).replaceAll('],[','],\n[')+'\n');
-console.log(hitboxes.length,'oriented boxes');
+console.log(hitboxes.length,'oriented parts and one triangle hull');
 integer(parts.size);
 for (const [name,{pivot,vertices}] of parts) {
     assert.match(name,/^[a-z0-9_]+$/);

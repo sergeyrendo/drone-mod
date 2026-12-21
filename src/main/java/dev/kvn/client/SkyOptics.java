@@ -1,7 +1,7 @@
 package dev.kvn.client;
 
 import dev.kvn.SkyRanger;
-import dev.kvn.SkyRadar;
+import dev.kvn.SkyBallistics;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -50,7 +50,7 @@ final class SkyOptics {
         manualZoom=Mth.approach(manualZoom,desiredZoom,0.35f);
         if (sky.lockId()<=0 && mc.screen==null && sky.tickCount%2==0) {
             var start=sky.camera(SkyRanger.GUNNER,1);
-            var end=start.add(sky.barrelDirection(1).scale(SkyRadar.RANGE));
+            var end=start.add(sky.barrelDirection(1).scale(SkyBallistics.RANGE));
             var hit=sky.level().clip(new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky));
             range=hit.getType()==HitResult.Type.MISS ? 0 : (int)Math.round(start.distanceTo(hit.getLocation()));
         }
@@ -101,11 +101,11 @@ final class SkyOptics {
         // Project a point on the bore at the measured depth, not a line
         // parallel to it through the offset lens.
         Vec3 fromEye=sky.camera(SkyRanger.GUNNER,partial).subtract(sky.gunnerEye(partial));
-        var bore=SkyRangerClient.view.transformInverse(fromEye.add(direction.scale(range>0?range:SkyRadar.RANGE)).toVector3f());
+        var bore=SkyRangerClient.view.transformInverse(fromEye.add(direction.scale(range>0?range:SkyBallistics.RANGE)).toVector3f());
         float focal=cy*projection/Math.max(0.001f,bore.z);
         int dx=Math.round(-bore.x*focal), dy=Math.round(-bore.y*focal);
         boolean aligned=request.z>0 && Math.hypot(request.x,request.y)*cy*projection<2.5;
-        boolean loaded=sky.reload()==0 && sky.ammo()>0;
+        boolean loaded=sky.canFire();
         int color=aligned && loaded ? GREEN : AMBER;
         int line=0xffd1ffe9, shade=0xcc081412;
         for (int sign=-1;sign<=1;sign+=2) {
@@ -156,7 +156,7 @@ final class SkyOptics {
     static void draw(GuiGraphics g,SkyRanger sky,Vec3 target,float partial,float projection,boolean optics) {
         int w = g.guiWidth(), h = g.guiHeight(), x = w/2, y = h/2;
         int state = sky.sightState();
-        boolean ready = state==SkyRanger.READY && sky.ammo()>0 && sky.reload()==0;
+        boolean ready = state==SkyRanger.READY && sky.canFire();
         int color = ready ? GREEN : AMBER;
         var muzzle = sky.camera(SkyRanger.GUNNER,partial);
         Vec3 aim = target.add(sky.lead(partial));
@@ -182,6 +182,7 @@ final class SkyOptics {
                 default -> "follow";
             };
             if (sky.reload()>0 || sky.ammo()==0) status = "reload";
+            if (sky.overheated() && state==SkyRanger.READY) status = "follow";
             var message = Component.translatable("kvn.sky.optic."+status);
             int left = Math.max(5,scaleX-77);
             int width = Math.max(52,mc.font.width(message)+10);

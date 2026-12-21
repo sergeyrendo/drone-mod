@@ -13,10 +13,26 @@ final class SkyDrive {
     }
 
     void step(int throttle, int steer, double slope, boolean grounded) {
+        step(throttle,steer,slope,grounded,0);
+    }
+
+    void step(int throttle, int steer, double slope, boolean grounded, double water) {
         // Collision handling may have changed the velocity since the last tick.
         drive[0] = speed;
         drive[1] = turn;
         NativeCore.drive(drive, throttle, steer, slope, grounded);
+        if (water>0) {
+            // Water drag dissipates entry speed gradually. Differential track
+            // thrust still works in deep water, including reverse and pivoting.
+            double mix=grounded ? water*0.58 : water;
+            double target=throttle>0 ? 0.20 : throttle<0 ? -0.115 : 0;
+            double drag=(throttle==0 ? 0.072 : 0.042)+Math.max(0,Math.abs(speed)-0.20)*0.21;
+            double afloat=speed+(target-speed)*drag;
+            drive[0]+=(afloat-drive[0])*mix;
+            drive[1]+=(turn+(steer*0.82-turn)*0.105-drive[1])*mix;
+            if (throttle==0 && Math.abs(drive[0])<0.0008) drive[0]=0;
+            if (steer==0 && Math.abs(drive[1])<0.002) drive[1]=0;
+        }
         speed = drive[0];
         turn = drive[1];
     }

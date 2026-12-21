@@ -482,16 +482,18 @@ unsafe extern "system" fn Java_dev_kvn_client_NativeClient_engine(
     mode
 }
 
-// Delay in ticks, distant sample flag, main gain, optional impact gain.
+// Delay in ticks, distant mix, main gain, optional impact gain.
 fn cue(distance: f64, shot: bool, airburst: bool) -> [f32; 4] {
-    if distance >= 448. {
+    // Leave some rolloff beyond the 1024-block burst, including chase view.
+    let cutoff = if shot { 768. } else { 1152. };
+    if distance >= cutoff {
         return [0.; 4];
     }
     // Blend recordings across 24..84 blocks. OpenAL applies the final
     // linear rolloff relative to the listener as it moves.
     let t = ((distance as f32 - 24.) / 60.).clamp(0., 1.);
     let far = t * t * (3. - 2. * t);
-    let main = if shot { 0.96 - 0.32 * far } else { 0.78 - 0.19 * far };
+    let main = if shot { 1.0 - 0.18 * far } else { 0.86 - 0.10 * far };
     let impact = if !shot && !airburst { 0.66 * (1. - far) } else { 0. };
     [
         (distance / 17.15).round() as f32,
@@ -586,17 +588,18 @@ mod tests {
             engine(&mut state, false, true, false, 0., 0., 0.);
         }
         assert_eq!(&state[7..], &[0.; 6]);
-        assert_eq!(cue(17.15, false, false), [1., 0., 0.78, 0.66]);
+        assert_eq!(cue(17.15, false, false), [1., 0., 0.86, 0.66]);
         assert_eq!(cue(54., true, false)[1], 0.5);
         for shot in [true, false] {
             let mut gain = 1.;
-            for d in 0..448 {
+            let cutoff = if shot { 768 } else { 1152 };
+            for d in 0..cutoff {
                 let [delay, _, v, _] = cue(d as f64, shot, false);
                 assert!(v <= gain && v > 0.);
                 assert_eq!(delay, (d as f64 / 17.15).round() as f32);
                 gain = v;
             }
-            assert_eq!(cue(448., shot, false), [0.; 4]);
+            assert_eq!(cue(cutoff as f64, shot, false), [0.; 4]);
         }
     }
 

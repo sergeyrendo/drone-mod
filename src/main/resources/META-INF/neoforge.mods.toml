@@ -38,3 +38,15 @@ type="required"
 versionRange="[1.0.1,)"
 ordering="AFTER"
 side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="sodium"
+type="optional"
+ordering="AFTER"
+side="CLIENT"
+
+[[dependencies.${mod_id}]]
+modId="sodium_extra"
+type="optional"
+ordering="AFTER"
+side="CLIENT"

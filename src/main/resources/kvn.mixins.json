@@ -2,9 +2,12 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dev.kvn.mixin",
+  "plugin": "dev.kvn.mixin.KvnMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "SkyCollisionMixin",
+    "SkyLookupMixin",
+    "SkySectionMixin",
     "EntityViewMixin",
     "ChunkWatchMixin"
   ],

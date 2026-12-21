@@ -19,8 +19,7 @@ fn solve(
     gravity: f64,
     lifetime: f64,
 ) -> (Point, f64) {
-    // Only motion beyond the muzzle takes time. Recompute the duration at
-    // the new aim point, preserving the original ten-iteration upper bound.
+    // Distant high-angle contacts can require more iterations than short shots.
     let duration = |point: Point| {
         let length = point
             .iter()
@@ -31,7 +30,7 @@ fn solve(
         ((length - muzzle) / speed).max(0.)
     };
     let mut ticks = duration(target);
-    for _ in 0..10 {
+    for _ in 0..24 {
         let aim = position(target, drift, ticks, -gravity);
         let next = duration(aim);
         if (next - ticks).abs() < 1e-5 {

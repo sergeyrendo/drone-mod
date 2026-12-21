@@ -30,7 +30,7 @@ final class SkyAudio {
         var source=shot ? SoundSource.PLAYERS : SoundSource.BLOCKS;
         if (far<0.999f) sound(mc,p,(shot?SKY_GUN:SKY_BLAST).get(),source,
                 cue[2]*(float)Math.sqrt(1-far),delay,random);
-        if (far>0.001f) sound(mc,p,(shot?SKY_GUN_FAR:SKY_BLAST).get(),source,
+        if (far>0.001f) sound(mc,p,(shot?SKY_GUN_FAR:SKY_BLAST_FAR).get(),source,
                 cue[2]*(float)Math.sqrt(far),delay,random);
     }
 

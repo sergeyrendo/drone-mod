@@ -27,7 +27,15 @@ public final class NativeClientTest {
         assert engine[7] > 0 && engine[9] > 0 && engine[11] > 0;
         float[] cue = new float[4];
         NativeClient.cue(17.15, false, false, cue);
-        assert Arrays.equals(cue, new float[]{1, 0, 0.78f, 0.66f});
+        assert Arrays.equals(cue, new float[]{1, 0, 0.86f, 0.66f});
+        for (boolean shot : new boolean[]{true, false}) {
+            NativeClient.cue(600, shot, false, cue);
+            assert cue[0] == 35 && cue[1] == 1 && cue[2] > 0.7f && cue[3] == 0;
+            NativeClient.cue(shot ? 768 : 1152, shot, false, cue);
+            assert Arrays.equals(cue, new float[4]);
+        }
+        NativeClient.cue(1024, false, true, cue);
+        assert cue[0] == 60 && cue[1] == 1 && cue[2] > 0 && cue[3] == 0;
         int size = NativeClient.MAP_WIDTH;
         int[] row = new int[3 * size];
         row[size] = 35;

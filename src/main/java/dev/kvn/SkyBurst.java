@@ -11,6 +11,9 @@ import net.minecraft.world.phys.Vec3;
 /** One launch and at most one impact per round. Vector is the initial
  * velocity on launch, or the outward surface normal on impact. */
 public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implements CustomPacketPayload {
+    // Include the offset of a pulled-back chase camera at maximum range.
+    public static final int VIEW_RANGE = SkyBallistics.RANGE + 32;
+
     @Override public Type<SkyBurst> type() { return FlightControl.SKY_BURST; }
 
     public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST }
@@ -23,8 +26,8 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
 
     static SkyBurst impact(ServerLevel level,long round,SkySight.Hit hit,Vec3 flight) {
         var e = hit.entity();
-        if (e!=null) {
-            Kind kind = e instanceof Drone && !e.isInvulnerable() ? Kind.AIRBURST
+        if (hit.block()==null) {
+            Kind kind = e==null || (e instanceof Drone && !e.isInvulnerable()) ? Kind.AIRBURST
                     : e instanceof LivingEntity ? Kind.SOFT : Kind.METAL;
             return new SkyBurst(round,kind,hit.point(),flight.normalize().reverse());
         }

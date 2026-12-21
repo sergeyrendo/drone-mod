@@ -1,0 +1,189 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.Camera;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
+import java.util.ArrayDeque;
+
+/** One expanding 3D cloud. SnAssets textures supply density inside each
+ * cross-section. Heat and soot share the same back-to-front depth slices. */
+final class SkyBlast extends TextureSheetParticle {
+    private static final ArrayDeque<SkyBlast> active=new ArrayDeque<>();
+    private final SpriteSet textures;
+    private final ParticleRenderType sheet;
+    private final Vec3 center;
+    private final Vector3f right=new Vector3f();
+    private Cell[] cells;
+    private float radius;
+    private SkyEffectView.Sightline sightline;
+    private int layers;
+
+    SkyBlast(ClientLevel level,double x,double y,double z,SpriteSet textures,ParticleRenderType sheet) {
+        super(level,x,y,z);
+        this.textures=textures;
+        this.sheet=sheet;
+        center=new Vec3(x,y,z);
+        hasPhysics=false;
+        lifetime=25;
+    }
+
+    static void clear() { active.clear(); }
+
+    void ignite(long seed,Vec3 normal,boolean air,int detail) {
+        int nearby=0;
+        for (var old:active) {
+            if (old.center.distanceToSqr(center)>3.24) continue;
+            nearby++;
+            // Retain the leading tongues of fire, then dissolve old overlapping soot.
+            if (old.age>=6) old.lifetime=Math.min(old.lifetime,old.age+4);
+        }
+        if (active.size()>=24) active.removeFirst().remove();
+        if (nearby>=3 || active.size()>=12) detail=Math.max(detail,2);
+        active.addLast(this);
+        var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L);
+        radius=air ? 1.34f : 1.04f;
+        int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
+        layers=detail==1 ? 15 : detail==2 ? 10 : 5;
+        cells=new Cell[2+arms*3];
+        cells[0]=new Cell(Vec3.ZERO,0.78f,false,rng);
+        cells[1]=new Cell(Vec3.ZERO,0.63f,true,rng);
+        float angle=rng.nextFloat()*Mth.TWO_PI;
+        for (int i=0;i<arms;i++) {
+            // Spread branches around a sphere. A wall deflects the plume back
+            // towards free space, while an air burst can expand in all directions.
+            double h=1-2*(i+rng.nextDouble())/arms;
+            double r=Math.sqrt(1-h*h);
+            angle+=2.399963f;
+            var dir=new Vec3(r*Mth.cos(angle),h,r*Mth.sin(angle));
+            double dot=dir.dot(normal);
+            if (!air && dot<0.12) dir=dir.add(normal.scale(0.18-1.6*dot)).normalize();
+            var branch=dir.scale(0.68+0.74*rng.nextDouble());
+            int j=2+i*3;
+            cells[j]=new Cell(branch.scale(0.62),0.45f+rng.nextFloat()*0.26f,false,rng);
+            cells[j+1]=new Cell(branch.scale(0.43+rng.nextDouble()*0.37),0.33f+rng.nextFloat()*0.20f,true,rng);
+            cells[j+2]=new Cell(branch,0.20f+rng.nextFloat()*0.21f,false,rng);
+        }
+    }
+
+    @Override public void tick() { if (++age>=lifetime) remove(); }
+    @Override public void remove() {
+        active.remove(this);
+        super.remove();
+    }
+    @Override public ParticleRenderType getRenderType() { return sheet; }
+    @Override public AABB getRenderBoundingBox(float partial) {
+        return SkyEffectView.bounds(center, 6);
+    }
+
+    private static final class Cell {
+        final Vec3 direction;
+        final boolean fire;
+        final int texture;
+        final float size,phase,life,spin;
+        float x,y,z,depth,r,opacity,ax,ay,az,bx,by,bz;
+        int color,light;
+
+        Cell(Vec3 direction,float size,boolean fire,RandomSource rng) {
+            this.direction=direction;
+            this.size=size;
+            this.fire=fire;
+            texture=fire ? 5+rng.nextInt(7) : rng.nextInt(5);
+            phase=rng.nextFloat()*Mth.TWO_PI;
+            spin=(rng.nextFloat()-0.5f)*0.19f;
+            life=fire ? 3.6f+rng.nextFloat()*4.2f : 16+rng.nextFloat()*9;
+        }
+
+        void advance(float t,float expansion,Vector3f look,Vector3f right,Vector3f up,int ambient) {
+            float f=t/life;
+            if (f>=1) { opacity=0; return; }
+            float curl=phase+t*spin;
+            float cos=Mth.cos(curl), sin=Mth.sin(curl);
+            ax=right.x*cos+up.x*sin; ay=right.y*cos+up.y*sin; az=right.z*cos+up.z*sin;
+            bx=up.x*cos-right.x*sin; by=up.y*cos-right.y*sin; bz=up.z*cos-right.z*sin;
+            float drift=fire ? t*0.014f : t*0.024f;
+            x=(float)direction.x*expansion+cos*drift;
+            y=(float)direction.y*expansion+drift*(1.1f+f)+0.005f*t;
+            z=(float)direction.z*expansion+sin*drift;
+            depth=look.dot(x,y,z);
+            if (fire) {
+                r=size*(0.71f+0.38f*expansion)*(1-0.76f*f*f);
+                color=Mth.lerpInt(f,255,222)<<16 | Mth.lerpInt(f,255,112)<<8 | Mth.lerpInt(f,232,38);
+                opacity=(1-f*f)*0.97f;
+                light=LightTexture.FULL_BRIGHT;
+            } else {
+                r=size*(0.54f+0.42f*expansion+0.57f*f);
+                float heat=Math.max(0,1-t/6.5f);
+                int grey=(int)(37+sin*10+direction.y*12+f*29);
+                color=(grey+(int)(heat*84))<<16 | (grey+(int)(heat*9))<<8 | grey;
+                opacity=(0.64f-0.40f*heat)*(1-f*f);
+                light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(heat*15)),LightTexture.sky(ambient));
+            }
+        }
+    }
+
+    @Override public void render(VertexConsumer out,Camera camera,float partial) {
+        if (cells==null || !isAlive()) return;
+        Vec3 eye=camera.getPosition();
+        double distance=eye.distanceTo(center);
+        float perspective=SkyEffectView.depthScale(distance);
+        if (perspective<1) {
+            if (sightline==null) sightline=new SkyEffectView.Sightline();
+            if (sightline.blocked(eye,center,distance,perspective)) return;
+        }
+        float t=age+partial;
+        float expansion=0.13f+0.92f*(1-(float)Math.exp(-t*0.67f));
+        // Keep the smoke legible at 1024 blocks. The hot core is only a
+        // fraction of the volume and still cools on the normal timeline.
+        float minRadius=5f*Mth.sqrt(SkyOptics.zoom(partial))*SkyEffectView.pixelSize(distance);
+        float size=Math.max(radius,minRadius)*perspective;
+        // For a hit beyond the loaded terrain, center holds the original point.
+        // The entire volume scales together along its true sight line.
+        float x=(float)(center.x-eye.x)*perspective;
+        float y=(float)(center.y-eye.y)*perspective;
+        float z=(float)(center.z-eye.z)*perspective;
+        if (x*x+y*y+z*z<0.16f) return;
+        var look=camera.getLookVector();
+        camera.getLeftVector().negate(right);
+        var up=camera.getUpVector();
+        int ambient=level.hasChunkAt(BlockPos.containing(center)) ? super.getLightColor(partial) : LightTexture.pack(0,15);
+        for (var cell:cells) cell.advance(t,expansion,look,right,up,ambient);
+        int slices=age<8 ? layers : layers*2/3;
+        float spacing=(1.35f+2.65f*expansion)/slices;
+        float density=Math.min(1.6f,spacing*5.2f)*Mth.clamp((lifetime-t)*0.25f,0,1);
+        for (int slice=0;slice<slices;slice++) {
+            float plane=(slices*0.5f-0.5f-slice)*spacing+t*0.032f;
+            for (var c:cells) {
+                float dz=plane-c.depth;
+                if (c.opacity<0.10f || Math.abs(dz)>=c.r) continue;
+                // Slice a sphere at this depth. Centres are fixed in world
+                // space, so turning the camera changes overlap and occlusion.
+                float section=Mth.sqrt(c.r*c.r-dz*dz);
+                float opacity=c.opacity*Math.min(1,section*3.2f)*density;
+                if (opacity<0.1f) continue;
+                float w=section*size;
+                float cx=x+size*(c.x+look.x*dz);
+                float cy=y+size*(c.y+look.y*dz);
+                float cz=z+size*(c.z+look.z*dz);
+                float ax=w*c.ax,ay=w*c.ay,az=w*c.az;
+                float bx=w*c.bx,by=w*c.by,bz=w*c.bz;
+                int color=c.color | (int)(255*Math.min(1,opacity))<<24;
+                TextureAtlasSprite tex=textures.get(c.texture,11);
+                out.addVertex(cx+ax-bx,cy+ay-by,cz+az-bz).setUv(tex.getU1(),tex.getV1()).setColor(color).setLight(c.light);
+                out.addVertex(cx+ax+bx,cy+ay+by,cz+az+bz).setUv(tex.getU1(),tex.getV0()).setColor(color).setLight(c.light);
+                out.addVertex(cx-ax+bx,cy-ay+by,cz-az+bz).setUv(tex.getU0(),tex.getV0()).setColor(color).setLight(c.light);
+                out.addVertex(cx-ax-bx,cy-ay-by,cz-az-bz).setUv(tex.getU0(),tex.getV1()).setColor(color).setLight(c.light);
+            }
+        }
+    }
+}

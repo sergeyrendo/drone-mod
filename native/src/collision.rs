@@ -3,6 +3,7 @@
 use crate::arrays::{read, with_doubles, write};
 use jni_sys::*;
 mod batch;
+mod hull;
 
 type V = [f64; 3];
 const WORLD: [V; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];

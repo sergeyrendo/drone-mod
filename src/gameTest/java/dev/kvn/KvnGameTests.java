@@ -4,17 +4,541 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTest;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.entity.EntityLookup;
+import net.minecraft.world.level.entity.EntitySectionStorage;
+import net.minecraft.world.level.entity.LevelEntityGetterAdapter;
+import net.minecraft.world.level.entity.Visibility;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.nbt.CompoundTag;
 
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public class KvnGameTests {
+    @GameTest(template="flight")
+    public static void armourAcrossSection(GameTestHelper test) {
+        // Pin the origin to the last half block of a section, independently
+        // of the random placement of the test structures in the world.
+        var sky=KvnMod.SKYRANGER_ENTITY.get().create(test.getLevel());
+        sky.setPos(8.5,2,15.5);
+        var lookup=new EntityLookup<SkyRanger>();
+        var storage=new EntitySectionStorage<>(SkyRanger.class,chunk->Visibility.TICKING);
+        var section=storage.getOrCreateSection(SectionPos.asLong(sky.blockPosition()));
+        var entities=new LevelEntityGetterAdapter<>(lookup,storage);
+        section.add(sky);
+        lookup.add(sky);
+        var hits=new java.util.ArrayList<SkyRanger>();
+        var nose=new AABB(8.9,3,18.6,9.5,6,19.2);
+        entities.get(nose,hits::add);
+        test.assertTrue(hits.size()==1,"Nose missing across section boundary");
+        hits.clear();
+        entities.get(nose.inflate(2),hits::add);
+        test.assertTrue(hits.size()==1,"Duplicate vehicle in ordinary section search");
+        section.remove(sky);
+        lookup.remove(sky);
+        hits.clear();
+        entities.get(nose,hits::add);
+        test.assertTrue(hits.isEmpty(),"Unloaded vehicle still collidable");
+        test.succeed();
+    }
+
+    @GameTest(template="flight")
+    public static void walkOnArmour(GameTestHelper test) {
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
+        sky.setYRot(0);
+        var walker=test.makeMockServerPlayerInLevel();
+        for (double x : new double[]{-1.29,0.65,1.29}) {
+            Vec3 start=sky.position().add(x,2.6,3.4);
+            walker.setPos(start);
+            walker.move(MoverType.SELF,new Vec3(0,-1.6,0));
+            double deck=walker.getY()-sky.getY();
+            test.assertTrue(deck>1.2 && deck<2.5,"No support at nose "+deck);
+            // Vanilla selects the first step that improves horizontal travel.
+            // A partial stride on the slope is allowed, a stall is not.
+            for (int i=0;i<28 && start.z-walker.getZ()<2.15;i++)
+                walker.move(MoverType.SELF,new Vec3(0,-0.08,-0.11));
+            double rise=walker.getY()-sky.getY();
+            test.assertTrue(start.z-walker.getZ()>=2.15 && rise>1.85 && rise<2.6,
+                    "Snagged on deck at "+walker.position().subtract(sky.position())+" from "+x);
+            for (int i=0;i<25 && walker.getZ()<start.z-0.08;i++)
+                walker.move(MoverType.SELF,new Vec3(0,-0.08,0.11));
+            test.assertTrue(walker.getZ()>start.z-0.1,"Snagged going downhill");
+        }
+        test.succeed();
+    }
+
+    @GameTest(template="flight",timeoutTicks=265)
+    public static void barrelCooling(GameTestHelper test) {
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
+        var data=new CompoundTag();
+        sky.addAdditionalSaveData(data);
+        data.putInt("BarrelHeat",99*12);
+        sky.readAdditionalSaveData(data);
+        test.assertTrue(sky.canFire() && Math.abs(sky.heat()-0.99f)<0.001f,"Cutout before round 100");
+        data.putInt("BarrelHeat",100*12);
+        sky.readAdditionalSaveData(data);
+        test.assertTrue(!sky.canFire() && sky.overheated(),"Saved heat above the limit allowed another shot");
+        data.putInt("BarrelHeat",-100*12);
+        sky.readAdditionalSaveData(data);
+        test.runAtTickTime(120,()->test.assertTrue(sky.overheated() && Math.abs(sky.heat()-0.5f)<0.02,
+                "Cooling should take 12 seconds"));
+        test.runAtTickTime(235,()->test.assertTrue(!sky.canFire(),"Barrel unlocked early"));
+        test.runAtTickTime(242,()->{
+            test.assertTrue(!sky.overheated() && sky.canFire(),"Barrel still hot after 12 seconds");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="flight")
+    public static void airburstAtRange(GameTestHelper test) {
+        var start=Vec3.atCenterOf(test.absolutePos(new BlockPos(6,4,6)));
+        var flight=new Vec3(0,10,0);
+        var last=start.add(0,1021,0);
+        var end=SkyBallistics.limit(start,last,last.add(flight));
+        var burst=SkyBurst.impact(test.getLevel(),17,new SkySight.Hit(end,null,null),flight);
+        test.assertTrue(burst.kind()==SkyBurst.Kind.AIRBURST && burst.round()==17
+                && Math.abs(burst.point().distanceTo(start)-1024)<1e-6,"Missing full-range airburst");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void wrenchPickup(GameTestHelper test) {
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
+        var player=test.makeMockServerPlayerInLevel();
+        player.setPos(sky.position().add(0,0,-5));
+        player.setYRot(0);
+        player.setXRot(0);
+        var hand=InteractionHand.MAIN_HAND;
+        player.setShiftKeyDown(true);
+        test.assertTrue(sky.interact(player,hand)==InteractionResult.PASS && sky.isAlive(),
+                "Crouching with an empty hand picked up the vehicle");
+        player.setShiftKeyDown(false);
+        player.setItemInHand(hand,new ItemStack(KvnMod.WRENCH.get()));
+        var rider=test.makeMockServerPlayerInLevel();
+        test.assertTrue(rider.startRiding(sky,true),"Missing passenger");
+        sky.interact(player,hand);
+        test.assertTrue(sky.isAlive() && sky.isVehicle(),"Packed with passenger");
+        rider.stopRiding();
+        var inventory=player.getInventory();
+        for (int i=1;i<inventory.items.size();i++) inventory.setItem(i,new ItemStack(Blocks.STONE));
+        sky.interact(player,hand);
+        test.assertTrue(sky.isAlive(),"Lost vehicle with full inventory");
+        inventory.setItem(1,ItemStack.EMPTY);
+        test.assertTrue(sky.interact(player,hand).consumesAction() && sky.isRemoved(),"Wrench did not pack vehicle");
+        var packed=inventory.getItem(1);
+        test.assertTrue(player.getMainHandItem().is(KvnMod.WRENCH.get()) && packed.is(KvnMod.SKYRANGER.get())
+                && StackData.read(packed).getInt("Ammo")==sky.ammo(),"Missing wrench or vehicle state");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight", timeoutTicks = 100)
+    public static void hatchEntry(GameTestHelper test) {
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
+        var player=test.makeMockServerPlayerInLevel();
+        Vec3 rear=sky.position().add(0,0,-5);
+        player.setPos(rear);
+        player.setYRot(0);
+        player.setXRot(0);
+        var hit=sky.access(player);
+        test.assertTrue(hit!=null && hit.lid()==0 && hit.seat()==0,"Expected rear armour");
+        test.assertTrue(sky.interact(player,InteractionHand.MAIN_HAND)==InteractionResult.PASS
+                && player.position().equals(rear) && !player.isPassenger(),"Hull click moved the player");
+
+        Vec3 lid=sky.armor().boxes().stream().filter(b -> b.index==24).findFirst().orElseThrow().center;
+        player.setPos(lid.add(0,0.45,0));
+        player.setXRot(90);
+        test.assertTrue(sky.interact(player,InteractionHand.MAIN_HAND).consumesAction()
+                && !player.isPassenger(),"Lid click should only open the hatch");
+        test.runAtTickTime(SkyArmor.duration(1)+3,()->{
+            player.setPos(lid.x,sky.getY()+2.55,lid.z);
+            player.setXRot(90);
+            sky.interact(player,InteractionHand.MAIN_HAND);
+            test.assertTrue(sky.seat(player)==1 && player.getVehicle()==sky,"Cannot sit through open hatch");
+            player.stopRiding();
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "steps", timeoutTicks = 200)
+    public static void spacedSteps(GameTestHelper test) { climb(test,3); }
+
+    @GameTest(template = "steps", timeoutTicks = 200)
+    public static void steepSteps(GameTestHelper test) { climb(test,2); }
+
+    @GameTest(template="steps",timeoutTicks=240,skyAccess=true)
+    public static void oakStairs(GameTestHelper test) { continuousRamp(test,true); }
+
+    @GameTest(template="steps",timeoutTicks=240,skyAccess=true)
+    public static void dirtStairs(GameTestHelper test) { continuousRamp(test,false); }
+
+    // One rise per block, with no gap for the nose between consecutive risers.
+    private static void continuousRamp(GameTestHelper test, boolean stairs) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,2,5));
+        var step=Blocks.OAK_STAIRS.defaultBlockState().setValue(
+                net.minecraft.world.level.block.StairBlock.FACING,net.minecraft.core.Direction.SOUTH);
+        for (int z=-5;z<=20;z++) for (int x=-4;x<=4;x++) {
+            level.setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            if (z>=5) level.setBlock(base.offset(x,Math.min(z-5,5),z),
+                    stairs && z<=10 ? step : Blocks.DIRT.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,5);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true),"No driver");
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<230;i++) test.runAtTickTime(i,()->{
+            sky.controls(driver,forward);
+            double z=sky.getZ()-base.getZ(), y=sky.getY()-base.getY();
+            test.assertTrue(y>=-0.35 && y<7.5 && sky.armor().hullUp().y>0.54,"Unstable on ramp "+z+", "+y);
+            if (z>14 && y>5.6 && sky.onGround()) {
+                driver.stopRiding();
+                test.succeed();
+            }
+        });
+        test.runAtTickTime(230,()->test.fail("Stopped on ramp "+sky.position().subtract(Vec3.atBottomCenterOf(base))+" up="+sky.armor().hullUp()));
+    }
+
+    @GameTest(template="steps",timeoutTicks=130,skyAccess=true)
+    public static void waterEntry(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,10,12));
+        for (int x=-4;x<=4;x++) for (int z=-6;z<=6;z++) {
+            for (int y=-9;y<0;y++) level.setBlock(base.offset(x,y,z),Blocks.WATER.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,10,12);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,24,0));
+        sky.setYRot(0);
+        for (int i=1;i<=105;i++) test.runAtTickTime(i,()->{
+            double y=sky.getY()-base.getY();
+            test.assertTrue(y>-2.35,"Sank at "+y);
+        });
+        test.runAtTickTime(106,()->{
+            double y=sky.getY()-base.getY();
+            test.assertTrue(y < -1.1 && y > -1.65 && !sky.onGround(),"Water drop height "+y);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=210)
+    public static void tankPush(GameTestHelper test) { pushToWall(test,false); }
+
+    @GameTest(template="steps",timeoutTicks=210)
+    public static void broadsidePush(GameTestHelper test) { pushToWall(test,true); }
+
+    @GameTest(template="steps",timeoutTicks=50)
+    public static void pushAcrossChunk(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,0));
+        int seam=(base.getZ()+21)&~15;
+        int direction=seam-base.getZ()>=12 ? 1 : -1;
+        for (int x=-4;x<=4;x++) for (int z=0;z<27;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var first=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        var second=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,16);
+        double parked=seam+0.05*direction;
+        first.setPos(base.getX()+0.5,base.getY(),parked-8.18*direction);
+        second.setPos(base.getX()+0.5,base.getY(),parked);
+        first.setYRot(direction>0 ? 0 : 180);
+        second.setYRot(first.getYRot());
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(first.position());
+        driver.startRiding(first,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<43;i++) test.runAtTickTime(i,()->{
+            first.controls(driver,forward);
+            double gap=direction*(second.getZ()-first.getZ());
+            test.assertTrue(gap>7.4,"Lost adjacent vehicle across chunk, gap="+gap);
+            if ((second.getZ()-parked)*direction>0.28) test.succeed();
+        });
+        test.runAtTickTime(44,()->test.fail("No cross-chunk push, direction="+direction));
+    }
+
+    private static void pushToWall(GameTestHelper test,boolean sideways) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,2,5));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=20;z++) {
+            level.setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            if (z==19) for (int y=0;y<3;y++) level.setBlock(base.offset(x,y,z),Blocks.STONE.defaultBlockState(),2);
+        }
+        var first=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,5);
+        var second=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,15);
+        first.setPos(Vec3.atBottomCenterOf(base));
+        second.setPos(first.position().add(0,0,10));
+        first.setYRot(0);
+        second.setYRot(sideways?90:0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(first.position());
+        driver.startRiding(first,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<=180;i++) test.runAtTickTime(i,()->{
+            first.controls(driver,forward);
+            double gap=second.getZ()-first.getZ();
+            test.assertTrue(gap>(sideways?5.48:7.4) && second.getZ()-base.getZ()<(sideways?17.32:15.35),
+                    "Tanks went through one another or wall "+gap);
+        });
+        test.runAtTickTime(181,()->{
+            double z=second.getZ()-base.getZ();
+            test.assertTrue(z>(sideways?16.6:14.5),"No push at "+z+" leading tank, follower "+(first.getZ()-base.getZ()));
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=145,skyAccess=true)
+    public static void sideLedge(GameTestHelper test) { sideDrop(test,1,0); }
+
+    @GameTest(template="steps",timeoutTicks=190,skyAccess=true)
+    public static void rollIntoWater(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,8,17));
+        var level=test.getLevel();
+        for (int x=-5;x<=5;x++) for (int z=-17;z<=8;z++) {
+            for (int y=-7;y<0;y++) level.setBlock(base.offset(x,y,z),Blocks.WATER.defaultBlockState(),2);
+            if (z>0) level.setBlock(base.offset(x,5,z),Blocks.STONE.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,8,17);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,6,0));
+        sky.setYRot(-90);
+        double[] minUp={1};
+        for (int i=1;i<170;i++) test.runAtTickTime(i,()->{
+            double up=sky.armor().hullUp().y;
+            minUp[0]=Math.min(minUp[0],up);
+            test.assertTrue(sky.getY()+1.65*up>base.getY()-0.65,"Sank during roll "+sky.position().subtract(Vec3.atBottomCenterOf(base)));
+        });
+        test.runAtTickTime(170,()->{
+            double y=sky.getY()-base.getY();
+            test.assertTrue(minUp[0]<0.6 && y < -1.05 && y > -1.65 && sky.armor().hullUp().y>0.98 && !sky.onGround(),
+                    "Failed to float after rolling: "+y+" up="+sky.armor().hullUp()+" low="+minUp[0]);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=145,skyAccess=true)
+    public static void hardLanding(GameTestHelper test) { sideDrop(test,-1,12); }
+
+    private static void sideDrop(GameTestHelper test,int sign,int fall) {
+        var level=test.getLevel();
+        int start=sign>0?17:8;
+        var base=test.absolutePos(new BlockPos(5,2,start));
+        for (int x=-5;x<=5;x++) for (int z=-start;z<26-start;z++) {
+            level.setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            if (sign*z>0) for (int y=0;y<4;y++)
+                level.setBlock(base.offset(x,y,z),Blocks.STONE.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,6,start);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,4+fall,0));
+        sky.setYRot(-90);
+        double[] lowest={1};
+        Vec3[] rest={null};
+        var underground=new AABB(base.getX()-5,base.getY()-1,base.getZ()-start,
+                base.getX()+6,base.getY()-0.035,base.getZ()+26-start);
+        for (int i=1;i<=135;i++) test.runAtTickTime(i,()->{
+            var up=sky.armor().hullUp();
+            lowest[0]=Math.min(lowest[0],up.y);
+            test.assertTrue(sky.getY()>=base.getY()-0.5 && !sky.armor().overlaps(underground),"Fell through ground at "+sky.position());
+        });
+        test.runAtTickTime(110,()->rest[0]=sky.position());
+        test.runAtTickTime(136,()->{
+            var up=sky.armor().hullUp();
+            test.assertTrue(lowest[0]<(fall>0 ? -0.3 : 0.25) && up.y<0.4,
+                    "No rollover: "+lowest[0]+" up="+up+" xyz="+sky.position().subtract(Vec3.atBottomCenterOf(base)));
+            test.assertTrue(sky.onGround() && rest[0].distanceTo(sky.position())<0.001,"Still moving after rollover");
+            var data=new CompoundTag();
+            sky.addAdditionalSaveData(data);
+            sky.readAdditionalSaveData(data);
+            test.assertTrue(sky.armor().hullUp().distanceTo(up)<0.002,"Lost rollover on reload");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=90,skyAccess=true)
+    public static void flatLanding(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,12));
+        for (int x=-4;x<=4;x++) for (int z=-6;z<=6;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,12);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,22,0));
+        sky.setYRot(0);
+        test.runAtTickTime(80,()->{
+            test.assertTrue(sky.armor().hullUp().y>0.999 && sky.onGround() && Math.abs(sky.getY()-base.getY())<0.04,
+                    "Unexpected rollover on level ground");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=185,skyAccess=true)
+    public static void cliffIntoWater(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,7,4));
+        for (int x=-4;x<=4;x++) for (int z=-4;z<=22;z++) {
+            if (z<6) level.setBlock(base.offset(x,10,z),Blocks.STONE.defaultBlockState(),2);
+            for (int y=-6;y<0;y++) level.setBlock(base.offset(x,y,z),Blocks.WATER.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,7,4);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,11,0));
+        sky.setYRot(0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        driver.startRiding(sky,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<=165;i++) test.runAtTickTime(i,()->{
+            if (sky.getY()>base.getY()+3) sky.controls(driver,forward);
+            double y=sky.getY()-base.getY();
+            test.assertTrue(y>-2.35 && sky.armor().hullUp().y>0.58,"Sank at "+y+", "+(sky.getZ()-base.getZ()));
+        });
+        test.runAtTickTime(166,()->{
+            double y=sky.getY()-base.getY();
+            test.assertTrue(y < -1.05 && y > -1.65 && !sky.onGround(),"After cliff at "+sky.position().subtract(Vec3.atBottomCenterOf(base)));
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=245)
+    public static void swimAcrossChannel(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,5,4));
+        for (int z=-4;z<=22;z++) for (int x=-4;x<=4;x++) {
+            boolean pool=z>=4 && z<15 && Math.abs(x)<4;
+            for (int y=-5;y<0;y++)
+                level.setBlock(base.offset(x,y,z),(pool && y>-5 ? Blocks.WATER : Blocks.STONE).defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,5,4);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true),"Driver missing");
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        int[] rest={0};
+        for (int i=1;i<=235;i++) test.runAtTickTime(i,()->{
+            double z=sky.getZ()-base.getZ(), y=sky.getY()-base.getY();
+            test.assertTrue(driver.getVehicle()==sky && y>-2.0,"Crew submerged or detached at "+z+", "+y);
+            if (z>4.9 && rest[0]<62) {
+                if (++rest[0]==62) test.assertTrue(y < -1.1 && y > -1.65 && !sky.onGround(),
+                        "Hull should float at rest, height "+y+" at "+z);
+            } else sky.controls(driver,forward);
+            if (z>18.25 && Math.abs(y)<0.35 && sky.onGround() && rest[0]==62) {
+                driver.stopRiding();
+                test.succeed();
+            }
+        });
+        test.runAtTickTime(236,()->test.fail("Did not leave channel at "+sky.position().subtract(Vec3.atBottomCenterOf(base))));
+    }
+
+    private static void climb(GameTestHelper test, int spacing) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,2,5));
+        int top=5+2*spacing;
+        for (int z=-5; z<=top+9; z++) for (int x=-3; x<=3; x++) {
+            level.setBlockAndUpdate(base.offset(x,-1,z),Blocks.STONE.defaultBlockState());
+            int height=z==5 ? 1 : z==5+spacing ? 2 : z>=top ? 3 : 0;
+            for (int y=0;y<height;y++) level.setBlockAndUpdate(base.offset(x,y,z),Blocks.OAK_WOOD.defaultBlockState());
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,5);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true),"No driver");
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<190;i++) test.runAtTickTime(i,()->{
+            if (spacing==2 && sky.tickCount>=24 && sky.tickCount<58) return;
+            sky.controls(driver,forward);
+            double z=sky.getZ()-base.getZ(), y=sky.getY()-base.getY();
+            if (z>top+2 && y>2.6) {
+                driver.stopRiding();
+                test.succeed();
+            }
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=100)
+    public static void solidWall(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-3;x<=3;x++) for(int z=-5;z<=8;z++) {
+            level.setBlockAndUpdate(base.offset(x,-1,z),Blocks.STONE.defaultBlockState());
+            if (z==6) for (int y=0;y<2;y++)
+                level.setBlockAndUpdate(base.offset(x,y,z),Blocks.STONE.defaultBlockState());
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        driver.startRiding(sky,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<=65;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(66,()->{
+            double z=sky.getZ()-base.getZ();
+            test.assertTrue(z>1.8 && z<2.35 && sky.getY()<base.getY()+0.2,"Did not stop at the actual nose: "+z);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps", timeoutTicks=90)
+    public static void mobContact(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=16;z++)
+            level.setBlockAndUpdate(base.offset(x,-1,z),Blocks.STONE.defaultBlockState());
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var pig=test.spawn(EntityType.PIG,8,2,6);
+        pig.setNoAi(true);
+        var slime=test.spawn(EntityType.SLIME,5,2,11);
+        slime.setSize(2,true);
+        slime.setNoAi(true);
+        var driver=test.makeMockServerPlayerInLevel();
+        driver.setPos(sky.position());
+        driver.startRiding(sky,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        test.runAtTickTime(3,()->{
+            pig.move(MoverType.SELF,new Vec3(-2.5,0,0));
+            test.assertTrue(pig.getX()-sky.getX()>2 && !sky.armor().overlaps(pig.getBoundingBox().deflate(1e-5)),
+                    "Mob walked through side armour");
+        });
+        for (int i=4;i<=37;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(38,()->{
+            test.assertTrue(sky.getZ()>base.getZ()+2,"Driver did not reach the slime");
+            test.assertTrue(slime.getZ()>base.getZ()+5.5 && !sky.armor().overlaps(slime.getBoundingBox().deflate(1e-5)),
+                    "Moving hull passed through slime");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "flight", skyAccess = true)
+    public static void longRangeRadar(GameTestHelper test) {
+        var level=test.getLevel();
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
+        var player=test.makeMockServerPlayerInLevel();
+        player.setPos(sky.position());
+        player.startRiding(sky,true);
+        sky.controls(player,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
+        var target=test.spawn(EntityType.GHAST,6,7,6);
+        target.setNoAi(true);
+        var origin=sky.radarOrigin(1);
+        target.setPos(origin.add(0,1023-target.getBbHeight()/2,0));
+        test.assertTrue(SkyRadar.visible(sky,origin,target),"Distant target obscured");
+        sky.controls(player,new FlightControl.Crew(0,0,0,false,false,false,true,true,target.getId(),false,false));
+        player.stopRiding();
+        test.assertTrue(sky.lockId()==target.getId(),"No lock at 1023 blocks");
+        target.setPos(origin.add(0,1025-target.getBbHeight()/2,0));
+        test.assertTrue(!SkyRadar.visible(sky,origin,target),"Contact outside 1024 blocks");
+        target.discard();
+        test.succeed();
+    }
+
     @GameTest(template = "flight")
     public static void barrelDeflection(GameTestHelper test) {
         var level = test.getLevel();
@@ -61,11 +585,16 @@ public class KvnGameTests {
         level.setBlockAndUpdate(p.west(),Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(p.west(2),Blocks.GLASS.defaultBlockState());
         level.setBlockAndUpdate(p.south(4),Blocks.GLASS.defaultBlockState());
+        level.setBlockAndUpdate(p.north(6),Blocks.GLASS.defaultBlockState());
+        var mob=test.spawn(EntityType.PIG,7,4,10);
+        mob.setPos(Vec3.atCenterOf(p).add(0,0,3));
         level.explode(sky,p.getX()+0.5,p.getY()+0.5,p.getZ()+0.5,1.2f,Level.ExplosionInteraction.TNT);
+        test.assertTrue(mob.getDeltaMovement().z>0.05,"No pressure impulse outside damage radius");
         test.assertTrue(level.isEmptyBlock(p.east(2)), "Exposed pane survived");
         test.assertTrue(level.isEmptyBlock(p.north(2)), "Exposed stained glass survived");
         test.assertTrue(level.getBlockState(p.west(2)).is(Blocks.GLASS), "Shattered through stone");
-        test.assertTrue(level.getBlockState(p.south(4)).is(Blocks.GLASS), "Shattered beyond radius");
+        test.assertTrue(level.isEmptyBlock(p.south(4)), "Nearby window survived");
+        test.assertTrue(!level.isEmptyBlock(p.north(6)), "Shattered beyond radius");
         test.succeed();
     }
 

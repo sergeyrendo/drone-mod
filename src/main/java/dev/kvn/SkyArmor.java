@@ -20,9 +20,14 @@ import java.util.Optional;
 
 import static dev.kvn.OrientedBox.Part.*;
 
-/** A snapshot of the hidden HB meshes in Skyranger-35-Olive-V5.3. The server and
+/** A snapshot of the collision geometry in Skyranger-35-Olive-V5.3. The server and
  * renderer share bind coordinates, joint angles and the suspension stroke. */
 public final class SkyArmor {
+    /** Tracked vehicles belonging to a single client or server entity lookup. */
+    public interface TrackedVehicles {
+        List<SkyRanger> kvn$vehicles();
+    }
+
     private record Clip(float[] pivot, float[][] frames) {}
     private record Data(float[][] angles, double[][] boxes, Clip[] hatches, double[] scanner,
                         SkyContour.Profile[] contours) {}
@@ -61,6 +66,7 @@ public final class SkyArmor {
 
     private static List<Local> model() {
         var model = new ArrayList<Local>();
+        model.add(new Local(28,BODY,SkyHull.CENTER,SkyHull.HALF,0,null));
         for (var b : DATA.boxes) {
             int id = (int)b[0];
             var part = switch (id) {
@@ -134,13 +140,13 @@ public final class SkyArmor {
     SkyArmor(SkyRanger sky, float partial, Vec3 position, Quaternionf orientation) {
         this(position,orientation,sky.traverse(partial),sky.elevation(partial),
                 (side,z) -> sky.beltLift(side,z,partial),
-                sky.hatchTime(1,partial),sky.hatchTime(2,partial),sky.hatchTime(3,partial),sky.radarAngle(partial));
+                sky.hatchTime(1,partial),sky.hatchTime(2,partial),sky.hatchTime(3,partial),sky.radarAngle(partial),sky.recoil(partial));
     }
 
     SkyArmor(SkyRanger sky,float traverse,float elevation) {
         this(sky.position(),sky.orientation(1),traverse,elevation,
                 (side,z) -> sky.beltLift(side,z,1),
-                sky.hatchTime(1,1),sky.hatchTime(2,1),sky.hatchTime(3,1),sky.radarAngle(1));
+                sky.hatchTime(1,1),sky.hatchTime(2,1),sky.hatchTime(3,1),sky.radarAngle(1),sky.recoil(1));
     }
 
     interface Belt { float lift(int side, float z); }
@@ -151,11 +157,29 @@ public final class SkyArmor {
 
     SkyArmor(Vec3 position, Quaternionf orientation, float traverse, float elevation, Belt belt,
              float driver, float gunner, float commander, float radar) {
+        this(position,orientation,traverse,elevation,belt,driver,gunner,commander,radar,0);
+    }
+
+    // Fast compression followed by a damped return before the next round.
+    static float stroke(float age) {
+        if (age<=0 || age>=2) return 0;
+        float t=age<0.55f ? age/0.55f : (2-age)/1.45f;
+        return 3.2f*t*t*(3-2*t);
+    }
+
+    public static Vec3 recoilOffset(float elevation, float stroke) {
+        return new Vec3(0,0,stroke).xRot(-elevation*Mth.DEG_TO_RAD);
+    }
+
+    SkyArmor(Vec3 position, Quaternionf orientation, float traverse, float elevation, Belt belt,
+             float driver, float gunner, float commander, float radar, float stroke) {
         var body = new Frame(position, Vec3.ZERO, orientation);
         var tower = body.joint(TURRET_PIVOT,new Quaternionf().rotationY(traverse*Mth.DEG_TO_RAD));
         var scanner = tower.joint(SCANNER,new Quaternionf().rotationY(radar*Mth.DEG_TO_RAD));
         float angle = elevation-4;
         var barrel = tower.joint(BARREL_PIVOT,new Quaternionf().rotationX(angle*Mth.DEG_TO_RAD));
+        if (stroke>0) barrel=new Frame(tower.world(BARREL_PIVOT.add(recoilOffset(elevation,stroke))),
+                BARREL_PIVOT,barrel.rotation);
         var cover = tower.joint(COVER_PIVOT,new Quaternionf().rotationX(coverAngle(angle,0)*Mth.DEG_TO_RAD));
         AABB total = null;
         for (Local local : MODEL) {
@@ -181,24 +205,10 @@ public final class SkyArmor {
                 frame = new Frame(frame.world(pivot.add(0,0,key.slide)),pivot,
                         new Quaternionf(frame.rotation).mul(turn));
             }
-            if (local.part == TRACK) {
-                int side = id == 13 ? 0 : 1;
-                // One long box follows the seven wheels. The two ramps join
-                // its ends to the fixed drive and return wheels.
-                float front = belt.lift(side,-37.2f), rear = belt.lift(side,37.2f);
-                if (p.z == 0) {
-                    double mean = 0;
-                    for (int i=-3; i<=3; i++) mean += belt.lift(side,i*12.4f)/7;
-                    p = p.add(0,mean,0);
-                    tilt = (float)Math.atan2(front-rear,74.4);
-                } else {
-                    float lift = p.z < 0 ? front : rear;
-                    p = p.add(0,lift*0.5,0);
-                    tilt = (float)(-Math.signum(p.z)*Math.atan2(6.82-lift,18.92));
-                }
-            }
             var rotation = tilt == 0 ? frame.rotation : new Quaternionf(frame.rotation).rotateX(tilt);
-            var box = local.profile==null ? new OrientedBox(local.part,id,frame.world(p),local.half,rotation)
+            var box = id==28 ? new SkyHull(frame.world(p),rotation)
+                    : local.part==TRACK ? new SkyTrack(id,frame.world(p),local.half,rotation,belt,p.y)
+                    : local.profile==null ? new OrientedBox(local.part,id,frame.world(p),local.half,rotation)
                     : new SkyContour(local.part,local.profile,frame.world(p),local.half,rotation);
             boxes.add(box);
             total = total == null ? box.bounds : total.minmax(box.bounds);
@@ -210,14 +220,13 @@ public final class SkyArmor {
         return switch (id) { case 24 -> 1; case 39 -> 2; case 35 -> 3; default -> 0; };
     }
 
-    // The compact exterior OBB spans the roof cutout. Only a ray entering
-    // from above through the open rim can continue to the cushion or backrest.
+    // Only a ray entering from above through the open rim can reach a seat.
     private record Seat(int role, Frame frame) {
         private Vec3 local(Vec3 p) {
             return frame.pivot.add(new Vec3(frame.rotation.transformInverse(p.subtract(frame.origin).toVector3f())).scale(16));
         }
 
-        Vec3 pick(Vec3 from, Vec3 to, Vec3 surface) {
+        Vec3 pick(Vec3 from, Vec3 to, Vec3 surface, double reach) {
             Vec3 a = local(from), b = local(to);
             boolean driver = role == 1;
             double x = driver ? 8.55 : role == 2 ? -11.72 : 11.72;
@@ -225,6 +234,7 @@ public final class SkyArmor {
             double roof = driver ? 34.6 : 53.8;
             if (a.y < roof || b.y >= roof || local(surface).y > roof+1.2) return null;
             Vec3 rim = a.lerp(b,(a.y-roof)/(a.y-b.y));
+            if (rim.distanceToSqr(a)>reach*reach*256) return null;
             if (Math.abs(rim.x-x) > 5.95 || Math.abs(rim.z-z) > (driver ? 5.1 : 5.95)) return null;
             double bottom = driver ? 11.9 : 26.55;
             double rear = driver ? -15.9 : 25;
@@ -237,20 +247,20 @@ public final class SkyArmor {
 
     public Access access(Vec3 from, Vec3 to, double reach) {
         Hit hit = pick(from,to);
-        if (hit == null || from.distanceToSqr(hit.point) > reach*reach) return null;
+        if (hit == null) return null;
         int lid = hatchRole(hit.box.index);
-        if (lid != 0) return new Access(lid,0,hit.point);
         if (hit.box.part == BODY || hit.box.part == TURRET) {
             for (var seat : seats) {
-                Vec3 p = seat.pick(from,to,hit.point);
+                Vec3 p = seat.pick(from,to,hit.point,reach);
                 if (p != null) return new Access(0,seat.role,p);
             }
         }
-        return new Access(0,0,hit.point);
+        return from.distanceToSqr(hit.point)<=reach*reach ? new Access(lid,0,hit.point) : null;
     }
 
     public List<OrientedBox> boxes() { return boxes; }
     AABB bounds() { return bounds; }
+    Vec3 hullUp() { return OrientedBox.rotate(boxes.get(0).rotation,new Vec3(0,1,0)); }
 
     public Hit pick(Vec3 start, Vec3 end) {
         Hit closest = null;
@@ -263,6 +273,13 @@ public final class SkyArmor {
                 closest = new Hit(box,p);
                 distance = start.distanceToSqr(p);
             }
+        }
+        // The driver's roof opening is empty in the mesh. A click can reach
+        // the cushion before hitting the floor, even at the limit of reach.
+        for (var seat : seats) {
+            if (seat.role!=SkyRanger.DRIVER) continue;
+            Vec3 pad=seat.pick(start,end,closest==null ? end : closest.point,Double.POSITIVE_INFINITY);
+            if (pad!=null && start.distanceToSqr(pad)<distance) return new Hit(boxes.get(0),pad);
         }
         return closest;
     }
@@ -313,6 +330,23 @@ public final class SkyArmor {
             if (box.bounds.intersects(path) && box.contact(moving,travel.reverse()) < 1) return true;
         }
         return false;
+    }
+
+    // Only the lower hull and belts transmit drive force. Compare both mesh
+    // sweeps because the native narrow phase uses an OBB for its second body.
+    double driveContact(SkyArmor other,Vec3 travel) {
+        double limit=1;
+        Vec3 reverse=travel.reverse();
+        for (var a:boxes) {
+            if (a.part!=BODY && a.part!=TRACK) continue;
+            var path=a.bounds.expandTowards(travel);
+            for (var b:other.boxes) {
+                if ((b.part!=BODY && b.part!=TRACK) || !path.intersects(b.bounds)) continue;
+                double time=a.contact(b,travel);
+                if (time<limit) limit=Math.min(limit,Math.max(time,b.contact(a,reverse)));
+            }
+        }
+        return limit;
     }
 
     // Vanilla and projectile mods copy, inflate and translate their candidate
@@ -372,9 +406,23 @@ public final class SkyArmor {
         private final Target target;
 
         Collision(Target target) {
-            super(BitSetDiscreteVoxelShape.withFilledBounds(1,1,1,0,0,0,1,1,1),
-                    new double[]{target.minX,target.maxX}, new double[]{target.minY,target.maxY},
-                    new double[]{target.minZ,target.maxZ});
+            this(target,stepLevels(target));
+        }
+
+        // Entity.collectCandidateStepUpHeights only tries the shape's Y coordinates.
+        // Give it one model pixel per trial so a player can follow a sloped plate,
+        // vent or rim. The sweep below still checks the actual geometry at each trial.
+        private static double[] stepLevels(Target target) {
+            int count=Mth.ceil(target.getYsize()*16);
+            double[] levels=new double[count+1];
+            for (int i=0;i<count;i++) levels[i]=target.minY+i/16.0;
+            levels[count]=target.maxY;
+            return levels;
+        }
+
+        private Collision(Target target,double[] levels) {
+            super(BitSetDiscreteVoxelShape.withFilledBounds(1,levels.length-1,1,0,0,0,1,levels.length-1,1),
+                    new double[]{target.minX,target.maxX}, levels, new double[]{target.minZ,target.maxZ});
             this.target = target;
         }
 

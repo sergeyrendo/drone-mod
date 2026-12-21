@@ -1,59 +1,62 @@
 package dev.kvn.client;
 
 import dev.kvn.SkyRanger;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 
 /** Driver overlay only. The LCD in the cab keeps its original texture. */
 final class SkyDashboard {
-    private static final Component UNITS=Component.translatable("kvn.sky.kmh");
-    private static final int WHITE=0xfffafbfc, RED=0xffff4058, GREEN=0xff70edb2;
-    private static final int AMBER=0xffffbf43, MUTED=0xffa1a7aa;
+    private static final int DIM=0xff656466, WHITE=0xfff8f8f8;
 
     static void hud(GuiGraphics g,SkyRanger sky) {
         int speed=sky.speedKmh();
+        float scale=Math.max((float)(1/Minecraft.getInstance().getWindow().getGuiScale()),
+                Mth.clamp(g.guiHeight()/665f,0.35f,1.1f));
+        int right=g.guiWidth()-Math.round(59*scale);
+        int bottom=g.guiHeight()-Math.round(45*scale);
+        if (right-40*scale<g.guiWidth()/2+93) bottom-=24;
+        var pose=g.pose();
+        pose.pushPose();
+        pose.translate(right,bottom,0);
+        pose.scale(scale,scale,1);
+
+        var face=new SkyScope(g,0,0,40);
+        face.arc(0,40,0,360,0xca09090a);
+        face.arc(38,40,0,360,0x77100f10);
+        face.arc(33,36.5,-123,123,0x643c3b3e);
+        face.arc(35.5,36.5,-123,123,0x52484547);
+        double sweep=Math.min(1.0,Math.abs(speed)/62.0)*246;
+        if (sweep>0) face.arc(33,36.5,-123,-123+sweep,0xffe9e9eb);
+        for (int i=-3;i<=3;i++) {
+            int angle=i*40;
+            face.ray(angle,i%2==0 ? 25 : 28,30,i%2==0 ? 1.5 : 1,angle+123<sweep ? WHITE : DIM);
+        }
+        int brake=sky.braking() ? 0xffff5647 : DIM;
+        var warning=new SkyScope(g,16,24,5);
+        warning.arc(3.3,4.6,0,360,brake);
+        warning.ray(0,0.3,2.4,1.4,brake);
+        warning.ray(180,1,2.3,1.4,brake);
+        g.flush();
+
+        int belt=sky.belted(SkyRanger.DRIVER) ? 0xff83dbab : DIM;
+        g.fill(-18,20,-15,23,belt);
+        g.fill(-19,24,-14,28,belt);
+        for (int i=0;i<8;i++) g.fill(-13-i,21+i,-11-i,22+i,belt);
+        String gear=speed==0 ? "N" : speed<0 ? "R" : Integer.toString(SkyEngine.gear(sky));
+        text(g,Integer.toString(Math.abs(speed)),-11,2,WHITE);
+        text(g,"km/h",6,1,0xffc5c3c5);
+        text(g,gear,20,1.15f,0xffbbbbbf);
+        pose.popPose();
+    }
+
+    private static void text(GuiGraphics g,String value,int y,float size,int color) {
         var font=Minecraft.getInstance().font;
         var pose=g.pose();
         pose.pushPose();
-        pose.translate(g.guiWidth()-75,g.guiHeight()-(g.guiWidth()<338 ? 68 : 46),0);
-        pose.scale(0.75f,0.75f,1);
-        String gear=speed==0 ? "N" : speed<0 ? "R" : Integer.toString(SkyEngine.gear(sky));
-        var digits=Component.literal(Integer.toString(Math.abs(speed))).withStyle(ChatFormatting.BOLD);
-        int left=87-3*font.width(digits);
-        g.drawString(font,UNITS,84-font.width(UNITS),0,WHITE,true);
-        pose.pushPose();
-        pose.translate(left,10,0);
-        pose.scale(3,3,1);
-        g.drawString(font,digits,0,0,WHITE,true);
-        pose.popPose();
-        int badge=left-23;
-        g.fill(badge,13,badge+18,30,WHITE);
-        g.fill(badge+1,12,badge+17,31,WHITE);
-        pose.pushPose();
-        pose.translate(badge+5,16,0);
-        pose.scale(1.35f,1.35f,1);
-        g.drawString(font,Component.literal(gear).withStyle(ChatFormatting.BOLD),0,0,0xff17191e,false);
-        pose.popPose();
-
-        // Brake, seat belt, engine load and remaining rounds in the magazine.
-        pose.translate(1,37,0);
-        g.fill(-2,-2,87,12,0x71090d12);
-        g.drawString(font,"(!)",0,1,sky.braking() ? RED : MUTED,false);
-        int belt=sky.belted(SkyRanger.DRIVER) ? GREEN : RED;
-        g.fill(18,0,21,3,belt);
-        g.fill(17,4,22,8,belt);
-        g.fill(18,8,21,10,belt);
-        for (int i=0;i<9;i++) g.fill(23-i,i,25-i,i+2,belt);
-        g.fill(28,3,38,9,sky.engineLoad()>0 ? WHITE : MUTED);
-        g.fill(30,1,35,3,MUTED);
-        g.fill(39,4,41,8,MUTED);
-        g.fill(44,0,45,10,MUTED);
-        g.fill(50,0,52,2,AMBER);
-        g.fill(49,2,53,8,AMBER);
-        g.fill(48,9,54,10,AMBER);
-        g.drawString(font,sky.ammo()+"/"+SkyRanger.CAPACITY,57,1,WHITE,false);
+        pose.translate(-font.width(value)*size/2f,y,0);
+        pose.scale(size,size,1);
+        g.drawString(font,value,0,0,color,false);
         pose.popPose();
     }
 }

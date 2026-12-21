@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.kvn.SkyArmor;
 import dev.kvn.SkyContour;
+import dev.kvn.SkyHull;
 import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -43,8 +44,10 @@ abstract class SkyDebugMixin {
             pose.pushPose();
             pose.translate(p.x,p.y,p.z);
             pose.mulPose(box.rotation);
-            if (box instanceof SkyContour contour) {
-                for (var edge : contour.edges()) {
+            var edges = box instanceof SkyContour contour ? contour.edges()
+                    : box instanceof SkyHull hull ? hull.edges() : null;
+            if (edges!=null) {
+                for (var edge : edges) {
                     var n = new org.joml.Vector3f((float)(edge[3]-edge[0]),(float)(edge[4]-edge[1]),
                             (float)(edge[5]-edge[2])).normalize();
                     for (int i=0;i<=3;i+=3) {

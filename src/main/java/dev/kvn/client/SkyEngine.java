@@ -18,6 +18,7 @@ import static dev.kvn.KvnMod.*;
 final class SkyEngine {
     private static final Map<SkyRanger,SkyEngine> vehicles=new HashMap<>();
     private final SkyRanger sky;
+    private float wash;
     private Voice starter, idle, load, tracks;
     private final float[] mixer = new float[13];
 
@@ -46,7 +47,6 @@ final class SkyEngine {
                 engine.silence();
                 return true;
             }
-            SkyParticles.drive(mc,engine.sky);
             engine.mix(mc);
             return false;
         });
@@ -69,6 +69,10 @@ final class SkyEngine {
         // one frame. Subtract the common component to isolate the pivot turn.
         double left=sky.trackDistance(0,1)-sky.trackDistance(0,0);
         double right=sky.trackDistance(1,1)-sky.trackDistance(1,0);
+        float target=sky.isInWater() ? (float)Math.min(1,Math.abs(sky.speedKmh())/14.0
+                +Math.abs(left-right)*7+Math.max(0,sky.yo-sky.getY())*2) : 0;
+        wash+=(target-wash)*(target>wash ? 0.19f : 0.12f);
+        SkyParticles.drive(mc,sky,wash);
         double turn=(left-right)*0.5, speed=sky.speedKmh()/72.0;
         int mode=NativeClient.engine(mixer,sky.isVehicle(),enabled,cabin,sky.engineLoad(),speed+turn,speed-turn);
         if (mode == 0) {

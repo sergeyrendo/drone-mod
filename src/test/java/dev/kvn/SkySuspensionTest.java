@@ -21,6 +21,16 @@ public final class SkySuspensionTest {
         double reverse = drive.speed;
         drive.step(1,1,0,false);
         require(drive.speed==reverse && drive.turn==0,"No traction in mid-air");
+        var boat = new SkyDrive();
+        boat.speed=62.0/72;
+        boat.step(1,0,0,false,1);
+        require(boat.speed>0.6 && boat.speed<62.0/72,"Water entry retains momentum");
+        for (int i=0;i<175;i++) boat.step(1,0,0,false,1);
+        require(Math.abs(boat.speed-0.20)<0.001,"Cruising in deep water");
+        for (int i=0;i<100;i++) boat.step(0,1,0,false,1);
+        require(boat.speed==0 && boat.turn>0.8,"Pivot on the water");
+        for (int i=0;i<100;i++) boat.step(-1,0,0,false,1);
+        require(boat.speed < -0.11 && boat.turn==0,"Reverse in deep water");
         float angle = 179;
         for (int i=0;i<50;i++) {
             float next = drive.traverse(angle,-132);

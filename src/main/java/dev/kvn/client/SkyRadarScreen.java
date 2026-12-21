@@ -33,7 +33,8 @@ public final class SkyRadarScreen extends Screen {
     private final List<Track> rows=new ArrayList<>();
     private final List<Area> areas=new ArrayList<>();
     private List<Contact> contacts=List.of();
-    private int range=SkyRadar.RANGE, filter, column, scroll, selected, lastClick, firingAt;
+    static int range=SkyRadar.RANGE;
+    private int filter, column, scroll, selected, lastClick, firingAt;
     private boolean reverse;
     private long time;
     private float scale;
@@ -88,7 +89,7 @@ public final class SkyRadarScreen extends Screen {
     }
 
     void consume() { power=acquire=reload=false; request=0; }
-    boolean firing() { return firingAt>0 && sky.lockId()==firingAt && sky.sightState()==SkyRanger.READY; }
+    boolean firing() { return firingAt>0 && sky.lockId()==firingAt && sky.sightState()==SkyRanger.READY && sky.canFire(); }
 
     @Override public boolean isPauseScreen() { return false; }
     @Override public void removed() {
@@ -149,7 +150,10 @@ public final class SkyRadarScreen extends Screen {
 
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double delta) {
         if (x/scale>=right) scroll=Mth.clamp(scroll-(int)Math.signum(delta),0,Math.max(0,rows.size()-capacity()));
-        else if (Math.hypot(x/scale-cx,y/scale-cy)<r) range=Mth.clamp(delta>0?range/2:range*2,48,SkyRadar.RANGE);
+        else if (Math.hypot(x/scale-cx,y/scale-cy)<r) {
+            int index=SkyRadar.SCALES.indexOf(range)+(delta>0 ? -1 : 1);
+            range=SkyRadar.SCALES.get(Mth.clamp(index,0,SkyRadar.SCALES.size()-1));
+        }
         else return false;
         return true;
     }
@@ -362,13 +366,16 @@ public final class SkyRadarScreen extends Screen {
         panel(g,tr("gun"),x+split,y,wide-split,43);
         int size=(split-13)/2;
         button(g,key(RADAR)+"  "+tr("search"),x+3,y+20,size,true,sky.radarOn(),()->power=true);
-        button(g,tr("scale")+" "+range,x+size+6,y+20,size,true,false,()->range=range<=48?SkyRadar.RANGE:range/2);
+        button(g,tr("scale")+" "+range,x+size+6,y+20,size,true,false,()->{
+            int index=SkyRadar.SCALES.indexOf(range);
+            range=index==0 ? SkyRadar.RANGE : SkyRadar.SCALES.get(index-1);
+        });
         boolean locked=sky.lockId()>0;
         boolean release=locked && (selected==0 || selected==sky.lockId());
         button(g,key(LOCK)+" "+tr(release?"release":"lock"),x+split+3,y+20,65,
                 sky.radarOn() && (locked || selected>0),locked,()->lock(selected));
         boolean gunner=sky.seat(minecraft.player)==SkyRanger.GUNNER;
-        boolean ready=locked && sky.sightState()==SkyRanger.READY && sky.reload()==0 && sky.ammo()>0;
+        boolean ready=locked && sky.sightState()==SkyRanger.READY && sky.canFire();
         String ammo=sky.reload()>0?decimal(sky.reload()/20d):""+sky.ammo();
         if (gunner) {
             text(g,key(RELOAD)+"  "+ammo,x+wide-40,y+5,DIM);

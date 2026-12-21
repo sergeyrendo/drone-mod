@@ -7,10 +7,23 @@ public final class SkyBallistics {
     public static final double MUZZLE = 4.33;
     static final double SPEED = 10;
     static final double GRAVITY = 0.024;
-    public static final double LIFETIME = (SkyRadar.RANGE - MUZZLE) / SPEED;
+    public static final int RANGE = SkyRadar.RANGE;
+    // A steep shot takes longer than a horizontal one. Distance, not
+    // elapsed ticks, ends the flight. This is a safety limit for stalled rounds.
+    public static final int LIFETIME = 150;
 
-    record Solution(Vec3 aim, double ticks) {
-        boolean inRange() { return ticks <= LIFETIME; }
+    record Solution(Vec3 aim, double ticks, boolean inRange) {}
+
+    /** Return the original endpoint only while strictly inside the range sphere.
+     * Both tracer and server use the clipped endpoint to end the same tick. */
+    public static Vec3 limit(Vec3 origin, Vec3 from, Vec3 to) {
+        if (to.distanceToSqr(origin) < RANGE*RANGE) return to;
+        Vec3 delta = to.subtract(from);
+        Vec3 start = from.subtract(origin);
+        double a = delta.lengthSqr(), b = start.dot(delta);
+        double c = start.lengthSqr() - RANGE*RANGE;
+        if (a < 1e-12 || c >= 0) return from;
+        return from.lerp(to,Math.clamp((-b + Math.sqrt(b*b-a*c))/a,0,1));
     }
 
     public static Vec3 position(Vec3 muzzle, Vec3 velocity, double age) {
@@ -24,6 +37,7 @@ public final class SkyBallistics {
         double[] xyz = { target.x, target.y, target.z };
         double ticks = NativeCore.solve(xyz, pivot.x, pivot.y, pivot.z,
                 drift.x, drift.y, drift.z, MUZZLE, SPEED, GRAVITY, LIFETIME);
-        return new Solution(new Vec3(xyz[0], xyz[1], xyz[2]), ticks);
+        boolean inRange = ticks <= LIFETIME && target.add(motion.scale(ticks)).distanceToSqr(pivot) <= RANGE*RANGE;
+        return new Solution(new Vec3(xyz[0], xyz[1], xyz[2]), ticks, inRange);
     }
 }

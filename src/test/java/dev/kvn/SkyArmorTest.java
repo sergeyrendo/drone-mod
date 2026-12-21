@@ -102,12 +102,13 @@ public final class SkyArmorTest {
         check(radar.bounds.contains(corner) && !flat.overlaps(new AABB(corner,corner).inflate(0.015)),
                 "Tree beside sloped radar housing");
         check(flat.overlaps(new AABB(radar.center,radar.center).inflate(0.03)),"Radar housing is solid");
-        check(flat.boxes().stream().filter(b->b instanceof SkyContour).count()==12,
-                "Twelve rigid envelopes including the hitch");
+        check(flat.boxes().stream().filter(b->b instanceof SkyContour).count()==11
+                && flat.boxes().stream().filter(b->b instanceof SkyHull && b.part==BODY).count()==1,
+                "Mesh hull and eleven rigid attachments");
         check(flat.boxes().stream().anyMatch(b->b.index==55 && b.center.z>3.9),"Rear hitch");
         for (int side:new int[]{-1,1}) {
-            check(flat.boxes().stream().filter(b->b.part==TRACK && b.center.x*side>1.3).count()==3,
-                    "Three track sections on each side");
+            check(flat.boxes().stream().filter(b->b instanceof SkyTrack && b.center.x*side>1.3).count()==1,
+                    "One continuous track on each side");
         }
         check(!flat.overlaps(new AABB(-0.15,0.04,-0.15,0.15,0.31,0.15)),"Space under belly");
         check(flat.boxes().stream().filter(b->b.part==BARREL).allMatch(b->b instanceof SkyContour),
@@ -132,7 +133,18 @@ public final class SkyArmorTest {
             check(solution.inRange() && hit.distanceTo(contact.add(motion.scale(solution.ticks())))<0.001,
                     "Moving contact and moving chassis");
         }
-        check(!SkyBallistics.solve(Vec3.ZERO,Vec3.ZERO,new Vec3(0,0,230),Vec3.ZERO).inRange(),"Range limit");
+        for (var targetPoint : java.util.List.of(new Vec3(0,0,1024),new Vec3(0,1024,0),new Vec3(-960,128,0))) {
+            var solution=SkyBallistics.solve(Vec3.ZERO,Vec3.ZERO,targetPoint,Vec3.ZERO);
+            var dir=solution.aim().normalize();
+            var hitPoint=SkyBallistics.position(dir.scale(SkyBallistics.MUZZLE),dir.scale(SkyBallistics.SPEED),solution.ticks());
+            check(solution.inRange() && hitPoint.distanceTo(targetPoint)<0.001,"Full range "+targetPoint);
+        }
+        check(!SkyBallistics.solve(Vec3.ZERO,Vec3.ZERO,new Vec3(0,0,1025),Vec3.ZERO).inRange(),"Range limit");
+        check(Math.abs(SkyBallistics.limit(Vec3.ZERO,new Vec3(0,0,1021),new Vec3(2,1,1031)).length()-1024)<1e-6,
+                "Final segment stops at the range boundary");
+        var edge=new Vec3(0,0,1024);
+        var clipped=SkyBallistics.limit(Vec3.ZERO,new Vec3(0,0,1014),edge);
+        check(clipped!=edge && clipped.equals(edge),"Exact range tick triggers the airburst");
         var gap = new Vec3(1.65,3,0);
         check(flat.bounds().contains(gap) && !target.contains(gap),"Empty space above the wing");
         check(target.inflate(0.3).expandTowards(1,0,0).clip(gap.add(0,0,-6),gap.add(0,0,6)).isEmpty(),
@@ -158,8 +170,20 @@ public final class SkyArmorTest {
         check(raised.bounds().contains(hit.point()),"Broad phase contains muzzle");
         var track = raised.boxes().stream().filter(b -> b.index == 13).findFirst().orElseThrow();
         var rest = flat.boxes().stream().filter(b -> b.index == 13).findFirst().orElseThrow();
-        check(track.center.distanceTo(base.add(OrientedBox.rotate(hull,rest.center.add(0,3/16.0,0)))) < 1e-5,
-                "Track compression is in hull space");
+        check(track.center.distanceTo(base.add(OrientedBox.rotate(hull,rest.center))) < 1e-5,
+                "Upper track mounts stay in hull space");
+        var flexed = new SkyArmor(Vec3.ZERO,new Quaternionf(),0,0,(side,z)->side==0 && Math.abs(z)<1 ? 3 : 0);
+        var shoe = new AABB(1.27,0.02,-0.04,1.44,0.11,0.04);
+        check(flat.overlaps(shoe) && !flexed.overlaps(shoe) && flexed.overlaps(shoe.move(0,0,0.77)),
+                "Only the raised wheel opens a gap below the belt");
+        check(!flat.overlaps(new AABB(1.18,0.1,-3.52,1.32,0.31,-3.41)), "Taper under front sprocket");
+        check(SkyArmor.stroke(0)==0 && SkyArmor.stroke(0.55f)>3 && SkyArmor.stroke(2)==0,"Recoil cycle");
+        var recoil = new SkyArmor(Vec3.ZERO,new Quaternionf(),0,60,(side,z)->0,0,0,0,0,SkyArmor.stroke(0.55f));
+        var still = new SkyArmor(Vec3.ZERO,new Quaternionf(),0,60,(side,z)->0);
+        var end0 = still.boxes().stream().filter(b->b.index==49).findFirst().orElseThrow();
+        var end1 = recoil.boxes().stream().filter(b->b.index==49).findFirst().orElseThrow();
+        check(end1.center.subtract(end0.center).distanceTo(new Vec3(0,-Math.sqrt(3)*0.1,0.1))<1e-5,
+                "Muzzle retracts along elevated bore");
 
         // Two parallel boxes whose world AABBs intersect, with an air gap along the short axis.
         var q = new Quaternionf().rotationY(0.7f);

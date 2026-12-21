@@ -171,6 +171,7 @@ public final class SkyRangerClient {
             SkyEngine.clear();
             SkyParticles.clear();
             SkyCases.clear();
+            SkyRadarScreen.range=SkyRadar.RANGE;
             chase=oldChase=desiredChase=9;
             contacts = List.of();
         }
@@ -286,16 +287,33 @@ public final class SkyRangerClient {
         var mc = Minecraft.getInstance();
         var sky = vehicle();
         var camera = event.getCamera();
-        if (sky == null || camera.getEntity() != mc.player || camera.isDetached()) return;
+        if (sky == null || camera.getEntity() != mc.player) return;
+        if (camera.isDetached()) {
+            if (sky.seat(mc.player)==SkyRanger.GUNNER) shake(event,sky,0.6f);
+            return;
+        }
         float partial = (float)event.getPartialTick();
         if (inside(sky)) {
             if (sky.seat(mc.player)!=SkyRanger.DRIVER)
                 event.setYaw(event.getYaw()+sky.heading(partial)-sky.traverse(partial)-seatHeading);
+            if (sky.seat(mc.player)==SkyRanger.GUNNER) shake(event,sky,0.7f);
             return;
         }
         if (sky.seat(mc.player) != SkyRanger.GUNNER) return;
         event.setPitch(Mth.clamp(event.getPitch(), -SkyRanger.MAX_ELEVATION, -SkyRanger.MIN_ELEVATION));
         SkyOptics.stabilize(event, sky, tracked(sky, partial), partial);
+        shake(event,sky,1/SkyOptics.zoom(partial));
+    }
+
+    private static void shake(ViewportEvent.ComputeCameraAngles event,SkyRanger sky,float scale) {
+        float age=sky.shotAge((float)event.getPartialTick());
+        if (age<0 || age>=2) return;
+        // Camera only. Do not feed recoil back into the player's aim or the lock.
+        float envelope=scale*(1-age*0.5f)*(1-age*0.5f);
+        float side=(sky.ammo()&1)==0 ? 1 : -1;
+        event.setPitch(event.getPitch()-0.82f*envelope*Mth.sin(4.8f*age));
+        event.setYaw(event.getYaw()+side*0.27f*envelope*Mth.sin(6.3f*age));
+        event.setRoll(event.getRoll()+side*0.34f*envelope*Mth.sin(5.5f*age));
     }
 
     public static void positionCamera(Camera camera, float partial) {
@@ -352,20 +370,18 @@ public final class SkyRangerClient {
         int cx = g.guiWidth()/2, cy = g.guiHeight()/2;
         if (sky == null) {
             if (!(mc.hitResult instanceof EntityHitResult target) || !(target.getEntity() instanceof SkyRanger v)) return;
+            if (!Display.receiver(mc).isEmpty()) return;
             var hit = v.access(mc.player);
-            if (hit == null) return;
-            int seat = Math.max(hit.lid(),hit.seat());
+            if (hit == null || (hit.lid() == 0 && hit.seat() == 0)) return;
             Component label;
-            if (seat == 0) {
-                label = Component.translatable(mc.player.getY() < v.getY()+2 ? "kvn.sky.climb" : "kvn.sky.board");
+            if (hit.lid() != 0) {
+                label = Component.translatable(v.hatchTime(hit.lid(),1)>0 ? "kvn.sky.close" : "kvn.sky.open");
             } else {
-                String key = hit.lid() != 0 ? (v.hatchTime(seat,1)>0 ? "close" : "open")
-                        : v.occupied(seat) ? "taken" : "sit";
-                label = Component.translatable("kvn.sky."+key,Component.translatable("kvn.sky.role."+seat));
+                label = Component.translatable(v.occupied(hit.seat()) ? "kvn.sky.taken" : "kvn.sky.sit",
+                        Component.translatable("kvn.sky.role."+hit.seat()));
             }
-            int width = mc.font.width(label)/2+6;
-            g.fill(cx-width,cy+15,cx+width,cy+31,0xd00d161b);
-            g.drawCenteredString(mc.font,label,cx,cy+19,hit.seat()!=0 ? 0xff9ef3bb : 0xfff3f6ed);
+            g.drawString(mc.font,label,cx-mc.font.width(label)/2,cy+19,
+                    hit.seat()!=0 ? 0xff9ef3bb : 0xffffffff,false);
             return;
         }
         int role = sky.seat(mc.player);
@@ -384,7 +400,7 @@ public final class SkyRangerClient {
             int bx = Mth.clamp(Math.round(cx-bore.x*focal),22,g.guiWidth()-22);
             int by = Mth.clamp(Math.round(cy-bore.y*focal),18,g.guiHeight()-44);
             if (bore.z <= 0) bx = bore.x < 0 ? g.guiWidth()-22 : 22;
-            int color = sky.reload()==0 && sky.ammo()>0 && bore.z>0.999f ? 0xff9ef3bb : 0xffffbd56;
+            int color = sky.canFire() && bore.z>0.999f ? 0xff9ef3bb : 0xffffbd56;
             g.fill(bx-19,by,bx-8,by+1,color);
             g.fill(bx+9,by,bx+20,by+1,color);
             g.fill(bx,by+9,bx+1,by+17,color);

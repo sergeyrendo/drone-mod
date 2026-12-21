@@ -61,6 +61,7 @@ public final class KvnMod {
             () -> EntityType.Builder.<SkyRanger>of(SkyRanger::new, MobCategory.MISC)
                     .sized(3.5f, 3.4f).clientTrackingRange(14).updateInterval(1).build("kvn:skyranger_35"));
     public static final Supplier<Item> SKYRANGER = ITEMS.register("skyranger_35", SkyRanger.Deploy::new);
+    public static final Supplier<Item> WRENCH = ITEMS.register("wrench", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final Supplier<EntityType<Drone>> FLYING_DRONE = ENTITIES.register("drone",
             () -> EntityType.Builder.<Drone>of(Drone::new, MobCategory.MISC)
                     .sized(0.86f * Drone.SCALE, 0.38f * Drone.SCALE).clientTrackingRange(32).updateInterval(1).build("kvn:drone"));
@@ -119,7 +120,7 @@ public final class KvnMod {
 
     public KvnMod(IEventBus bus) {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
-                net.neoforged.bus.api.EventPriority.HIGHEST, SkySight::shatterWindows);
+                net.neoforged.bus.api.EventPriority.HIGHEST, SkySight::pressureWave);
         NativeLoader.load();
         BLOCKS.register(bus);
         ITEMS.register(bus);
@@ -151,6 +152,7 @@ public final class KvnMod {
                     output.accept(CHIPA.get());
                     output.accept(NET.get());
                     output.accept(SKYRANGER.get());
+                    output.accept(WRENCH.get());
                 }).build());
         TABS.register(bus);
         bus.addListener(FlightControl::register);

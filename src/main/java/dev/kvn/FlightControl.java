@@ -230,8 +230,9 @@ public final class FlightControl {
     }
 
     static void broadcast(ServerLevel level, SkyRanger sky, SkyBurst burst) {
+        final int radius = SkyBurst.VIEW_RANGE;
         for (var player : level.players()) {
-            if (player.getVehicle()==sky || player.distanceToSqr(burst.point())<=480*480
+            if (player.getVehicle()==sky || player.distanceToSqr(burst.point())<=radius*radius
                     || DroneView.sees(player,burst.point())) {
                 PacketDistributor.sendToPlayer(player, burst);
             }

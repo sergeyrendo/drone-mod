@@ -39,6 +39,7 @@ import java.util.zip.GZIPInputStream;
 public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     private static final ResourceLocation MESH = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"models/skyranger_35.mesh.gz");
     private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/skyranger_35.png");
+    private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     private static final String[] COVERS = {"mantlet_flap","flap_leaf_1","flap_leaf_2","flap_leaf_3","flap_leaf_4"};
     private static final String[] LIDS = {"hatch_driver","hatch_gunner","hatch_commander"};
     private static final Map<String,Part> parts = new HashMap<>();
@@ -102,6 +103,10 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
 
     private record Part(Vector3f pivot, float[] vertices, float[] normals) {
         void draw(PoseStack pose, VertexConsumer out, int light) {
+            draw(pose,out,light,0);
+        }
+
+        void draw(PoseStack pose, VertexConsumer out, int light,float heat) {
             var transform = pose.last();
             var normal = new Vector3f();
             var p = new Vector3f();
@@ -109,7 +114,16 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
                 normal.set(normals[j],normals[j+1],normals[j+2]).mul(transform.normal()).normalize();
                 for (int k=i; k<i+20; k+=5) {
                     p.set(vertices[k],vertices[k+1],vertices[k+2]).mulPosition(transform.pose());
-                    out.addVertex(p.x,p.y,p.z,0xffffffff,vertices[k+3],vertices[k+4],
+                    int color=0xffffffff;
+                    if (heat>0) {
+                        // Start at the exposed tube, keeping the mantlet and the
+                        // brake cooler. Additive light preserves the painted details.
+                        float z=-vertices[k+2];
+                        float tube=Mth.clamp((z-12)/24,0,1)*Mth.clamp((72-z)/10,0,1);
+                        float glow=heat*(0.18f+0.82f*tube);
+                        color=0xff000000 | (int)(235*glow)<<16 | (int)(46*glow*glow)<<8 | (int)(8*glow);
+                    }
+                    out.addVertex(p.x,p.y,p.z,color,vertices[k+3],vertices[k+4],
                             OverlayTexture.NO_OVERLAY,light,normal.x,normal.y,normal.z);
                 }
             }
@@ -219,12 +233,27 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         hatch(2,gunner,pose,out,light);
         hatch(3,commander,pose,out,light);
         float angle = sky == null ? 0 : sky.elevation(partial)-4;
-        parts.get("barrel").rotate(pose,out,light,angle);
         for (int i=0; i<COVERS.length; i++) {
             parts.get(COVERS[i]).rotate(pose,out,light,SkyArmor.coverAngle(angle,i));
         }
         pose.popPose();
         for (int side=0; side<2; side++) belt(sky,side,partial,pose,out,light);
+
+        // Finish the opaque batch before switching to the incandescent pass.
+        var barrel=parts.get("barrel");
+        pose.pushPose();
+        pose.translate(pivot.x,pivot.y,pivot.z);
+        if (sky!=null) pose.mulPose(Axis.YP.rotationDegrees(sky.traverse(partial)));
+        var back=SkyArmor.recoilOffset(angle+4,sky==null ? 0 : sky.recoil(partial));
+        pose.translate(barrel.pivot.x-pivot.x+back.x,barrel.pivot.y-pivot.y+back.y,barrel.pivot.z-pivot.z+back.z);
+        pose.mulPose(Axis.XP.rotationDegrees(angle));
+        barrel.draw(pose,out,light);
+        if (sky!=null && sky.heat()>0.2f) {
+            float heat=(sky.heat()-0.2f)/0.8f;
+            barrel.draw(pose,buffers.getBuffer(RenderType.eyes(WHITE)),
+                    net.minecraft.client.renderer.LightTexture.FULL_BRIGHT,heat*heat*(3-2*heat));
+        }
+        pose.popPose();
     }
 
     private static void hatch(int role, float time, PoseStack pose, VertexConsumer out, int light) {

@@ -1,6 +1,6 @@
 package dev.kvn;
 
-import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.level.Level;
@@ -10,14 +10,14 @@ import net.minecraft.world.entity.animal.FlyingAnimal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 
 /** Both the sight and the operator console use server-verified contacts. */
 public final class SkyRadar {
-    public static final int RANGE = 192;
+    public static final int RANGE = 1024;
+    public static final List<Integer> SCALES = List.of(96,128,256,RANGE);
 
     public static Vec3 center(Entity e, float partial) {
         if (e instanceof Hornet) return e.getPosition(partial).add(0,Hornet.PIVOT,0);
@@ -42,13 +42,17 @@ public final class SkyRadar {
         var delta = point.subtract(origin);
         if (delta.lengthSqr() > RANGE*RANGE) return false;
         var level = sky.level();
-        // Never load distant chunks in order to scan through them.
-        int steps = (int)Math.ceil(delta.length()/8);
-        for (int i=1; i<=steps; i++) {
-            if (!level.hasChunkAt(BlockPos.containing(origin.lerp(point,(double)i/steps)))) return false;
-        }
-        return level.clip(new ClipContext(origin,point,ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE,sky)).getType()==HitResult.Type.MISS;
+        // A distant drone can be loaded by a second player. Check terrain in
+        // loaded chunks only, without generating the intervening corridor.
+        var ray = new ClipContext(origin,point,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky);
+        return BlockGetter.traverseBlocks(origin,point,ray,(context,pos)->{
+            var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
+            if (chunk==null) return null;
+            var state=chunk.getBlockState(pos);
+            if (state.isAir()) return null;
+            var shape=context.getBlockShape(state,chunk,pos);
+            return shape.clip(origin,point,pos)==null ? null : Boolean.FALSE;
+        },context->Boolean.TRUE);
     }
 
     static List<Entity> contacts(SkyRanger sky) {

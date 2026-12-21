@@ -42,6 +42,10 @@ final class NativeCore {
     static native void moveAirframe(double[] parts, int count, double[] blocks, double[] travel);
 
     static native void bounds(double[] box);
+    static native boolean initHull(float[] vertices);
+    static native double hullContact(double[] box, double[] other, double[] track,
+                                     double dx, double dy, double dz, double vx, double vy, double vz,
+                                     double hx, double hy, double hz);
     static native boolean contains(double[] box, double[] planes, double x, double y, double z);
     static native double pick(double[] box, double[] planes, double x, double y, double z,
                               double endX, double endY, double endZ);
