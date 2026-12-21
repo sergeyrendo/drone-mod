@@ -34,9 +34,10 @@ neoForge {
     runs {
         client {
             client()
-            if (project.hasProperty('flightBench')) {
-                gameDirectory = file('build/flightClient')
-                systemProperty 'kvn.flight.benchmark', 'true'
+            if (project.hasProperty('flightBench') || project.hasProperty('pantsirBench')) {
+                def pantsir = project.hasProperty('pantsirBench')
+                gameDirectory = file(pantsir ? 'build/pantsirClient' : 'build/flightClient')
+                systemProperty(pantsir ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
                 programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
             }
         }
@@ -67,14 +68,14 @@ neoForge {
     }
 }
 
-if (project.hasProperty('flightBench')) {
+if (project.hasProperty('flightBench') || project.hasProperty('pantsirBench')) {
     // Use only the level metadata from GameTest. All terrain, player data and
     // settings belong to a separate disposable development instance.
     def setupFlightBench = tasks.register('setupFlightBench') {
         doLast {
             def source = file('build/gameTestServer/world/level.dat')
             if (!source.exists()) throw new GradleException('Run runGameTestServer first')
-            def dir = file('build/flightClient')
+            def dir = file(project.hasProperty('pantsirBench') ? 'build/pantsirClient' : 'build/flightClient')
             def save = new File(dir, 'saves/FlightBench')
             save.mkdirs()
             if (!new File(save, 'level.dat').exists()) copy { from source; into save }
@@ -129,6 +130,10 @@ def installFire = { String taskName, destination ->
 }
 def prepareFireSystem = installFire('prepareFireSystem', file('run/mods'))
 neoForge.ideSyncTask prepareFireSystem
+if (project.hasProperty('pantsirBench')) {
+    def benchFire = installFire('preparePantsirFireSystem', file('build/pantsirClient/mods'))
+    tasks.named('runClient') { dependsOn benchFire }
+}
 neoForge.runs.each { run ->
     // Game tests and data generation have isolated game directories.
     run.taskBefore(run.name in ['client', 'server'] ? prepareFireSystem :
@@ -209,7 +214,7 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-['SkySuspension', 'SkyArmor', 'ChuykaScan', 'FlightPhysics', 'NativeCommon', 'client.NativeClient'].each { suite ->
+['SkySuspension', 'SkyArmor', 'PantsirPhysics', 'PantsirArmor', 'ChuykaScan', 'FlightPhysics', 'NativeCommon', 'client.NativeClient'].each { suite ->
     def runTest = tasks.register("test${suite.tokenize('.').last()}", JavaExec) {
         dependsOn testClasses, jar
         workingDir layout.buildDirectory

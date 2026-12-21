@@ -64,6 +64,8 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         event.register(SkyRangerClient.CONSOLE);
         event.register(SkyRangerClient.CABIN);
         event.register(SkyRangerClient.BELT);
+        event.register(SkyRangerClient.MISSILE);
+        event.register(SkyRangerClient.PARKING);
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
@@ -72,18 +74,22 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
                  var shell = new DataInputStream(new GZIPInputStream(resources.open(CASE_MESH)))) {
                 casing = readPart(shell,new Vector3f());
                 smallCase = readPart(shell,new Vector3f());
-                parts.clear();
                 path = readFloats(input, 2);
-                int count = input.readInt();
-                for (int i=0; i<count; i++) {
-                    String name = new String(input.readNBytes(input.readInt()), StandardCharsets.US_ASCII);
-                    var pivot = new Vector3f(input.readFloat(),input.readFloat(),input.readFloat());
-                    parts.put(name,readPart(input,pivot));
-                }
+                readParts(input,parts);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         });
+    }
+
+    static void readParts(DataInputStream input,Map<String,Part> target) throws IOException {
+        target.clear();
+        int count = input.readInt();
+        for (int i=0; i<count; i++) {
+            String name = new String(input.readNBytes(input.readInt()), StandardCharsets.US_ASCII);
+            var pivot = new Vector3f(input.readFloat(),input.readFloat(),input.readFloat());
+            target.put(name,readPart(input,pivot));
+        }
     }
 
     private static Part readPart(DataInputStream input,Vector3f pivot) throws IOException {
@@ -101,7 +107,7 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
         return data;
     }
 
-    private record Part(Vector3f pivot, float[] vertices, float[] normals) {
+    record Part(Vector3f pivot, float[] vertices, float[] normals) {
         void draw(PoseStack pose, VertexConsumer out, int light) {
             var transform = pose.last();
             var normal = new Vector3f();
@@ -274,6 +280,14 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
     }
 
     public static IClientItemExtensions item() {
+        return modelItem(1/150f,32,(pose,buffers,light)->draw(null,0,pose,buffers,light));
+    }
+
+    interface Preview {
+        void draw(PoseStack pose,MultiBufferSource buffers,int light);
+    }
+
+    static IClientItemExtensions modelItem(float scale,float center,Preview model) {
         return new IClientItemExtensions() {
             private BlockEntityWithoutLevelRenderer renderer;
 
@@ -285,9 +299,9 @@ public final class SkyRangerModel extends EntityRenderer<SkyRanger> {
                                                            MultiBufferSource buffers, int light, int overlay) {
                             pose.pushPose();
                             pose.translate(0.5,0.5,0.5);
-                            pose.scale(1/150f,1/150f,1/150f);
-                            pose.translate(0,-32,0);
-                            draw(null,0,pose,buffers,light);
+                            pose.scale(scale,scale,scale);
+                            pose.translate(0,-center,0);
+                            model.draw(pose,buffers,light);
                             pose.popPose();
                         }
                     };

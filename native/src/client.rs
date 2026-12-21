@@ -179,6 +179,26 @@ fn belt(
     let [first_y, first_z, _] = arc[0];
     sum += (first_y - arc[n - 1][0]).hypot(first_z - arc[n - 1][1]);
     arc.push([first_y, first_z, sum]);
+    // The return/tensioner can take up small variations in the lower run.
+    // Keep all road-wheel contact coordinates fixed and distribute take-up
+    // over both curved ends. Short synthetic paths don't have return wheels.
+    let nominal = (SHOES as f64 * SHOE_PITCH) as f32;
+    if (sum - nominal).abs() < 16.0 && (sum - nominal).abs() > 0.06 {
+        for _ in 0..2 {
+            let shift = ((sum - nominal) * 0.27).clamp(-0.85, 0.85);
+            sum = 0.0;
+            let mut previous = None::<(f32, f32)>;
+            for [y, z, length] in &mut arc {
+                let weight = ((z.abs() - 37.2) / 17.5).clamp(0.0, 1.0);
+                *z -= shift * weight * z.signum();
+                if let Some((last_y, last_z)) = previous {
+                    sum += (*y - last_y).hypot(*z - last_z);
+                }
+                previous = Some((*y, *z));
+                *length = sum;
+            }
+        }
+    }
     let spacing = sum / SHOES as f32;
     let links = travel / SHOE_PITCH;
     let phase = (links - links.floor()) * spacing as f64;

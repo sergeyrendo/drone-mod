@@ -1,0 +1,118 @@
+package dev.kvn;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/** Optional isolated visual smoke test. Only included on the development classpath. */
+@EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
+public final class PantsirClientCheck {
+    private static final boolean ENABLED=Boolean.getBoolean("kvn.pantsir.benchmark");
+    private static volatile boolean done;
+    private static volatile String capture;
+    private static volatile int tick;
+    private static long deadline;
+    private static Pantsir truck;
+
+    @SubscribeEvent public static void frame(RenderFrameEvent.Post event) {
+        if (!ENABLED) return;
+        var mc=Minecraft.getInstance();
+        if (deadline==0) deadline=System.nanoTime()+180_000_000_000L;
+        if (done || System.nanoTime()>deadline) {
+            mc.stop();
+            return;
+        }
+        if (mc.player==null || mc.level==null) return;
+        mc.options.hideGui=true;
+        if (tick>=270 && mc.player.getVehicle() instanceof Pantsir p) {
+            mc.player.setYRot(p.heading(1)+(tick<342 ? 30 : 0));
+            mc.player.setXRot(tick<342 ? 41 : 34);
+        }
+        if (capture!=null) {
+            Screenshot.grab(mc.gameDirectory,capture,mc.getMainRenderTarget(),
+                    m->com.mojang.logging.LogUtils.getLogger().info("Pantsir check {}",m.getString()));
+            capture=null;
+        }
+    }
+
+    @SubscribeEvent public static void drive(net.neoforged.neoforge.event.tick.EntityTickEvent.Pre event) {
+        if (!ENABLED || event.getEntity()!=truck || tick<325 || tick>=358) return;
+        if (truck.getFirstPassenger() instanceof net.minecraft.server.level.ServerPlayer player)
+            truck.controls(player,new FlightControl.Crew(0,1,1,false,false,false,false,false,0,false,false));
+    }
+
+    @SubscribeEvent public static void tick(ServerTickEvent.Post event) {
+        var server=event.getServer();
+        if (!ENABLED || done || server.isDedicatedServer() || server.getPlayerCount()!=1
+                || !server.getWorldPath(LevelResource.ROOT).normalize().getFileName().toString().equals("FlightBench")) return;
+        var level=server.overworld();
+        var player=server.getPlayerList().getPlayers().getFirst();
+        if (tick==0) {
+            player.stopRiding();
+            for (var e:level.getAllEntities()) if (e instanceof Pantsir || e instanceof PantsirMissile) e.discard();
+            int x=player.getBlockX()+46, z=player.getBlockZ();
+            level.setDayTime(3000);
+            for (int i=-20;i<=20;i++) for (int k=-20;k<=26;k++) {
+                level.setBlock(new BlockPos(x+i,84,z+k),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+                level.setBlock(new BlockPos(x+i,83,z+k),Blocks.STONE.defaultBlockState(),2);
+            }
+            for (int i=-3;i<=3;i++) for (int y=85;y<=91;y++)
+                level.setBlock(new BlockPos(x+i,y,z+19),Blocks.BEDROCK.defaultBlockState(),2);
+            player.teleportTo(level,x+7.5,88,z+6.5,130,13);
+            player.setNoGravity(true);
+            level.setBlockAndUpdate(new BlockPos(x+7,87,z+6),Blocks.STONE.defaultBlockState());
+            truck=KvnMod.PANTSIR_ENTITY.get().create(level);
+            truck.setPos(x+0.5,85,z+0.5);
+            level.addFreshEntity(truck);
+        }
+        switch (++tick) {
+            case 95 -> capture="vehicle.png";
+            case 100 -> { for (int i=1;i<=4;i++) truck.toggleHatch(i); }
+            case 125 -> capture="doors.png";
+            case 132 -> truck.salvo(level,player,4,null);
+            case 134 -> capture="guns.png";
+            case 144 -> {
+                var p=truck.position();
+                player.teleportTo(level,p.x+10,88,p.z+4,95,8);
+                level.setBlockAndUpdate(BlockPos.containing(p.x+10,87,p.z+4),Blocks.STONE.defaultBlockState());
+                level.removeBlock(BlockPos.containing(p.x+7,87,p.z+6),false);
+            }
+            case 166 -> truck.launch(player);
+            case 170 -> capture="launch.png";
+            case 172 -> capture="rocket.png";
+            case 174 -> capture="flight.png";
+            case 176 -> capture="trail.png";
+            case 178 -> capture="smoke.png";
+            case 188 -> {
+                var p=truck.position();
+                player.teleportTo(level,p.x+11,88,p.z+15,70,6);
+                level.setBlockAndUpdate(BlockPos.containing(p.x+11,87,p.z+15),Blocks.STONE.defaultBlockState());
+            }
+            case 218 -> truck.launch(player);
+            case 230 -> capture="blast.png";
+            case 256 -> {
+                player.startRiding(truck,true);
+                player.setNoGravity(false);
+            }
+            case 288 -> capture="cabin.png";
+            case 295,311 -> truck.toggleParking(player);
+            case 301 -> capture="parking.png";
+            case 317 -> capture="release.png";
+            case 331 -> capture="shifting.png";
+            case 334 -> capture="gear.png";
+            case 352 -> capture="steering.png";
+            case 365 -> {
+                player.stopRiding();
+                truck.discard();
+                done=true;
+            }
+        }
+    }
+}

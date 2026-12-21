@@ -21,18 +21,18 @@ import java.util.ArrayDeque;
 
 /** Low, surface-bound haze left behind after the blast plume rises. */
 final class SkyDust extends TextureSheetParticle {
-    static final int DURATION=200;
+    static final int DURATION=360;
     private static final int MAX_CLOUDS=24;
     private static final ArrayDeque<SkyDust> active=new ArrayDeque<>();
     private final ParticleRenderType sheet;
     private final Vec3 center,normal;
     private final Kind material;
     private final Quaternionf rotation=new Quaternionf();
-    private final Puff[] puffs=new Puff[6];
+    private final Puff[] puffs=new Puff[8];
     private final BlockPos origin;
     private SkyEffectView.Sightline sightline;
     private int light, nextLight;
-    private float previous,current;
+    private float previous,current,reinforcement;
 
     private record Puff(Vec3 offset, TextureAtlasSprite texture, float roll, float radius, float lift) {}
 
@@ -60,6 +60,7 @@ final class SkyDust extends TextureSheetParticle {
                 continue;
             // Refresh the tail without restarting the expansion or flash.
             old.lifetime=old.age+DURATION;
+            old.reinforcement=Math.min(1,old.reinforcement+0.24f);
             it.remove();
             active.addLast(old);
             return;
@@ -89,11 +90,13 @@ final class SkyDust extends TextureSheetParticle {
         for (int i=0;i<puffs.length;i++) {
             // Start at the impact and distribute the remaining lobes along
             // the struck face. Each prefix also covers the centre at range.
-            float radius=i==0 ? 0 : 0.55f+random.nextFloat()*0.45f;
+            boolean column=i==2 || i==4 || i==7;
+            float radius=i==0 ? 0 : (column ? 0.23f : 0.57f)+random.nextFloat()*0.46f;
             var offset=u.scale(Mth.cos(angle)*radius).add(v.scale(Mth.sin(angle)*radius))
-                    .add(normal.scale(0.1+random.nextDouble()*0.25));
+                    .add(normal.scale((column ? 0.45 : 0.08)+random.nextDouble()*0.32));
             puffs[i]=new Puff(offset,textures.get(random.nextInt(5),11),angle,
-                    i==0 ? 1.18f : 0.70f+random.nextFloat()*0.32f,0.48f+random.nextFloat()*0.55f);
+                    i==0 ? 1.22f : 0.76f+random.nextFloat()*0.37f,
+                    (column ? 1.30f : 0.28f)+random.nextFloat()*0.72f);
             angle+=2.399963f;
         }
     }
@@ -107,7 +110,7 @@ final class SkyDust extends TextureSheetParticle {
 
     static float density(int remaining) {
         float fraction=Mth.clamp(remaining/(float)DURATION,0,1);
-        return (0.36f+0.16f*fraction)*(float)Mth.smoothstep(Math.min(1,fraction*8));
+        return (0.48f+0.23f*fraction)*(float)Mth.smoothstep(Math.min(1,fraction*6));
     }
 
     @Override public void tick() {
@@ -116,16 +119,17 @@ final class SkyDust extends TextureSheetParticle {
             return;
         }
         previous=current;
-        current=Math.min(current+0.09f,density(lifetime-age));
+        reinforcement*=0.98f;
+        current=Math.min(current+0.075f,density(lifetime-age)*(1+0.19f*reinforcement));
     }
 
     @Override public ParticleRenderType getRenderType() { return sheet; }
-    @Override public AABB getRenderBoundingBox(float partial) { return SkyEffectView.bounds(center,5); }
+    @Override public AABB getRenderBoundingBox(float partial) { return SkyEffectView.bounds(center,8); }
     @Override public int getLightColor(float partial) { return light; }
 
     static int detail(double range, ParticleStatus setting) {
         if (range>80 || setting==ParticleStatus.MINIMAL) return 2;
-        return range>32 || setting==ParticleStatus.DECREASED ? 3 : 6;
+        return range>32 || setting==ParticleStatus.DECREASED ? 4 : 8;
     }
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
@@ -144,15 +148,16 @@ final class SkyDust extends TextureSheetParticle {
             nextLight=age+5;
         }
         float t=age+partial;
-        float spread=t/(t+9);
-        float rise=t/(t+80);
+        float spread=t/(t+12);
+        float rise=t/(t+74);
         float size=scale*Math.max(1,4f*Mth.sqrt(SkyOptics.zoom(partial))*SkyEffectView.pixelSize(range));
         float x=(float)(center.x-eye.x)*scale;
         float y=(float)(center.y-eye.y)*scale;
         float z=(float)(center.z-eye.z)*scale;
         int count=detail(range,Minecraft.getInstance().options.particles().get());
-        float width=(0.42f+spread*0.62f+rise*0.46f)*size;
-        float reach=(1.5f*spread+0.65f*rise)*size;
+        if (active.size()>12 || t>240) count=Math.min(count,4);
+        float width=(0.52f+spread*0.84f+rise*0.58f)*size;
+        float reach=(1.91f*spread+0.94f*rise)*size;
         setAlpha(opacity);
         for (int i=0;i<count;i++) {
             var puff=puffs[i];

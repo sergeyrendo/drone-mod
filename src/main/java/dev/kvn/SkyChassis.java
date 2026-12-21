@@ -1,0 +1,212 @@
+package dev.kvn;
+
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
+import java.util.Arrays;
+
+import static dev.kvn.SkyProfile.*;
+
+/** One SI rigid body, including airborne motion. Local +X is right, -Z is forward. */
+final class SkyChassis {
+    static final SkyProfile P=new SkyProfile();
+    final Vector3d center=new Vector3d(), velocity=new Vector3d(), momentum=new Vector3d();
+    final Quaterniond rotation=new Quaterniond();
+    final Vector3d origin=new Vector3d(), up=new Vector3d(), forward=new Vector3d(), right=new Vector3d();
+    final Vector3d angles=new Vector3d(), omega=new Vector3d();
+    final double[] belt=new double[2], travel=new double[2], load=new double[18], stroke=new double[18];
+    private final double[] lastFloor=new double[18];
+    private final Vector3d force=new Vector3d(), torque=new Vector3d(), arm=new Vector3d();
+    private final Vector3d speed=new Vector3d(), tmp=new Vector3d(), reaction=new Vector3d();
+    private final Quaterniond change=new Quaterniond();
+    boolean grounded;
+    double groundSpeed, turn, total;
+    private double powerDemand;
+
+    SkyChassis() { Arrays.fill(lastFloor,Double.NEGATIVE_INFINITY); }
+
+    void place(double x,double y,double z,double yaw,double pitch,double roll) {
+        rotation.rotationYXZ(Math.PI-yaw,pitch,roll);
+        center.set(P.com);
+        rotation.transform(center).add(x,y,z);
+        axes();
+    }
+
+    void axes() {
+        rotation.transform(P.com,origin).negate().add(center);
+        rotation.transform(0,1,0,up);
+        rotation.transform(0,0,-1,forward);
+        rotation.transform(1,0,0,right);
+        rotation.getEulerAnglesYXZ(angles);
+        inverse(momentum,omega);
+        groundSpeed=velocity.dot(forward);
+        turn=-omega.dot(up);
+    }
+
+    private void inverse(Vector3d world,Vector3d out) {
+        rotation.transformInverse(world,out);
+        P.inverse.transform(out);
+        rotation.transform(out);
+    }
+
+    void impulse(Vector3d r,Vector3d j) {
+        velocity.fma(1/P.mass,j);
+        momentum.add(r.cross(j,tmp));
+        inverse(momentum,omega);
+    }
+
+    double compliance(Vector3d r,Vector3d normal) {
+        r.cross(normal,tmp);
+        inverse(tmp,tmp);
+        return 1/P.mass+tmp.cross(r).dot(normal);
+    }
+
+    double approach(Vector3d r,Vector3d normal) {
+        return omega.cross(r,tmp).add(velocity).dot(normal);
+    }
+
+    // Split position correction is done by the collision caller. No bias velocity.
+    void impact(Vector3d r,Vector3d n) {
+        double v=approach(r,n);
+        if (v>=0) return;
+        double j=-(v< -1 ? 1+P.restitution : 1)*v/compliance(r,n);
+        impulse(r,reaction.set(n).mul(j));
+        omega.cross(r,speed).add(velocity);
+        speed.fma(-speed.dot(n),n);
+        double slip=speed.length();
+        if (slip<1e-7) return;
+        speed.div(slip);
+        double drag=Math.min(P.friction*j,slip/compliance(r,speed));
+        impulse(r,reaction.set(speed).mul(-drag));
+    }
+
+    /** Both bodies receive the same impulse at the same world-space point. */
+    void collide(SkyChassis other,Vector3d point,Vector3d normal) {
+        Vector3d a=point.sub(center,new Vector3d()), b=point.sub(other.center,new Vector3d());
+        double v=approach(a,normal)-other.approach(b,normal);
+        if (v>=0) return;
+        double j=-(1+P.restitution)*v/(compliance(a,normal)+other.compliance(b,normal));
+        reaction.set(normal).mul(j);
+        impulse(a,reaction);
+        other.impulse(b,reaction.negate());
+    }
+
+    private void power(int throttle,int steer,double wet) {
+        double hill=Math.max(0,throttle*forward.y);
+        double limit=(throttle>=0 ? P.top : -P.reverse)/(1+hill*9);
+        boolean brake=throttle*groundSpeed< -0.12;
+        double a=throttle==0 ? -Math.clamp(groundSpeed*5,-0.94,0.94)
+                : brake ? throttle*5.4 : Math.clamp((limit-groundSpeed)*2,-2.85,2.85);
+        double available=P.power/(P.mass*Math.max(1,Math.abs(groundSpeed)));
+        if (a*groundSpeed>0) a=Math.clamp(a,-available,available);
+        powerDemand+=Math.clamp(a-powerDemand,-DT*12,DT*12);
+        double yaw=steer*0.54/(1+Math.abs(groundSpeed)*0.046);
+        for (int side=0;side<2;side++) {
+            double x=side==0 ? GAUGE : -GAUGE;
+            double target=groundSpeed-x*yaw+powerDemand/7;
+            // Free-running links can slip on ice or keep spinning off the ground.
+            if (throttle==0 && steer==0 && Math.abs(groundSpeed)<0.025) target=0;
+            if (wet>0) target+=(throttle*4-x*yaw-target)*wet;
+            belt[side]+=Math.clamp(target-belt[side],-DT*13,DT*13);
+            travel[side]+=belt[side]*DT;
+        }
+    }
+
+    private void contact(int side,int i,double[] floor,double[] grip,double wet) {
+        int id=side*9+i;
+        double x=side==0 ? GAUGE : -GAUGE;
+        double z=(i-4)*PITCH;
+        double base=origin.y+right.y*x+forward.y*(-z);
+        double level=floor[id];
+        // Transfer the raised guide's load to the end torsion bar, never add
+        // an eighth spring. The lever reaches the actual sloping belt contact.
+        if (i==1 || i==7) {
+            double reach=i==1 ? 50.6/16 : -50.6/16;
+            double guide=floor[id+(i==1?-1:1)]-0.40*up.y;
+            double extra=forward.y*(reach+z);
+            if (guide-extra>level) {
+                level=guide;
+                z=-reach;
+                base+=extra;
+            }
+        }
+        double extension=level-base;
+        double prior=lastFloor[id];
+        lastFloor[id]=level;
+        stroke[id]=Math.clamp(extension,-P.sag,P.bump);
+        double compression=P.sag+extension;
+        if (compression<=0 || up.y<=0 || Math.abs(right.y)>0.37) return;
+        arm.set(origin).sub(center).fma(x,right).fma(-z,forward).fma(stroke[id],up);
+        omega.cross(arm,speed).add(velocity);
+        double road=Double.isFinite(prior) ? Math.clamp((level-prior)/DT,-2,2) : 0;
+        double rate=road-speed.y;
+        double end=Math.max(0,extension-P.bump*0.60);
+        double elastic=P.k[i]*(compression+P.stop*end*end/P.bump);
+        double normal=Math.max(0,elastic+P.c[i]*rate*(rate<0 ? P.rebound : 1));
+        // Beyond the stroke limit, the rigid skid takes the rest of the impulse.
+        normal=Math.min(normal,P.mass*G*0.42);
+        if (normal==0) return;
+        load[id]=normal;
+        total+=normal;
+        double mu=grip==null ? P.grip : grip[id];
+        double longitudinal=speed.dot(forward);
+        double lateral=speed.dot(right);
+        double drag=Math.abs(turn)>0.01 ? 1.45 : 2.5;
+        double along=(belt[side]-longitudinal)*7/G;
+        double across=-Math.clamp(lateral*drag,-1.3,1.3)/G;
+        double scale=normal*Math.min(1,mu/Math.max(1e-9,Math.hypot(along,across)));
+        reaction.set(forward).mul(along*scale).fma(across*scale,right);
+        reaction.y=normal;
+        force.add(reaction);
+        torque.add(arm.cross(reaction,tmp));
+    }
+
+    private void tension(int start) {
+        for (int i=start+1;i<=start+6;i++) stroke[i]=Math.max(stroke[i],stroke[i-1]-0.215);
+        for (int i=start+5;i>=start;i--) stroke[i]=Math.max(stroke[i],stroke[i+1]-0.215);
+        for (int a=start;a<=start+4;a++) for (int b=a+2;b<=start+6;b++) {
+            for (int i=a+1;i<b;i++) {
+                double sag=0.012*(i-a)*(b-i);
+                double line=stroke[a]+(stroke[b]-stroke[a])*(i-a)/(b-a);
+                stroke[i]=Math.max(stroke[i],line-sag);
+            }
+        }
+    }
+
+    void advance(double[] floor,double[] grip,int throttle,int steer,double wet,double waterY,double trim,double heel) {
+        force.set(0,-P.mass*G,0);
+        torque.zero();
+        total=0;
+        Arrays.fill(load,0);
+        power(throttle,steer,wet);
+        for (int side=0;side<2;side++) {
+            for (int i=1;i<=7;i++) contact(side,i,floor,grip,wet);
+            tension(side*9+1);
+        }
+        grounded=total>0;
+        if (wet>0) {
+            double depth=waterY+P.com.y-center.y;
+            double lift=G+Math.clamp(36*depth,-G,38)-velocity.y*8;
+            force.y+=P.mass*wet*Math.max(0,lift);
+            double drive=throttle>0 ? 4 : throttle<0 ? -2.3 : 0;
+            double accel=(drive-groundSpeed)*(1.4+Math.max(0,Math.abs(groundSpeed)-4)*0.22);
+            force.fma(P.mass*wet*accel*(grounded?0.35:1),forward);
+            force.fma(-P.mass*wet*2.9*velocity.dot(right),right);
+            // Metacentric restoring moment and yaw drag exist only in water.
+            tmp.set((trim-angles.x)*17,(turn-steer*0.286)*3.1,
+                    (heel-Math.IEEEremainder(angles.z,Math.TAU))*17);
+            tmp.x-=omega.dot(right)*6.4;
+            tmp.z+=omega.dot(forward)*6.4;
+            tmp.x/=P.inverse.m00();
+            tmp.y/=P.inverse.m11();
+            tmp.z/=P.inverse.m22();
+            torque.fma(wet,rotation.transform(tmp));
+        }
+        center.fma(DT,velocity).fma(0.5*DT*DT/P.mass,force);
+        velocity.fma(DT/P.mass,force);
+        momentum.fma(DT,torque);
+        inverse(momentum,omega);
+        double spin=omega.length();
+        if (spin>1e-12) rotation.premul(change.rotationAxis(spin*DT,omega.x/spin,omega.y/spin,omega.z/spin)).normalize();
+        axes();
+    }
+}

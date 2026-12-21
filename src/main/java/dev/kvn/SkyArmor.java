@@ -138,13 +138,13 @@ public final class SkyArmor {
     }
 
     SkyArmor(SkyRanger sky, float partial, Vec3 position, Quaternionf orientation) {
-        this(position,orientation,sky.traverse(partial),sky.elevation(partial),
+        this(sky,partial,position,orientation,sky.traverse(partial),sky.elevation(partial),
                 (side,z) -> sky.beltLift(side,z,partial),
                 sky.hatchTime(1,partial),sky.hatchTime(2,partial),sky.hatchTime(3,partial),sky.radarAngle(partial),sky.recoil(partial));
     }
 
     SkyArmor(SkyRanger sky,float traverse,float elevation) {
-        this(sky.position(),sky.orientation(1),traverse,elevation,
+        this(sky,1,sky.position(),sky.orientation(1),traverse,elevation,
                 (side,z) -> sky.beltLift(side,z,1),
                 sky.hatchTime(1,1),sky.hatchTime(2,1),sky.hatchTime(3,1),sky.radarAngle(1),sky.recoil(1));
     }
@@ -173,6 +173,18 @@ public final class SkyArmor {
 
     SkyArmor(Vec3 position, Quaternionf orientation, float traverse, float elevation, Belt belt,
              float driver, float gunner, float commander, float radar, float stroke) {
+        this(null,1,position,orientation,traverse,elevation,belt,driver,gunner,commander,radar,stroke);
+    }
+
+    private SkyArmor(SkyRanger vehicle,float partial,Vec3 position, Quaternionf orientation,
+                     float traverse, float elevation, Belt belt, float driver, float gunner,
+                     float commander, float radar, float stroke) {
+        if (vehicle instanceof Pantsir truck) {
+            bounds=PantsirArmor.build(boxes,position,orientation,traverse,elevation,radar,stroke,
+                    truck.doorAngle(1,partial),truck.doorAngle(2,partial),truck.doorAngle(3,partial),
+                    truck.doorAngle(4,partial),truck,partial);
+            return;
+        }
         var body = new Frame(position, Vec3.ZERO, orientation);
         var tower = body.joint(TURRET_PIVOT,new Quaternionf().rotationY(traverse*Mth.DEG_TO_RAD));
         var scanner = tower.joint(SCANNER,new Quaternionf().rotationY(radar*Mth.DEG_TO_RAD));
@@ -248,6 +260,10 @@ public final class SkyArmor {
     public Access access(Vec3 from, Vec3 to, double reach) {
         Hit hit = pick(from,to);
         if (hit == null) return null;
+        if (hit.box.index>=PantsirArmor.BASE) {
+            if (from.distanceToSqr(hit.point)>reach*reach) return null;
+            return PantsirArmor.access(hit);
+        }
         int lid = hatchRole(hit.box.index);
         if (hit.box.part == BODY || hit.box.part == TURRET) {
             for (var seat : seats) {
@@ -294,7 +310,8 @@ public final class SkyArmor {
     }
 
     private static boolean onTower(OrientedBox b) {
-        return b.part==BARREL || b.part==TURRET || b.part==CAMERA || b.part==HATCH && b.index!=24;
+        return b.part==BARREL || b.part==TURRET || b.part==CAMERA
+                || b.part==HATCH && b.index!=24 && b.index<PantsirArmor.BASE;
     }
 
     AABB towerBounds() {

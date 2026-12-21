@@ -15,22 +15,30 @@ import static dev.kvn.SkyBurst.Kind.*;
 final class SkyAudio {
     static void play(Minecraft mc,SkyBurst burst,double distance) {
         float[] cue = new float[4];
-        NativeClient.cue(distance, burst.kind() == SHOT, burst.kind() == AIRBURST, cue);
+        boolean salvo=burst.kind()==SALVO, launch=burst.kind()==LAUNCH, explosion=burst.kind()==MISSILE_BLAST;
+        if (salvo && (burst.round()&3)!=0) return;
+        boolean shot=burst.kind()==SHOT || salvo || launch;
+        NativeClient.cue(distance, shot, burst.kind()==AIRBURST || explosion, cue);
         if (cue[2] == 0) return;
         int delay = (int) cue[0];
         float far = cue[1];
         var p=burst.point();
         var random=RandomSource.create(0x9e3779b97f4a7c15L*burst.round()+burst.kind().ordinal());
-        boolean shot=burst.kind()==SHOT;
+        if (launch) {
+            sound(mc,p,PANTSIR_LAUNCH.get(),SoundSource.PLAYERS,cue[2],delay,random);
+            return;
+        }
         if (cue[3]>0.015f) {
             sound(mc,p,(burst.kind()==METAL?SKY_METAL:SKY_STRIKE).get(),
                     SoundSource.BLOCKS,cue[3],delay,random);
             delay++;
         }
         var source=shot ? SoundSource.PLAYERS : SoundSource.BLOCKS;
-        if (far<0.999f) sound(mc,p,(shot?SKY_GUN:SKY_BLAST).get(),source,
+        var nearSample=salvo ? PANTSIR_GUN : explosion ? PANTSIR_BLAST : shot ? SKY_GUN : SKY_BLAST;
+        var farSample=salvo ? PANTSIR_GUN_FAR : explosion ? PANTSIR_BLAST_FAR : shot ? SKY_GUN_FAR : SKY_BLAST_FAR;
+        if (far<0.999f) sound(mc,p,nearSample.get(),source,
                 cue[2]*(float)Math.sqrt(1-far),delay,random);
-        if (far>0.001f) sound(mc,p,(shot?SKY_GUN_FAR:SKY_BLAST_FAR).get(),source,
+        if (far>0.001f) sound(mc,p,farSample.get(),source,
                 cue[2]*(float)Math.sqrt(far),delay,random);
     }
 

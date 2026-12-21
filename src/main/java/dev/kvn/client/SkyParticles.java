@@ -88,6 +88,8 @@ public final class SkyParticles {
     }
 
     @SubscribeEvent public static void register(RegisterParticleProvidersEvent event) {
+        event.registerSpriteSet(PANTSIR_SMOKE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
+                new PantsirSmoke(level,x,y,z,dx,dy,dz,frames));
         event.registerSpriteSet(SKY_HIT.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new SkyBlast(level,x,y,z,frames,GAS));
         event.registerSpriteSet(SKY_KINDLE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
@@ -101,6 +103,7 @@ public final class SkyParticles {
 
     static void clear() {
         FireFront.clear();
+        FireAudio.clear();
         tracers.clear();
         powder.clear();
         SkyBlast.clear();
@@ -195,9 +198,16 @@ public final class SkyParticles {
             var drift=sky.barrelDirection(1).scale(0.035*tail)
                     .add(0,0.075+0.025*tail,0).offsetRandom(rand,0.017f);
             roadBudget--;
-            var smoke=emit(SKY_PUFF,sky.muzzle(1),drift,0.18f+0.13f*tail,26+rand.nextInt(7),
+            if (sky instanceof dev.kvn.Pantsir truck) {
+                for (int i=0;i<4;i++) PantsirSmoke.emit(truck.muzzleAt(i,1),drift.offsetRandom(rand,0.02f),
+                        0.23f,22,0xc0bdb7,0.27f*tail);
+            }
+            var smoke=sky instanceof dev.kvn.Pantsir ? null : emit(SKY_PUFF,sky.muzzle(1),drift,0.18f+0.13f*tail,26+rand.nextInt(7),
                     0xc0bdb7,0.11f+0.25f*tail);
-            if (smoke!=null) smoke.barrel=sky;
+            if (smoke!=null) {
+                smoke.barrel=sky;
+                smoke.barrelSmoke=true;
+            }
         }
         float speed=0;
         for (int side=0;side<2;side++) {
@@ -213,10 +223,13 @@ public final class SkyParticles {
             speed=Math.max(speed,rate);
             if (rate<0.08 && rand.nextFloat()>rate*12.5) continue;
             int sign=travel>0 ? 1 : -1;
-            float x=(side==0 ? 1 : -1)*(21.8f/16+rand.nextFloat()*0.24f-0.12f);
+            boolean wheels=sky instanceof dev.kvn.Pantsir;
+            float x=(side==0 ? 1 : -1)*((wheels ? -17.6f : 21.8f)/16+rand.nextFloat()*0.24f-0.12f);
+            int contact=sign>0 ? (wheels ? 4 : 7) : 1;
+            float z=wheels ? (float)dev.kvn.Pantsir.axleZ(contact) : sign*37.2f/16;
             var rot=sky.orientation(1);
             var at=sky.position().add(new Vec3(rot.transform(new org.joml.Vector3f(
-                    x,sky.wheelHeight(side,sign>0 ? 7 : 1,1)/16,sign*37.2f/16))));
+                    x,sky.wheelHeight(side,contact,1)/16,z))));
             var ray=mc.level.clip(new ClipContext(at.add(0,0.44,0),at.add(0,-0.38,0),
                     ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,sky));
             if (ray.getType()==HitResult.Type.MISS) continue;
@@ -273,7 +286,7 @@ public final class SkyParticles {
         // The two vertical grilles in the V5.3 rear modules span x=14.35..26.15,
         // y=17.64..26.38. Keep the first frames attached to the moving mesh.
         if (speed<0.01f) return;
-        for (int side=-1;side<=1;side+=2) {
+        for (int side=sky instanceof dev.kvn.Pantsir ? 1 : -1;side<=1;side+=2) {
             if (roadBudget<=0) break;
             float x=side*(20.25f+rand.nextFloat()*5-2.5f);
             var outlet=sky.exhaust(x,0,1);
@@ -311,6 +324,14 @@ public final class SkyParticles {
         return Math.max(0,1-f2*f2);
     }
 
+    // Sample once at emission. Crossing a block or a chunk seam cannot turn
+    // an already visible puff black. Residual smoke has no secondary flash.
+    static int powderLight(int ambient, float ticks, boolean flash) {
+        int base=Math.max(9,LightTexture.block(ambient));
+        float tail=flash ? 1-(float)Mth.smoothstep(Mth.clamp(ticks/20f,0,1)) : 0;
+        return LightTexture.pack(Math.round(base+(15-base)*tail),LightTexture.sky(ambient));
+    }
+
     public static void play(SkyBurst burst) {
         var mc = Minecraft.getInstance();
         if (mc.level==null) return;
@@ -331,11 +352,33 @@ public final class SkyParticles {
         // flight paths, muzzle flashes or impact cues to make room for debris.
         budget(mc.level);
         var rand = mc.level.random;
-        if (burst.kind()==SHOT) {
+        if (burst.kind()==LAUNCH) {
+            emit(SKY_GLOW,p,n.scale(0.12),1.1f,4,0xffb442,0.91f);
+            for (int i=0;i<18 && detailBudget>0;i+=step) {
+                detailBudget--;
+                var v=n.scale(0.09+rand.nextDouble()*0.37).offsetRandom(rand,0.36f);
+                PantsirSmoke.emit(p.offsetRandom(rand,0.15f),v,0.82f+rand.nextFloat()*0.45f,
+                        42,i%3==0 ? 0x898681 : 0xd4cdc2,0.59f);
+            }
+            return;
+        }
+        if (burst.kind()==MISSILE_BLAST) {
+            PantsirMissileRenderer.finish(-(int)burst.round(),p);
+            var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
+            if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,MISSILE_BLAST,step,2.35f);
+            emit(SKY_GLOW,p,Vec3.ZERO,3.5f,4,0xffb040,1);
+            for (int i=0;i<28 && detailBudget>0;i+=step) {
+                detailBudget--;
+                var speed=Vec3.ZERO.offsetRandom(rand,1.6f).add(0,0.28,0);
+                emit(SKY_TRACER,p,speed,0.065f,7+rand.nextInt(7),0xffbd54,0.9f);
+            }
+            return;
+        }
+        if (burst.kind()==SHOT || burst.kind()==SALVO) {
             SkyRanger vehicle=mc.level.getEntity(burst.vehicleId()) instanceof SkyRanger s ? s : null;
-            if (vehicle!=null) {
+            if (vehicle!=null && (burst.kind()==SHOT || (burst.round()&3)==0)) {
                 vehicle.beginRecoil(mc.getTimer().getGameTimeDeltaPartialTick(false));
-                SkyCases.eject(vehicle,burst.round());
+                if (burst.kind()==SHOT) SkyCases.eject(vehicle,burst.round());
             }
             boolean optic = crew && SkyOptics.active() && vehicle!=null && vehicle.seat(mc.player)==SkyRanger.GUNNER;
             var tracer = emit(SKY_TRACER,p,Vec3.ZERO,0.105f,SkyBallistics.LIFETIME,0xffffff,1);
@@ -353,6 +396,15 @@ public final class SkyParticles {
                     optic ? 0.14f : distant ? 0.84f : 1);
             if (flash!=null) flash.distantMuzzle=distant;
             if (detailBudget<=0) return;
+            if (burst.kind()==SALVO) {
+                int count=step==1 && !optic ? 3 : 1;
+                for (int i=0;i<count && detailBudget>0;i++) {
+                    detailBudget--;
+                    var v=n.scale(0.14+0.3*rand.nextDouble()).add(0,0.06,0).offsetRandom(rand,0.19f);
+                    PantsirSmoke.emit(p,v,0.53f+rand.nextFloat()*0.32f,16,0xccc7bd,optic ? 0.25f : 0.46f);
+                }
+                return;
+            }
             if (step==1 && !optic) emit(SKY_FRAGMENTS,p.add(n.scale(0.52)),n.scale(0.19),0.54f,2,0xfff5cc,0.7f);
             boolean linger=needsPowder(burst.vehicleId(),step==1 ? 10 : 16);
             int count=step==1 && !optic ? 2 : 1;
@@ -527,7 +579,8 @@ public final class SkyParticles {
         private SkyRanger emitter,barrel;
         private float ventX;
         private int source;
-        private boolean stopped,muzzleGas,distantMuzzle,foam,lingering;
+        private boolean stopped,muzzleGas,barrelSmoke,distantMuzzle,foam,lingering;
+        private int powderAmbient=-1;
         private SkyEffectView.Sightline sightline;
 
         Sprite(ClientLevel level,double x,double y,double z,double dx,double dy,double dz,
@@ -633,11 +686,10 @@ public final class SkyParticles {
 
         @Override public int getLightColor(float partial) {
             if (lit) return LightTexture.FULL_BRIGHT;
-            int ambient=distantMuzzle && !level.hasChunkAt(BlockPos.containing(x,y,z))
-                    ? LightTexture.pack(0,15) : super.getLightColor(partial);
-            if (!muzzleGas) return ambient;
-            int flash=Mth.clamp((int)(16-(age+partial)*0.71f),0,15);
-            return LightTexture.pack(Math.max(LightTexture.block(ambient),flash),LightTexture.sky(ambient));
+            if (!muzzleGas && !barrelSmoke) return super.getLightColor(partial);
+            if (powderAmbient<0) powderAmbient=level.hasChunkAt(BlockPos.containing(x,y,z))
+                    ? super.getLightColor(partial) : LightTexture.pack(0,15);
+            return powderLight(powderAmbient,age+partial,muzzleGas);
         }
 
         @Override public ParticleRenderType getRenderType() {

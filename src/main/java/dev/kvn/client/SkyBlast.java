@@ -20,7 +20,7 @@ import java.util.ArrayDeque;
 /** One expanding 3D cloud. SnAssets textures supply density inside each
  * cross-section. Heat and soot share the same back-to-front depth slices. */
 final class SkyBlast extends TextureSheetParticle {
-    private static final int FIRE_TICKS=8, SMOKE_TICKS=100, SMOKE_VARIATION=16, OVERLAP_FADE=14;
+    private static final int FIRE_TICKS=8, SMOKE_TICKS=150, SMOKE_VARIATION=20, OVERLAP_FADE=16;
     private static final ArrayDeque<SkyBlast> active=new ArrayDeque<>();
     private final SpriteSet textures;
     private final ParticleRenderType sheet;
@@ -43,7 +43,8 @@ final class SkyBlast extends TextureSheetParticle {
     static void clear() { active.clear(); }
 
     void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail,float scale) {
-        boolean air=material==SkyBurst.Kind.AIRBURST;
+        boolean missile=material==SkyBurst.Kind.MISSILE_BLAST;
+        boolean air=material==SkyBurst.Kind.AIRBURST || missile;
         SkyDust.emit(level,center,normal,material,textures,sheet);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
@@ -60,6 +61,7 @@ final class SkyBlast extends TextureSheetParticle {
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L);
         radius=(air ? 1.34f : 1.04f)*scale;
         int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
+        if (missile) arms+=detail==1 ? 6 : 2;
         layers=detail==1 ? 15 : detail==2 ? 10 : 5;
         cells=new Cell[2+arms*3];
         cellCount=cells.length;
@@ -76,10 +78,16 @@ final class SkyBlast extends TextureSheetParticle {
             double dot=dir.dot(normal);
             if (!air && dot<0.12) dir=dir.add(normal.scale(0.18-1.6*dot)).normalize();
             var branch=dir.scale(0.68+0.74*rng.nextDouble());
+            if (missile) branch=branch.multiply(1,1.22,1).add(0,0.20,0);
             int j=2+i*3;
             cells[j]=new Cell(branch.scale(0.62),0.45f+rng.nextFloat()*0.26f,false,rng);
             cells[j+1]=new Cell(branch.scale(0.43+rng.nextDouble()*0.37),0.33f+rng.nextFloat()*0.20f,true,rng);
             cells[j+2]=new Cell(branch,0.20f+rng.nextFloat()*0.21f,false,rng);
+            if (missile) {
+                cells[j].soot=true;
+                cells[j+2].soot=true;
+                cells[j+1].ember=true;
+            }
         }
     }
 
@@ -105,12 +113,13 @@ final class SkyBlast extends TextureSheetParticle {
     }
     @Override public ParticleRenderType getRenderType() { return sheet; }
     @Override public AABB getRenderBoundingBox(float partial) {
-        return SkyEffectView.bounds(center, 6);
+        return SkyEffectView.bounds(center, 8);
     }
 
     static final class Cell {
         final Vec3 direction;
         final boolean fire;
+        boolean soot,ember;
         final int texture;
         final float size,phase,life,spin;
         float x,y,z,depth,r,opacity,ax,ay,az,bx,by,bz;
@@ -144,20 +153,23 @@ final class SkyBlast extends TextureSheetParticle {
             if (fire) {
                 r=size*(0.71f+0.38f*expansion)*(1-0.76f*f*f);
                 color=Mth.lerpInt(f,255,222)<<16 | Mth.lerpInt(f,255,112)<<8 | Mth.lerpInt(f,232,38);
+                if (ember) color=0xff0000 | Mth.lerpInt(f,210,58)<<8 | Mth.lerpInt(f,92,12);
                 opacity=(1-f*f)*0.97f;
                 light=LightTexture.FULL_BRIGHT;
             } else {
-                r=size*(0.54f+0.42f*expansion+0.57f*f);
+                r=size*(0.59f+0.48f*expansion+0.72f*f);
                 float heat=Math.max(0,1-t/6.5f);
                 int grey=(int)(37+sin*10+direction.y*12+f*29);
+                if (soot) grey=Math.max(10,grey-19);
                 color=(grey+(int)(heat*84))<<16 | (grey+(int)(heat*9))<<8 | grey;
-                opacity=(0.64f-0.40f*heat)*(1-f*f)*(1-0.40f*f);
+                opacity=(0.74f-0.50f*heat)*(1-f*f)*(1-0.32f*f);
+                if (soot) opacity*=1.14f;
                 light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(heat*15)),LightTexture.sky(ambient));
             }
         }
     }
 
-    private static float rise(float t) { return 0.028f*t; }
+    private static float rise(float t) { return 0.028f*t/(1+0.002f*t); }
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         if (cells==null || !isAlive()) return;
@@ -186,6 +198,7 @@ final class SkyBlast extends TextureSheetParticle {
         int ambient=level.hasChunkAt(BlockPos.containing(center)) ? super.getLightColor(partial) : LightTexture.pack(0,15);
         for (int i=0;i<cellCount;i++) cells[i].advance(t,expansion,look,right,up,ambient);
         int slices=age<FIRE_TICKS ? layers : layers*2/3;
+        if (age>80) slices=Math.min(slices,5);
         float spacing=(1.35f+2.65f*expansion)/slices;
         float density=Math.min(1.6f,spacing*5.2f)*Mth.clamp((lifetime-t)/OVERLAP_FADE,0,1);
         // Follow the projection of the rising cloud, including when looking

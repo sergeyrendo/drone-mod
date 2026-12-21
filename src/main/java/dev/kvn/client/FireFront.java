@@ -19,18 +19,22 @@ import net.minecraft.world.phys.Vec3;
 import ru.player.firesystem.api.client.FireClientHooks;
 import ru.player.firesystem.client.particle.AttachedFlameParticle;
 
-/** One persistent particle per burning face. All tongues share the particle atlas
- * and the existing translucent pass. Only nearby faces need a second plane. */
+/** One persistent volume per burning face. Sample the same temperature field
+ * along its most visible axis. Distant fires use the compact silhouette. */
 public final class FireFront extends TextureSheetParticle {
     private static final ResourceLocation FRONT = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/front");
+    private static final ResourceLocation VOLUME = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/volume");
     private static final Long2ObjectOpenHashMap<FireFront> LIVE = new Long2ObjectOpenHashMap<>(256);
-    private static TextureAtlasSprite atlas;
+    private static TextureAtlasSprite atlas, volume;
     private final long id;
     private final int phase;
     private final float scale;
     private final AABB bounds;
     private Vec3 direction, wind;
-    private float size, intensity, breadth, second;
+    private float size, intensity, breadth;
+    private int layers;
+    private final float[] axes=new float[9];
+    private boolean wallX,wallZ;
     private int stale;
 
     static void stitch(TextureAtlas sheet) {
@@ -38,6 +42,8 @@ public final class FireFront extends TextureSheetParticle {
         LIVE.clear();
         var sprite=sheet.getSprite(FRONT);
         atlas=FRONT.equals(sprite.contents().name()) ? sprite : null;
+        var voxels=sheet.getSprite(VOLUME);
+        volume=VOLUME.equals(voxels.contents().name()) ? voxels : null;
     }
 
     static void clear() {
@@ -69,7 +75,9 @@ public final class FireFront extends TextureSheetParticle {
         f.size=f.age==0 ? target : Mth.lerp(0.32f,f.size,target);
         f.intensity=Mth.lerp(0.45f,f.intensity,Math.min(1,heat*1.14f));
         f.breadth=(footprint.y>0 ? 0.82f : 1f) + blaze*0.19f;
-        f.second=Mth.lerp(0.36f,f.second,planes>1 ? 1 : 0);
+        f.layers=planes;
+        f.wallX=footprint.y>0 && footprint.x<0.1;
+        f.wallZ=footprint.y>0 && footprint.z<0.1;
     }
 
     private FireFront(ClientLevel level,long id,Vec3 base) {
@@ -110,6 +118,30 @@ public final class FireFront extends TextureSheetParticle {
         float dx=(float)(direction.x+wind.x*0.57)+0.073f*Mth.sin(wave*0.72f);
         float dy=(float)direction.y;
         float dz=(float)(direction.z+wind.z*0.57)+0.061f*Mth.cos(wave*0.81f);
+        if (wallX || wallZ) py-=0.27f;
+        boolean thermal=hooks.thermalFlame();
+        if (thermal) hooks.thermalColour(this,intensity);
+        float red=thermal ? rCol : 1;
+        float green=thermal ? gCol : 0.59f+0.41f*intensity;
+        float blue=thermal ? bCol : 0.33f+0.67f*intensity;
+        float animation=time*(0.78f+0.032f*(phase&7))+phase;
+        if (volume!=null && layers>=2) {
+            float wx=wallX ? w*0.64f : w, wz=wallZ ? w*0.64f : w;
+            float vx=dx*h, vy=dy*h, vz=dz*h;
+            if (wallX) px+=Math.signum((float)direction.x)*wx*0.20f;
+            if (wallZ) pz+=Math.signum((float)direction.z)*wz*0.20f;
+            axes[0]=wx; axes[1]=0; axes[2]=0;
+            axes[3]=vx; axes[4]=vy; axes[5]=vz;
+            axes[6]=0; axes[7]=0; axes[8]=wz;
+            // Under a low ceiling rotate the entire column out of the wall.
+            if (dy<0.60f) {
+                float k=Mth.invSqrt(dx*dx+dz*dz+0.0001f);
+                axes[0]=dz*k*wx; axes[2]=-dx*k*wx;
+                axes[6]=-dx*k*dy*wz; axes[7]=(dx*dx+dz*dz)*k*wz; axes[8]=-dz*k*dy*wz;
+            }
+            volume(out,(int)animation%24,px+vx*0.5f,py+vy*0.5f,pz+vz*0.5f,red,green,blue,opacity);
+            return;
+        }
         // The foot never slides with the camera. The long edge follows the
         // draft from AFS, including sideways flames under a ceiling.
         float rx=dy*pz-dz*py, ry=dz*px-dx*pz, rz=dx*py-dy*px;
@@ -128,24 +160,47 @@ public final class FireFront extends TextureSheetParticle {
                 rx*=k; ry=0; rz*=k;
             }
         }
-        boolean thermal=hooks.thermalFlame();
-        if (thermal) hooks.thermalColour(this,intensity);
-        float red=thermal ? rCol : 1;
-        float green=thermal ? gCol : 0.59f+0.41f*intensity;
-        float blue=thermal ? bCol : 0.33f+0.67f*intensity;
-        int frame=((int)(time*(0.84f+0.037f*(phase&7)))+phase)&31;
+        int frame=(int)animation&31;
         quad(out,frame,px,py-0.045f,pz,dx*h,dy*h,dz*h,rx*w,ry*w,rz*w,red,green,blue,opacity);
-        if (second*opacity<0.055f) return;
-        float sign=(phase&1)==0 ? 1 : -1;
-        float offset=sign*0.18f;
-        float h2=h*(1.06f+0.12f*Mth.cos(wave*0.89f));
-        // Tilt the narrow fork across the first one, with independent phase and motion.
-        float sx=0.58f*rx+sign*0.80f*(dy*rz-dz*ry);
-        float sy=0.58f*ry+sign*0.80f*(dz*rx-dx*rz);
-        float sz=0.58f*rz+sign*0.80f*(dx*ry-dy*rx);
-        quad(out,32+((frame+13+(phase&7))&31),px+offset*rx,py-0.025f,pz+offset*rz,
-                (dx-0.1f*rz*sign)*h2,dy*h2,(dz+0.1f*rx*sign)*h2,
-                sx*w,sy*w,sz*w,red,green,blue,second*opacity*0.94f);
+    }
+
+    private void volume(VertexConsumer out,int frame,float x,float y,float z,
+                        float red,float green,float blue,float alpha) {
+        float best=-1, facing=0;
+        int axis=0;
+        for (int a=0;a<3;a++) {
+            int u=(a+1)%3*3,v=(a+2)%3*3;
+            float nx=axes[u+1]*axes[v+2]-axes[u+2]*axes[v+1];
+            float ny=axes[u+2]*axes[v]-axes[u]*axes[v+2];
+            float nz=axes[u]*axes[v+1]-axes[u+1]*axes[v];
+            float dot=-(x*nx+y*ny+z*nz);
+            float score=dot*dot/(nx*nx+ny*ny+nz*nz+1e-8f);
+            if (score>best) { axis=a; best=score; facing=dot; }
+        }
+        int u=(axis+1)%3*3,v=(axis+2)%3*3,a=axis*3;
+        float ux=axes[u]*0.5f,uy=axes[u+1]*0.5f,uz=axes[u+2]*0.5f;
+        float vx=axes[v]*0.5f,vy=axes[v+1]*0.5f,vz=axes[v+2]*0.5f;
+        float v0=volume.getV((frame+0.021f)/24), v1=volume.getV((frame+0.979f)/24);
+        int step=8/layers;
+        for (int i=0;i<layers;i++) {
+            int index=facing>0 ? i : layers-1-i;
+            int slice=index*step+(index<layers/2 ? step/2 : (step-1)/2);
+            float f=(slice+0.5f)/8-0.5f;
+            float cx=x+axes[a]*f,cy=y+axes[a+1]*f,cz=z+axes[a+2]*f;
+            float tile=axis*8+slice;
+            float u0=volume.getU((tile+0.021f)/24),u1=volume.getU((tile+0.979f)/24);
+            if (facing<0) {
+                vertex(out,cx-ux-vx,cy-uy-vy,cz-uz-vz,u0,v1,red,green,blue,alpha);
+                vertex(out,cx-ux+vx,cy-uy+vy,cz-uz+vz,u0,v0,red,green,blue,alpha);
+                vertex(out,cx+ux+vx,cy+uy+vy,cz+uz+vz,u1,v0,red,green,blue,alpha);
+                vertex(out,cx+ux-vx,cy+uy-vy,cz+uz-vz,u1,v1,red,green,blue,alpha);
+            } else {
+                vertex(out,cx-ux-vx,cy-uy-vy,cz-uz-vz,u0,v1,red,green,blue,alpha);
+                vertex(out,cx+ux-vx,cy+uy-vy,cz+uz-vz,u1,v1,red,green,blue,alpha);
+                vertex(out,cx+ux+vx,cy+uy+vy,cz+uz+vz,u1,v0,red,green,blue,alpha);
+                vertex(out,cx-ux+vx,cy-uy+vy,cz-uz+vz,u0,v0,red,green,blue,alpha);
+            }
+        }
     }
 
     private void quad(VertexConsumer out,int frame,float x,float y,float z,float dx,float dy,float dz,

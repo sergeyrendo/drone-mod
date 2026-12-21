@@ -3,6 +3,7 @@ package dev.kvn.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import dev.kvn.Pantsir;
 import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
@@ -52,35 +53,56 @@ final class SkyCrew {
     }
 
     static void render(SkyRanger sky,float partial,PoseStack pose,MultiBufferSource buffers,int light) {
+        render(sky,partial,pose,buffers,light,null);
+    }
+
+    static void render(SkyRanger sky,float partial,PoseStack pose,MultiBufferSource buffers,int light,
+                       PantsirModel.Controls controls) {
         for (var rider:sky.getPassengers()) {
             if (!(rider instanceof AbstractClientPlayer player) || rider.isInvisible() || rider.isSpectator()) continue;
             int role=sky.seat(player);
-            if (role<1 || sky.hatchTime(role,partial)==0 && !SkyRangerClient.inside(sky)) continue;
+            if (role<1) continue;
+            if (!SkyRangerClient.inside(sky)) {
+                if (sky instanceof Pantsir truck) {
+                    if (role!=SkyRanger.DRIVER && truck.doorAngle(2,partial)==0 && truck.doorAngle(3,partial)==0)
+                        continue;
+                } else if (sky.hatchTime(role,partial)==0) continue;
+            }
             pose.pushPose();
-            if (role!=SkyRanger.DRIVER) {
+            if (role!=SkyRanger.DRIVER && sky instanceof Pantsir) {
+                // The two console seats face the rear, fixed to the chassis.
+                Vec3 seat=Pantsir.seatPoint(role);
+                pose.translate(seat.x,0,seat.z);
+                pose.mulPose(Axis.YP.rotationDegrees(180));
+                pose.translate(-seat.x,0,-seat.z);
+            } else if (role!=SkyRanger.DRIVER) {
                 pose.translate(0,0,18.32);
                 pose.mulPose(Axis.YP.rotationDegrees(sky.traverse(partial)));
                 pose.translate(0,0,-18.32);
             }
-            new SkyCrew(player,pose,buffers,light).sit(sky,role,partial);
+            new SkyCrew(player,pose,buffers,light).sit(sky,role,partial,controls);
             pose.popPose();
         }
     }
 
-    private void sit(SkyRanger sky,int role,float partial) {
+    private void sit(SkyRanger sky,int role,float partial,PantsirModel.Controls controls) {
         var cabin=sky.cabin();
         boolean driver=role==SkyRanger.DRIVER;
-        double x=driver ? 8.55 : role==SkyRanger.GUNNER ? -11.72 : 11.72;
-        double t=cabin.seated(role,partial), rise=(1-t)*3.8;
-        double hip=(driver ? 15 : 29.65)+rise;
-        double z=(driver ? -21.05 : 20.45)-(1-t)*0.8;
+        var seat=sky instanceof Pantsir ? Pantsir.seatPoint(role)
+                : driver ? new Vec3(8.55,15,-21.05) : new Vec3(role==SkyRanger.GUNNER ? -11.72 : 11.72,29.65,20.45);
+        double t=cabin.seated(role,partial), rise=(1-t)*(sky instanceof Pantsir ? 0.75 : 3.8);
+        double x=seat.x, hip=seat.y+rise, z=seat.z-(1-t)*0.8;
         boolean inside=Minecraft.getInstance().player==player && SkyRangerClient.inside(sky);
-        double shoulder=hip+(inside ? 6.41 : 6.95);
-        double lean=driver ? cabin.yoke(partial)*0.014 : 0;
-        var neck=new Vec3(x+lean,hip+(inside ? 7.1 : 8.24),z+(inside ? 0.8 : -0.28));
+        double reach=driver && controls!=null ? controls.reach()*t : 0;
+        double pull=driver && controls!=null ? controls.pulling()*t : 0;
+        double forward=0.42*reach+1.08*pull;
+        double drop=0.19*reach+0.96*pull;
+        double shoulder=hip+(inside ? 6.41 : 6.95)-drop;
+        double lean=(driver ? cabin.yoke(partial)*0.014 : 0)+0.76*reach+2.94*pull;
+        var neck=new Vec3(x+lean,hip+(inside ? 7.1 : 8.24)-drop,z+(inside ? 0.8 : -0.28)-forward);
         segment(BODY,neck,new Vec3(x,hip,z),0.67f,12);
         if (!inside) {
-            float heading=sky.heading(partial)-(driver ? 0 : sky.traverse(partial));
+            float heading=sky.seatHeading(role,partial);
             float yaw=Mth.wrapDegrees(player.getViewYRot(partial)-heading);
             pose.pushPose();
             pose.translate(neck.x,neck.y,neck.z);
@@ -99,6 +121,22 @@ final class SkyCrew {
         boolean slim=player.getSkin().model()==PlayerSkin.Model.SLIM;
         for (int i=0;i<2;i++) {
             int side=i==0 ? -1 : 1;
+            if (sky instanceof Pantsir truck) {
+                var target=driver ? PantsirModel.hand(truck,side,partial,controls)
+                        : new Vec3(x+side*2.7,35.55,z-8.35);
+                var hand=new Vec3(x+side*3,hip+3,z-2).lerp(target,t);
+                double turn=i==1 ? reach : 0;
+                var wrist=hand.add(-0.8*turn,0.3+0.22*turn,1.12-0.62*turn);
+                var start=new Vec3(x+side*3.56+lean,shoulder,z-0.4-forward);
+                var elbow=joint(start,wrist,new Vec3(side*0.35,-1,0.4),4.75);
+                limb(ARMS[i],slim ? 3 : 4,start,elbow,wrist,hand);
+                var foot=driver ? PantsirModel.foot(truck,i==1,partial)
+                        : new Vec3(x+side*1.98,28.4,z-7.2);
+                foot=foot.add(0,rise*0.86,(1-t)*2.1);
+                var leg=new Vec3(x+side*1.38,hip,z);
+                limb(LEGS[i],4,leg,joint(leg,foot,new Vec3(0,1,-0.75),5.5),null,foot);
+                continue;
+            }
             // Keep the palm flat against the near face of each grip. The
             // forearm bends at the wrist instead of cutting through its cap.
             var pivot=SkyRangerModel.gripPivot(role,i);

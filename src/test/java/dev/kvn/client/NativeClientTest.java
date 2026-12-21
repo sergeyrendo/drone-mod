@@ -54,10 +54,24 @@ public final class NativeClientTest {
                 last = fade;
             }
         }
-        assert FireDetail.tongues(7, 0) == 2;
-        assert FireDetail.tongues(7, 32*32) == 1;
-        assert FireDetail.tongues(7, 24*24-1) == 2;
-        assert FireDetail.tongues(7, 24*24) == 1;
+        assert FireDetail.layers(0,7)==8 && FireDetail.layers(0,0)==1;
+        assert FireDetail.layers(16*16,7)==4 && FireDetail.layers(32*32,7)==2;
+        assert FireDetail.layers(48*48,7)==1;
+        assert FireDetail.soundGain(0)==0 && FireDetail.soundGain(1)<FireDetail.soundGain(8);
+        assert FireDetail.soundGain(3000)<1;
+        try(var stream=NativeClientTest.class.getResourceAsStream("/assets/kvn/textures/particle/burn/volume.png")) {
+            var volume=javax.imageio.ImageIO.read(stream);
+            assert volume.getWidth()==576 && volume.getHeight()==576;
+            for(int y=0;y<576;y+=24) for(int x=0;x<576;x+=192) {
+                int layers=0;
+                for(int k=0;k<8;k++) {
+                    int sum=0;
+                    for(int i=0;i<576;i++) sum+=volume.getRGB(x+k*24+i%24,y+i/24)>>>24;
+                    if(sum>500) layers++;
+                }
+                assert layers>=4 : "Flat fire volume";
+            }
+        }
         assert FireDetail.flameHeight(4, 1) == 2.75f;
         assert FireDetail.flameHeight(1, 0.2f) < FireDetail.flameHeight(1, 1);
         assert FireDetail.keepShadowGrid(-8, 0, 8);
@@ -90,8 +104,6 @@ public final class NativeClientTest {
                 assert white>5 && orange>15 && clear>240 : "Flame palette "+frame+" "+white+" "+orange+" "+clear;
             }
         }
-        assert FireDetail.tongues(7, 80*80) == 1;
-        assert FireDetail.tongues(1, 0) == 1;
         assert FireDetail.budget(ParticleStatus.ALL, 240) == 240;
         assert FireDetail.budget(ParticleStatus.DECREASED, 240) == 120;
         assert FireDetail.budget(ParticleStatus.MINIMAL, 240) == 60;
@@ -125,7 +137,7 @@ public final class NativeClientTest {
     }
 
     private static void dustAndPowder() {
-        assert SkyDust.DURATION==20*10;
+        assert SkyDust.DURATION==20*18;
         assert SkyDust.tint(Kind.STONE)>SkyDust.tint(Kind.SOIL);
         assert SkyDust.tint(Kind.SOIL)>SkyDust.tint(Kind.WOOD);
         assert SkyDust.tint(Kind.WOOD)>SkyDust.tint(Kind.METAL);
@@ -136,12 +148,21 @@ public final class NativeClientTest {
         assert !SkyDust.sameSurface(Vec3.ZERO,normal,normal.reverse());
         assert SkyDust.detail(1024,ParticleStatus.ALL)==2;
         assert SkyDust.detail(1,ParticleStatus.MINIMAL)==2;
-        assert SkyDust.detail(1,ParticleStatus.ALL)==6;
+        assert SkyDust.detail(1,ParticleStatus.ALL)==8;
+        assert SkyDust.density(100)>0.50f;
+        int prior=15;
+        for (int t=0;t<110;t++) {
+            int light=SkyParticles.powderLight(0,t,true)>>4 & 15;
+            assert light<=prior && light>=9;
+            prior=light;
+        }
+        assert SkyParticles.powderLight(0,0,false)==SkyParticles.powderLight(0,40,true);
+        assert SkyParticles.powderLight(0xf000f0,50,true)==0xf000f0;
         float previous=1;
         for (int remaining=SkyDust.DURATION;remaining>=0;remaining--) {
             float alpha=SkyDust.density(remaining);
             assert alpha<=previous;
-            if (remaining>=10) assert alpha>0.1f;
+            if (remaining>=24) assert alpha>0.1f;
             previous=alpha;
         }
         assert previous==0;
@@ -162,9 +183,9 @@ public final class NativeClientTest {
             fire.advance(8,1,look,right,up,0);
             assert fire.opacity==0 : "The flash must stay short";
             var smoke=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng);
-            assert smoke.life>=84 && smoke.life<=100;
+            assert smoke.life>=130 && smoke.life<=150;
             float previous=1;
-            for (int tick=8;tick<=100;tick++) {
+            for (int tick=8;tick<=150;tick++) {
                 smoke.advance(tick,1,look,right,up,0);
                 assert smoke.opacity<=previous : "Smoke became opaque again";
                 if (tick==60) assert smoke.opacity>0.2f && smoke.y>1 && Math.abs(smoke.depth)<smoke.r;

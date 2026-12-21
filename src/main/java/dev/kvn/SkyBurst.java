@@ -16,7 +16,7 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
 
     @Override public Type<SkyBurst> type() { return FlightControl.SKY_BURST; }
 
-    public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST }
+    public enum Kind { SHOT, STONE, WOOD, SOIL, GLASS, METAL, SOFT, AIRBURST, SALVO, LAUNCH, MISSILE_BLAST }
 
     static long key(SkyRanger sky, int launch) {
         return (long)sky.getId()<<32 | Integer.toUnsignedLong(launch);

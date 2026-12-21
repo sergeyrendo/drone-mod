@@ -19,6 +19,7 @@ final class SkyEngine {
     private static final Map<SkyRanger,SkyEngine> vehicles=new HashMap<>();
     private final SkyRanger sky;
     private float wash;
+    private float revs;
     private Voice starter, idle, load, tracks;
     private final float[] mixer = new float[13];
 
@@ -80,10 +81,19 @@ final class SkyEngine {
             return;
         }
         var manager = mc.getSoundManager();
-        if (mode == 2) starter = play(manager, null, SKY_START.get(), 0.64f, 0.93f);
-        idle = play(manager, idle, SKY_IDLE.get(), mixer[7], mixer[8]);
-        load = play(manager, load, SKY_LOAD.get(), mixer[9], mixer[10]);
-        tracks = play(manager, tracks, SKY_TRACKS.get(), mixer[11], mixer[12]);
+        boolean truck=sky instanceof dev.kvn.Pantsir;
+        if (sky instanceof dev.kvn.Pantsir p) {
+            float phase=p.shiftProgress(1);
+            float clutch=Math.max(0,1-Math.abs(phase-0.47f)*3);
+            revs+=0.23f*(p.revs()-revs);
+            mixer[8]=0.94f+revs*0.30f;
+            mixer[9]*=1-0.48f*clutch;
+            mixer[10]=0.81f+revs*0.37f-0.07f*clutch;
+        }
+        if (mode == 2) starter = play(manager, null, (truck ? PANTSIR_START : SKY_START).get(), 0.64f, 0.93f);
+        idle = play(manager, idle, (truck ? PANTSIR_IDLE : SKY_IDLE).get(), mixer[7], mixer[8]);
+        load = play(manager, load, (truck ? PANTSIR_LOAD : SKY_LOAD).get(), mixer[9], mixer[10]);
+        tracks = play(manager, tracks, (truck ? PANTSIR_TIRES : SKY_TRACKS).get(), mixer[11], mixer[12]);
     }
 
     // Use a fresh instance after stopping. Minecraft can keep a stopped
@@ -107,8 +117,8 @@ final class SkyEngine {
 
         Voice(SoundEvent sound) {
             super(sound,SoundSource.NEUTRAL,SoundInstance.createUnseededRandom());
-            looping=sound!=SKY_START.get();
-            belt=sound==SKY_TRACKS.get();
+            looping=sound!=SKY_START.get() && sound!=PANTSIR_START.get();
+            belt=sound==SKY_TRACKS.get() || sound==PANTSIR_TIRES.get();
         }
 
         @Override public void tick() {

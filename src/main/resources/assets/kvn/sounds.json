@@ -1,4 +1,25 @@
 {
+  "pantsir_parking": {"subtitle":"subtitles.kvn.pantsir_parking","sounds":[{"name":"kvn:pantsir/parking","attenuation_distance":18}]},
+  "pantsir_shift": {"subtitle":"subtitles.kvn.pantsir_shift","sounds":[{"name":"kvn:pantsir/shift","attenuation_distance":14}]},
+  "pantsir_start": {"subtitle":"subtitles.kvn.pantsir_motor","sounds":[{"name":"kvn:pantsir/start","attenuation_distance":50}]},
+  "pantsir_idle": {"subtitle":"subtitles.kvn.pantsir_motor","sounds":[{"name":"kvn:pantsir/idle","attenuation_distance":50}]},
+  "pantsir_load": {"subtitle":"subtitles.kvn.pantsir_motor","sounds":[{"name":"kvn:pantsir/load","attenuation_distance":50}]},
+  "pantsir_tires": {"subtitle":"subtitles.kvn.pantsir_tires","sounds":[{"name":"kvn:pantsir/tires","attenuation_distance":48}]},
+  "pantsir_door": {"subtitle":"subtitles.kvn.pantsir_door","sounds":[{"name":"kvn:pantsir/door","attenuation_distance":25}]},
+  "pantsir_gun": {"subtitle":"subtitles.kvn.pantsir_gun","sounds":[{"name":"kvn:pantsir/gun0","attenuation_distance":768},{"name":"kvn:pantsir/gun1","attenuation_distance":768}]},
+  "pantsir_gun_far": {"subtitle":"subtitles.kvn.pantsir_gun","sounds":[{"name":"kvn:pantsir/gun_far","attenuation_distance":768}]},
+  "pantsir_launch": {"subtitle":"subtitles.kvn.pantsir_launch","sounds":[{"name":"kvn:pantsir/launch","attenuation_distance":960}]},
+  "pantsir_blast": {"subtitle":"subtitles.kvn.pantsir_blast","sounds":[{"name":"kvn:pantsir/blast","attenuation_distance":1024}]},
+  "pantsir_blast_far": {"subtitle":"subtitles.kvn.pantsir_blast","sounds":[{"name":"kvn:pantsir/blast_far","attenuation_distance":1152}]},
+  "fire_burn": {"subtitle":"subtitles.kvn.fire_burn","sounds":[{"name":"kvn:fire/burn","attenuation_distance":40}]},
+  "fire_logs": {"subtitle":"subtitles.kvn.fire_logs","sounds":[{"name":"kvn:fire/logs","attenuation_distance":30}]},
+  "fire_sizzle": {"subtitle":"subtitles.kvn.fire_sizzle","sounds":[{"name":"kvn:fire/sizzle","attenuation_distance":20}]},
+  "fire_split": {"subtitle":"subtitles.kvn.fire_split","sounds":[
+    {"name":"kvn:fire/split0","attenuation_distance":28},
+    {"name":"kvn:fire/split1","attenuation_distance":28},
+    {"name":"kvn:fire/split2","attenuation_distance":28},
+    {"name":"kvn:fire/split3","attenuation_distance":28}
+  ]},
   "sky_start": {
     "subtitle": "subtitles.kvn.sky_start",
     "sounds": [{ "name": "kvn:sky/start", "attenuation_distance": 50 }]

@@ -34,6 +34,8 @@ import java.util.List;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class SkyRangerClient {
     static final KeyMapping RELOAD = new KeyMapping("key.kvn.sky.reload", GLFW.GLFW_KEY_R, "key.categories.kvn");
+    static final KeyMapping MISSILE = new KeyMapping("key.kvn.pantsir.missile", GLFW.GLFW_KEY_J, "key.categories.kvn");
+    static final KeyMapping PARKING = new KeyMapping("key.kvn.pantsir.parking", GLFW.GLFW_KEY_H, "key.categories.kvn");
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
     static final KeyMapping LOCK = new KeyMapping("key.kvn.sky.lock", GLFW.GLFW_KEY_X, "key.categories.kvn");
     static final KeyMapping CONSOLE = new KeyMapping("key.kvn.sky.console", GLFW.GLFW_KEY_C, "key.categories.kvn");
@@ -83,7 +85,7 @@ public final class SkyRangerClient {
         // Seat-relative free look. Returning to the sight starts on the
         // actual bore line, even after looking behind the seat.
         if (next!=0) {
-            seatHeading=sky.heading(1)-(role==SkyRanger.DRIVER?0:sky.traverse(1));
+            seatHeading=sky.seatHeading(role,1);
             mc.player.setYRot(seatHeading);
             mc.player.setXRot(role==SkyRanger.DRIVER?34:24);
             mc.gui.setOverlayMessage(Component.translatable("kvn.sky.view",CABIN.getTranslatedKeyMessage(),BELT.getTranslatedKeyMessage()),false);
@@ -203,6 +205,10 @@ public final class SkyRangerClient {
             SkyCases.tick(mc);
         }
         boolean reload = false, radar = false, lock = false;
+        boolean missile = false;
+        while (MISSILE.consumeClick()) missile = true;
+        boolean parking=false;
+        while (PARKING.consumeClick()) parking=true;
         while (RELOAD.consumeClick()) reload = true;
         while (RADAR.consumeClick()) radar = true;
         while (LOCK.consumeClick()) lock = true;
@@ -234,6 +240,7 @@ public final class SkyRangerClient {
                     lock = screen.acquire;
                     selection = screen.request;
                     reload = screen.reload;
+                    missile = screen.missile;
                     attack = screen.firing() && role==SkyRanger.GUNNER;
                 }
                 screen.consume();
@@ -247,7 +254,9 @@ public final class SkyRangerClient {
                     || belt || operator && (radar || lock)) {
                 boolean input = (active || console) && mc.isWindowActive();
                 new FlightControl.Crew(requested,throttle,steer,action,input && reload,hatch,
-                        input && operator && radar,input && operator && lock,selection,inside(sky),active && belt).send();
+                        input && operator && radar,input && operator && lock,selection,inside(sky),active && belt,
+                        input && missile && role==SkyRanger.GUNNER && (!inside(sky) || console),
+                        active && parking && role==SkyRanger.DRIVER).send();
             }
             held = attack;
         } else {
@@ -291,7 +300,7 @@ public final class SkyRangerClient {
         float partial = (float)event.getPartialTick();
         if (inside(sky)) {
             if (sky.seat(mc.player)!=SkyRanger.DRIVER)
-                event.setYaw(event.getYaw()+sky.heading(partial)-sky.traverse(partial)-seatHeading);
+                event.setYaw(event.getYaw()+sky.seatHeading(sky.seat(mc.player),partial)-seatHeading);
             if (sky.seat(mc.player)==SkyRanger.GUNNER) shake(event,sky,0.7f);
             return;
         }
@@ -383,6 +392,11 @@ public final class SkyRangerClient {
         int role = sky.seat(mc.player);
         if (role==SkyRanger.DRIVER) SkyDashboard.hud(g,sky);
         if (role == 0 || inside(sky)) return;
+        if (role==SkyRanger.GUNNER && sky instanceof dev.kvn.Pantsir truck) {
+            var text=Component.translatable("kvn.pantsir.tubes",MISSILE.getTranslatedKeyMessage(),truck.missiles());
+            g.drawString(mc.font,text,cx-mc.font.width(text)/2,g.guiHeight()-49,
+                    truck.launchReady() ? 0xff9ef3bb : 0xffffb457);
+        }
         boolean scanning = (role == SkyRanger.GUNNER || role == SkyRanger.COMMANDER) && sky.radarOn();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Vec3 target = scanning ? tracked(sky,partial) : null;

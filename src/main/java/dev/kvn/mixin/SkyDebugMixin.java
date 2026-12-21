@@ -60,5 +60,33 @@ abstract class SkyDebugMixin {
                     (color>>16)/255f, (color>>8&255)/255f, (color&255)/255f, selected ? 1 : 0.8f);
             pose.popPose();
         }
+        pose.pushPose();
+        pose.mulPose(sky.orientation(partial));
+        var com=sky.massCenter();
+        LevelRenderer.renderLineBox(pose,lines,com.x-.10,com.y-.10,com.z-.10,
+                com.x+.10,com.y+.10,com.z+.10,1,0,1,1);
+        for (int side=0;side<2;side++) {
+            boolean truck=sky instanceof dev.kvn.Pantsir;
+            double sign=(side==0?1:-1)*(truck?-1:1);
+            double x=sign*(truck?17.6:21.8)/16;
+            for (int i=1;i<=(truck?4:7);i++) {
+                double z=truck?dev.kvn.Pantsir.axleZ(i):(i-4)*12.4/16;
+                double y=sky.wheelHeight(side,i,partial)/16;
+                double h=sky.load(side,i)/50000;
+                LevelRenderer.renderLineBox(pose,lines,x-.06,y-.03,z-.06,x+.06,y+.03,z+.06,
+                        h>0?0:1,h>0?1:0,0,1);
+                double outside=x+sign*.46;
+                LevelRenderer.renderLineBox(pose,lines,outside-.015,y,z-.015,
+                        outside+.015,y+Math.max(.01,h),z+.015,0,1,.36f,1);
+                LevelRenderer.renderLineBox(pose,lines,outside-.025,Math.min(y,0),z+.025,
+                        outside+.025,Math.max(y,.005),z+.06,1,.45f,0,1);
+            }
+            // Cyan vector points along the driven direction, 1 block = 5 m/s.
+            double z=-sky.beltSpeed(side)/5;
+            double outside=x+sign*.6;
+            LevelRenderer.renderLineBox(pose,lines,outside-.025,.36,Math.min(0,z)-.01,
+                    outside+.025,.41,Math.max(0,z)+.01,0,.8f,1,1);
+        }
+        pose.popPose();
     }
 }

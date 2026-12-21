@@ -54,7 +54,7 @@ final class SkySight {
     // First impact along this tick's segment, including an aircraft crossing
     // between ticks. Clip in its moving frame and convert the fraction back
     // to world space before comparing with the nearest block.
-    private static Hit segment(SkyRanger sky, Vec3 start, Vec3 end, boolean moving) {
+    static Hit segment(SkyRanger sky, Vec3 start, Vec3 end, boolean moving) {
         var level = sky.level();
         var block=level.clip(sky.cannon.clipContext(sky,start,end));
         Vec3 point = block.getLocation();
@@ -123,17 +123,20 @@ final class SkySight {
     }
 
     void fire(ServerLevel level, SkyRanger sky, Player gunner, Vec3 pivot, Vec3 direction) {
-        Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
+        fire(level,sky,gunner,pivot,pivot.add(direction.scale(SkyBallistics.MUZZLE)),direction,SkyBurst.key(sky,sky.tickCount));
+    }
+
+    void fire(ServerLevel level,SkyRanger sky,Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 direction,long id) {
         var obstruction = shotSegment(level,sky,gunner,pivot,muzzle,false);
         if (obstruction != null) muzzle = obstruction.point();
         var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
-        long id = SkyBurst.key(sky,sky.tickCount);
-        FlightControl.broadcast(level,sky,new SkyBurst(id,SkyBurst.Kind.SHOT,muzzle,velocity));
+        var kind=sky instanceof Pantsir ? SkyBurst.Kind.SALVO : SkyBurst.Kind.SHOT;
+        FlightControl.broadcast(level,sky,new SkyBurst(id,kind,muzzle,velocity));
         if (obstruction != null) {
             impact(level,sky,gunner,id,obstruction,velocity);
             return;
         }
-        rounds.add(new Round(gunner,pivot,muzzle,velocity,sky.tickCount));
+        rounds.add(new Round(gunner,pivot,muzzle,velocity,sky.tickCount,id));
     }
 
     void tick(ServerLevel level, SkyRanger sky) {
@@ -146,10 +149,12 @@ final class SkySight {
         private final Player gunner;
         private final Vec3 pivot,muzzle,velocity;
         private final int launch;
+        private final long id;
         private Vec3 from;
         private int age;
 
-        Round(Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 velocity,int launch) {
+        Round(Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 velocity,int launch,long id) {
+            this.id=id;
             this.gunner=gunner;
             this.pivot=pivot;
             this.from=this.muzzle=muzzle;
@@ -183,7 +188,7 @@ final class SkySight {
                     hit=new Hit(to,null,null);
                 }
                 if (hit!=null) {
-                    impact(level,sky,gunner,SkyBurst.key(sky,launch),hit,to.subtract(from));
+                    impact(level,sky,gunner,id,hit,to.subtract(from));
                     return true;
                 }
                 from=to;

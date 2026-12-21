@@ -64,6 +64,7 @@ public final class Grip implements IClientItemExtensions {
         event.registerItem(ChipaModel.INSTANCE, KvnMod.CHIPA.get());
         event.registerItem(IglaModel.INSTANCE, KvnMod.IGLA.get());
         event.registerItem(SkyRangerModel.item(), KvnMod.SKYRANGER.get());
+        event.registerItem(PantsirModel.item(), KvnMod.PANTSIR.get());
     }
 
     static void poseArms(HumanoidModel<?> model, LivingEntity player, HumanoidArm arm) {

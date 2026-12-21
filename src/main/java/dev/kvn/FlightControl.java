@@ -300,7 +300,13 @@ public final class FlightControl {
     public static void tune(Chuyka.Tuning action) { PacketDistributor.sendToServer(action); }
 
     public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
-                       boolean hatch, boolean radar, boolean lock, int selection, boolean interior, boolean belt) implements CustomPacketPayload {
+                       boolean hatch, boolean radar, boolean lock, int selection, boolean interior, boolean belt,
+                       boolean missile,boolean parking) implements CustomPacketPayload {
+        public Crew(int seat,int throttle,int steer,boolean action,boolean reload,boolean hatch,
+                    boolean radar,boolean lock,int selection,boolean interior,boolean belt) {
+            this(seat,throttle,steer,action,reload,hatch,radar,lock,selection,interior,belt,false,false);
+        }
+
         @Override public Type<Crew> type() { return CREW; }
 
         public void send() { PacketDistributor.sendToServer(this); }
@@ -340,7 +346,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("22");
+        var registrar = event.registrar("23");
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
             if (ctx.player().level().getEntity(packet.id()) instanceof Drone drone) drone.receive(packet.values());
         });
@@ -349,9 +355,11 @@ public final class FlightControl {
         registrar.playToServer(CREW, StreamCodec.of(
                 (buf, c) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
                         .writeBoolean(c.action).writeBoolean(c.reload).writeBoolean(c.hatch)
-                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection).writeBoolean(c.interior).writeBoolean(c.belt),
+                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection).writeBoolean(c.interior).writeBoolean(c.belt)
+                        .writeBoolean(c.missile).writeBoolean(c.parking),
                 buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
-                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt(), buf.readBoolean(), buf.readBoolean())),
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt(), buf.readBoolean(), buf.readBoolean(),
+                        buf.readBoolean(),buf.readBoolean())),
                 (crew, ctx) -> crew.handle((ServerPlayer) ctx.player()));
         registrar.playToServer(DESIGNATION, StreamCodec.of(
                 (buf, d) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z),

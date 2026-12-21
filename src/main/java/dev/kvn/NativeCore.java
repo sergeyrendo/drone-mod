@@ -19,11 +19,8 @@ final class NativeCore {
     static native double gap(double dx, double dz, double halfX, double halfZ, double fx, double fz);
     static native double edgeHeight(double top, double gap);
     static native double lift(int side, int wheel, double pitch, double roll);
-    static native double suspension(double[] state, double[] floor, double[] compression,
-                                    double y, double acceleration, double lateralAcceleration);
     static native double travel(double distance, double turnRadians, int side);
 
-    static native void drive(double[] state, int throttle, int steer, double slope, boolean grounded);
     static native void follow(double[] turret, boolean locked, float yaw, float pitch);
     static native float track(double[] turret, boolean yaw, float current, float target, float min, float max);
     static native void whip(float[] state, int side, float x, float y, float z);

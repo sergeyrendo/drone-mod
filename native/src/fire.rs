@@ -14,7 +14,6 @@ const BURN_OUT: i32 = 1;
 const EXTINGUISH: i32 = 2;
 const CONTACT: i32 = 4;
 const SMOKE: i32 = 8;
-const CRACKLE: i32 = 16;
 
 struct Weather {
     x: f32,
@@ -91,9 +90,8 @@ fn advance(c: &mut [f32], materials: &mut [f32], weather: &Weather, wind: f32) {
     if power > 0.2 {
         actions |= SMOKE;
     }
-    if chance(&mut rng) < 0.02 * power {
-        actions |= CRACKLE;
-    }
+    // Preserve the spread sequence after moving crackle to the audio mixer.
+    let _ = chance(&mut rng);
     c[10] = actions as f32;
     let dryness = if rain { 0.25 } else { 1.0 };
     let spread = weather.spread * power * dryness;
