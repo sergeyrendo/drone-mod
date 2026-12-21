@@ -1,14 +1,14 @@
 package dev.kvn.mixin;
 
-import dev.kvn.client.FireDetail;
-import dev.kvn.client.FireOrder;
 import dev.kvn.client.Display;
+import dev.kvn.client.FireDetail;
+import dev.kvn.client.FireFront;
+import dev.kvn.client.FireOrder;
 import dev.kvn.client.FireScorch;
 import dev.kvn.client.SkyParticles;
-import ru.player.firesystem.fire.FireCellsPayload;
-import ru.player.firesystem.fire.ScorchPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -19,13 +19,19 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import ru.player.firesystem.client.BlockFireClient;
-import ru.player.firesystem.client.particle.AttachedFlameParticle;
+import ru.player.firesystem.client.particle.FireEmberParticle;
+import ru.player.firesystem.client.particle.FireSmokeParticle;
+import ru.player.firesystem.fire.FireCellsPayload;
+import ru.player.firesystem.fire.ScorchPayload;
+
+import java.util.function.Supplier;
 
 /** The upstream tick orders cells nearest first. Budget before geometry and particle allocation. */
 @Mixin(value = BlockFireClient.class, remap = false)
 abstract class BlockFireMixin {
     @Unique private static final FireOrder kvn$order = new FireOrder();
     @Unique private static int kvn$flames;
+    @Unique private static int kvn$embers;
     @Unique private static double kvn$radius;
     @Unique private static Vec3 kvn$eye;
     @Unique private static ParticleStatus kvn$quality;
@@ -51,7 +57,8 @@ abstract class BlockFireMixin {
         kvn$order.begin();
         Minecraft mc = Minecraft.getInstance();
         kvn$quality = mc.options.particles().get();
-        kvn$flames = FireDetail.budget(kvn$quality, 384);
+        kvn$flames = FireDetail.budget(kvn$quality, 288);
+        kvn$embers = FireDetail.budget(kvn$quality, 4);
         kvn$eye = Display.fireEye(mc);
         kvn$radius = Math.min(144, mc.options.getEffectiveRenderDistance() * 16);
         // Upstream returns early without retiring lights when the last fire goes out.
@@ -88,6 +95,30 @@ abstract class BlockFireMixin {
     }
 
     @Redirect(method = "tick0", require = 2, at = @At(value = "INVOKE",
+            target = "Lru/player/firesystem/client/particle/FireSmokeParticle;spawn(Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;FFIFFFFFLjava/util/function/Supplier;)Z"))
+    private static boolean kvn$plume(ClientLevel level, Vec3 pos, Vec3 velocity, float start, float end,
+                                     int life, float foot, float top, float lift, float alpha, float glow,
+                                     Supplier<Vec3> wind) {
+        double distance = pos.distanceToSqr(kvn$eye);
+        float fade = FireDetail.fade(distance, Math.min(112,kvn$radius));
+        if (fade < 0.08f) return false;
+        // Retain material differences while limiting the area of overlapping smoke.
+        return FireSmokeParticle.spawn(level,pos,velocity,Math.min(1.1f,start*1.25f),
+                Math.min(3.8f,end*1.08f),FireDetail.smokeLife(life,distance),
+                foot*0.86f,top*0.67f,lift*0.9f,Math.min(0.84f,alpha*1.12f)*fade,
+                Math.min(1.18f,glow*1.24f),wind);
+    }
+
+    @Redirect(method = "tick0", at = @At(value = "INVOKE",
+            target = "Lru/player/firesystem/client/particle/FireEmberParticle;spawn(Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Ljava/util/function/Supplier;)V"))
+    private static void kvn$cinders(ClientLevel level, Vec3 pos, Vec3 velocity, Supplier<Vec3> wind) {
+        if (kvn$embers>0 && pos.distanceToSqr(kvn$eye)<40*40) {
+            kvn$embers--;
+            FireEmberParticle.spawn(level,pos,velocity,wind);
+        }
+    }
+
+    @Redirect(method = "tick0", require = 2, at = @At(value = "INVOKE",
             target = "Lru/player/firesystem/client/particle/AttachedFlameParticle;attachFire(ILnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;FFIF)V"))
     private static void kvn$emit(int key, Vec3 base, Vec3 footprint, Vec3 axis, Vec3 bend,
                                  float height, float heat, int count, float blaze) {
@@ -97,6 +128,6 @@ abstract class BlockFireMixin {
         if (fade <= 0.01f) return;
         int emit = Math.min(kvn$flames, FireDetail.tongues(count, distance));
         kvn$flames -= emit;
-        AttachedFlameParticle.attachFire(key, base, footprint, axis, bend, height * fade, heat * fade, emit, blaze);
+        FireFront.attach(key, base, footprint, axis, bend, height * fade, heat * fade, emit, blaze);
     }
 }

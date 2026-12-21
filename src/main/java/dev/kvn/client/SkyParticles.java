@@ -60,7 +60,12 @@ public final class SkyParticles {
     private static int blastBudget;
     // Depth-test against the world, but keep the halo, core and smoke from
     // cutting holes in one another when multiple rounds overlap in projection.
-    private static final ParticleRenderType LIGHT = new Sheet(true), GAS = new Sheet(false);
+    private static final ParticleRenderType LIGHT = new Sheet(true);
+    static final ParticleRenderType GAS = new Sheet(false);
+
+    @SubscribeEvent public static void stitchFire(net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent event) {
+        FireFront.stitch(event.getAtlas());
+    }
 
     private static boolean customBlend;
 
@@ -95,6 +100,7 @@ public final class SkyParticles {
     }
 
     static void clear() {
+        FireFront.clear();
         tracers.clear();
         powder.clear();
         SkyBlast.clear();

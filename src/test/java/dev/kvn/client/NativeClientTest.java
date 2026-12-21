@@ -54,8 +54,42 @@ public final class NativeClientTest {
                 last = fade;
             }
         }
-        assert FireDetail.tongues(7, 0) == 4;
-        assert FireDetail.tongues(7, 32*32) == 2;
+        assert FireDetail.tongues(7, 0) == 2;
+        assert FireDetail.tongues(7, 32*32) == 1;
+        assert FireDetail.tongues(7, 24*24-1) == 2;
+        assert FireDetail.tongues(7, 24*24) == 1;
+        assert FireDetail.flameHeight(4, 1) == 2.75f;
+        assert FireDetail.flameHeight(1, 0.2f) < FireDetail.flameHeight(1, 1);
+        assert FireDetail.keepShadowGrid(-8, 0, 8);
+        assert !FireDetail.keepShadowGrid(0, 16, 0);
+        assert FireDetail.smokeLife(500, 0) == 240;
+        assert FireDetail.smokeLife(500, 48*48) == 180;
+        assert FireDetail.smokeLife(500, 80*80) == 120;
+        assert FireDetail.smokeLife(95, 80*80) == 95;
+        int ambient = 0xb00020;
+        assert FireDetail.smokeLight(ambient,1,0,0) == 0xb000e0;
+        assert FireDetail.smokeLight(ambient,1,45,0) == ambient;
+        assert FireDetail.smokeLight(ambient,1,0,6) == ambient;
+        assert FireDetail.smokeLight(ambient,0,0,0) == ambient;
+        assert FireDetail.smokeLight(0xf000f0,1,0,0) == 0xf000f0;
+        try (var stream = NativeClientTest.class.getResourceAsStream("/assets/kvn/textures/particle/burn/front.png")) {
+            assert stream != null;
+            var atlas = javax.imageio.ImageIO.read(stream);
+            assert atlas.getWidth() == 256 && atlas.getHeight() == 256;
+            var hashes = new java.util.HashSet<Integer>();
+            for (int frame=0; frame<64; frame++) {
+                int white=0, orange=0, clear=0, hash=0;
+                for (int x=0;x<32;x++) for (int y=0;y<32;y++) {
+                    int pixel = atlas.getRGB((frame%8)*32+x,(frame/8)*32+y);
+                    hash = hash*31 + pixel;
+                    if (pixel==0) clear++;
+                    else if ((pixel&255)>=175 && y>=16) white++;
+                    else if ((pixel>>16&255)>200 && (pixel>>8&255)<180) orange++;
+                }
+                assert hashes.add(hash) : "Repeated frame "+frame;
+                assert white>5 && orange>15 && clear>240 : "Flame palette "+frame+" "+white+" "+orange+" "+clear;
+            }
+        }
         assert FireDetail.tongues(7, 80*80) == 1;
         assert FireDetail.tongues(1, 0) == 1;
         assert FireDetail.budget(ParticleStatus.ALL, 240) == 240;
