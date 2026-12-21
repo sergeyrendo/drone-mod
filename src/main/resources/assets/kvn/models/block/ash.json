@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": { "particle": "kvn:block/ash", "ash": "kvn:block/ash" },
+  "elements": [{
+    "from": [0, 0, 0], "to": [16, 1, 16],
+    "faces": {
+      "down": { "texture": "#ash", "cullface": "down" },
+      "up": { "texture": "#ash" },
+      "north": { "texture": "#ash", "cullface": "north" },
+      "south": { "texture": "#ash", "cullface": "south" },
+      "east": { "texture": "#ash", "cullface": "east" },
+      "west": { "texture": "#ash", "cullface": "west" }
+    }
+  }]
+}

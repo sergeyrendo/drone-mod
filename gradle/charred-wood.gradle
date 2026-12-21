@@ -96,8 +96,7 @@ def palettes = [
         [0x201d1c, 0x2a2524, 0x38312d, 0x453c36, 0x564b43, 0x655c54, 0x796f65]
 ]
 
-// Pin the heaviest damage to one variant. Alternate it with small checks so
-// a whole wall does not get the same hole in the middle of every block.
+// Thin checks run with the grain. No punched-out centre, even on the darkest tile.
 def scars = [
         log: '''
 ..........:.....
@@ -105,11 +104,11 @@ def scars = [
 ..i..:...x...:..
 ..x......x:.....
 ..:.i..:x*i..i..
-....:..x##xi.:..
-....:..i#@#x....
-.:..x.x#@@@#i...
-...:*..x#@@i....
-...ix...*#xi....
+....:..x..xi.:..
+....:..i..#x....
+.:..x..:..#i....
+...:*..x..:i....
+...ix...*..i....
 ...:....ix:..:..
 ....:....:...i..
 ....i....:...:..
@@ -155,12 +154,12 @@ def scars = [
 ....:...:....i..
 ....i...i....:..
 ..::x......:....
-..:...:ii:xxi...
-.....:ix##*..:..
-..:..x#@@@#x::..
-.:ix##@@@@##xx:.
-..:i*#@@#xi*:...
-...:i#xxi:......
+..:.......:ii...
+.....:.......:..
+..:..ixx:...::..
+.:ix##x....:xx:.
+..:i*...:..*:...
+...:....i:......
 ..:...:......::.
 ..i.......:..x..
 ..:......:xi.:..
@@ -185,12 +184,12 @@ def scars = [
 ........:.......
 ........:.......'''.trim().readLines()
 ]
-// Dust, flaky ash, pale hot edge, split grain, charcoal and the deep recess.
+// Dust, flaky ash, pale edges, split grain and charcoal.
 // A null keeps the underlying grain. These are opaque texels on solid blocks.
 def patina = [
-        [':':null, 'i':null,     '*':0x9c8a72, 'x':null,     '#':0x524033, '@':0x382d26],
-        [':':null, 'i':0x897d70, '*':0xb2a592, 'x':0x40332b, '#':0x2e2824, '@':0x211d1a],
-        [':':0x534f49, 'i':0x938b7f, '*':0xbfb6a8, 'x':0x2c2927, '#':0x201e1d, '@':0x100f10]
+        [':':null, 'i':null,     '*':0x9c8a72, 'x':null,     '#':0x524033],
+        [':':null, 'i':0x897d70, '*':0xb2a592, 'x':0x40332b, '#':0x2e2824],
+        [':':0x534f49, 'i':0x938b7f, '*':0xbfb6a8, 'x':0x2c2927, '#':0x201e1d]
 ]
 def output = layout.buildDirectory.dir('generated/charredWood')
 def wood = tasks.register('generateCharredWood') {
@@ -205,7 +204,7 @@ def wood = tasks.register('generateCharredWood') {
         tiles.each { name, rows ->
             assert rows.size() == 16 && rows.every { it.size() == 16 }
             def mask = scars[name]
-            assert mask.size() == 16 && mask.every { it ==~ /[.:i*x#@]{16}/ }
+            assert mask.size() == 16 && mask.every { it ==~ /[.:i*x#]{16}/ }
             def type = name.replace('_b', '')
             def variant = name == 'log_top' ? '' : name.endsWith('_b') ? 'b' : 'a'
             palettes.eachWithIndex { colors, stage ->
@@ -217,16 +216,24 @@ def wood = tasks.register('generateCharredWood') {
                         def coat = patina[stage][scar]
                         // Vary ash along the original grain, including plank joints.
                         def tint = scar in ['i', ':'] ? (grain - 3) * 0x050505 : 0
-                        if (stage > 0 && scar == '@' && (y == 15 || mask[y + 1][x] != '@')) {
-                            // The lower lip catches light inside the burnt recess.
-                            tint = 0x0c0a08
-                        }
                         tile.setRGB(x, y, coat == null ? colors[grain] : coat + tint)
                     }
                 }
                 ImageIO.write(tile, 'png', new File(folder, "charred_${type}_${stage}${variant}.png"))
             }
         }
+        def ash = new BufferedImage(16,16,BufferedImage.TYPE_INT_RGB)
+        def dust = new Random(1742L)
+        for (int y=0; y<16; y++) for (int x=0; x<16; x++) {
+            int value = 107 + dust.nextInt(31) + (int)(14 * Math.sin(0.8*x+0.4*y))
+            int flake = dust.nextInt(16)
+            if (flake == 0) value -= 60
+            if (flake == 1) value += 38
+            ash.setRGB(x, y, (value+4)*65536 + (value+2)*256 + value-2)
+        }
+        def ashFolder = output.get().dir('assets/kvn/textures/block').asFile
+        ashFolder.mkdirs()
+        ImageIO.write(ash, 'png', new File(ashFolder, 'ash.png'))
     }
 }
 sourceSets.main.resources.srcDir(wood)

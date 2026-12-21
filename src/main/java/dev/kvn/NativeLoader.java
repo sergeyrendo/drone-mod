@@ -7,7 +7,7 @@ import java.util.Locale;
 /** Extract this mod's private JNI library once, including when loaded by ModLauncher. */
 public final class NativeLoader {
     // Must match Java_dev_kvn_NativeLoader_apiVersion in native/src/lib.rs.
-    private static final int API_VERSION = 2;
+    private static final int API_VERSION = 3;
 
     private NativeLoader() {}
 

@@ -19,6 +19,9 @@ import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import ru.player.firesystem.client.BlockFireClient;
+import ru.player.firesystem.fire.FireCellsPayload;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
@@ -52,10 +55,17 @@ public final class SkyParticles {
     private static long lastTick;
     private static int detailBudget;
     private static int roadBudget;
+    private static int ignitionBudget;
+    private static final Direction[] FIRE_FACES = Direction.values();
     private static int blastBudget;
     // Depth-test against the world, but keep the halo, core and smoke from
     // cutting holes in one another when multiple rounds overlap in projection.
-    private static final ParticleRenderType LIGHT = new Sheet(true), GAS = new Sheet(false);
+    private static final ParticleRenderType LIGHT = new Sheet(true);
+    static final ParticleRenderType GAS = new Sheet(false);
+
+    @SubscribeEvent public static void stitchFire(net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent event) {
+        FireFront.stitch(event.getAtlas());
+    }
 
     private static boolean customBlend;
 
@@ -90,12 +100,13 @@ public final class SkyParticles {
     }
 
     static void clear() {
+        FireFront.clear();
         tracers.clear();
         powder.clear();
         SkyBlast.clear();
         SkyDust.clear();
         lastTick=0;
-        detailBudget=roadBudget=blastBudget=0;
+        detailBudget=roadBudget=blastBudget=ignitionBudget=0;
     }
 
     private static Sprite emit(Supplier<SimpleParticleType> type,Vec3 p,Vec3 v,
@@ -113,6 +124,7 @@ public final class SkyParticles {
         if (tick!=lastTick) {
             lastTick=tick;
             detailBudget=32;
+            ignitionBudget=FireDetail.budget(Minecraft.getInstance().options.particles().get(),8);
             roadBudget=50;
             blastBudget=8;
         }
@@ -433,8 +445,40 @@ public final class SkyParticles {
         }
     }
 
-    // AFS owns continued burning. One rising flame, smoke and embers mark
-    // successful ignition, with no world scans or per-block client tickers.
+    // Observe AFS deltas before they enter its map. This covers every ignition
+    // source and does not replay an entire fire on a periodic full sync.
+    public static void ignitions(FireCellsPayload packet) {
+        Minecraft mc=Minecraft.getInstance();
+        ClientLevel level=mc.level;
+        if (level==null || !level.dimension().location().equals(packet.dimension())) return;
+        budget(level);
+        Vec3 eye=Display.fireEye(mc);
+        for (int i=0; i<packet.positions().length && ignitionBudget>0; i++) {
+            long key=packet.positions()[i];
+            if (packet.intensity()[i]==0 || (packet.progress()[i]&255)>24 || BlockFireClient.burning(key)) continue;
+            BlockPos pos=BlockPos.of(key);
+            if (pos.distToCenterSqr(eye)>64*64 || !level.hasChunkAt(pos)) continue;
+            Vec3 point=Vec3.atBottomCenterOf(pos).add(0,0.08,0);
+            Direction face=Direction.UP;
+            if ((packet.flags()[i]&1)==0) {
+                if (level.isEmptyBlock(pos)) continue;
+                double best=Double.POSITIVE_INFINITY;
+                for (Direction side:FIRE_FACES) {
+                    BlockPos next=pos.relative(side);
+                    double distance=next.distToCenterSqr(eye);
+                    if (distance>=best || !level.hasChunkAt(next) || !level.isEmptyBlock(next)) continue;
+                    best=distance;
+                    face=side;
+                }
+                if (!Double.isFinite(best)) continue;
+                point=Vec3.atCenterOf(pos).relative(face,0.54);
+            }
+            ignitionBudget--;
+            mc.particleEngine.createParticle(SKY_KINDLE.get(),point.x,point.y,point.z,
+                    face.getStepX(),face.getStepY(),face.getStepZ());
+        }
+    }
+
     private static final class Kindling extends TextureSheetParticle {
         private final SpriteSet frames;
 

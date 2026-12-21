@@ -5,6 +5,8 @@
   "plugin": "dev.kvn.mixin.KvnMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "FireCellAccess",
+    "WorldFireMixin",
     "TraumaSwiftMixin",
     "SkyCollisionMixin",
     "SkyLookupMixin",
@@ -17,6 +19,8 @@
     "FireLightingMixin",
     "FireSmokeMixin",
     "FireScorchMixin",
+    "TerrainScorchMixin",
+    "SodiumScorchMixin",
     "CameraPositionMixin",
     "CameraTransparencyMixin",
     "SkyDebugMixin",

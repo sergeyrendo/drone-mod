@@ -9,6 +9,7 @@ mod collision;
 mod common;
 mod drive;
 mod fiber;
+mod fire;
 pub mod flight;
 mod scan;
 mod suspension;
@@ -19,5 +20,5 @@ pub extern "system" fn Java_dev_kvn_NativeLoader_apiVersion(
     _env: *mut jni_sys::JNIEnv,
     _class: jni_sys::jclass,
 ) -> jni_sys::jint {
-    2
+    3
 }

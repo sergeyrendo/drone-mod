@@ -71,6 +71,13 @@ public final class Display {
     private static ClientLevel screenLevel;
     private static Drone screenCamera;
     private static long lastScreenFrame, lastCapture;
+    private static java.lang.ref.WeakReference<ClientLevel> fireLevel = new java.lang.ref.WeakReference<>(null);
+
+    public static net.minecraft.world.phys.Vec3 fireEye(Minecraft mc) {
+        if (mc.level != null && fireLevel.get() == mc.level && CAMERA.isInitialized()
+                && mc.level.getGameTime() - lastCapture <= 2) return CAMERA.getPosition();
+        return mc.gameRenderer.getMainCamera().getPosition();
+    }
     private static int rendererWidth, rendererHeight;
     private static volatile Thread captureThread;
 
@@ -125,6 +132,7 @@ public final class Display {
 
     private static LevelRenderer screenRenderer(Minecraft mc) {
         lastCapture = mc.level.getGameTime();
+        if (fireLevel.get() != mc.level) fireLevel = new java.lang.ref.WeakReference<>(mc.level);
         // Sodium centres its own section manager on the supplied camera.
         // Reuse it without taking ownership of the main renderer's resources.
         if (net.neoforged.fml.ModList.get().isLoaded("sodium")) return mc.levelRenderer;
