@@ -206,6 +206,7 @@ public final class FlightControl {
     }
 
     static void activate(ServerPlayer player, ItemStack stack, Drone drone) {
+        if (!drone.checkSignal(player)) return;
         var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
         player.displayClientMessage(Component.translatable("kvn.link.active"), true);
         drone.connect(player);

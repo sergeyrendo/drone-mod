@@ -7,8 +7,10 @@ import dev.kvn.ChuykaScan;
 import dev.kvn.Drum;
 import dev.kvn.Grenade;
 import dev.kvn.FlightControl;
+import dev.kvn.FiberSpool;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
+import dev.kvn.Swift;
 import dev.kvn.VideoDevice;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -60,13 +62,17 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.chuyka.tune").withStyle(ChatFormatting.GRAY));
             return;
         }
-        if (stack.is(KvnMod.CHIPA.get())) {
+        if (stack.getItem() instanceof FiberSpool || stack.is(KvnMod.MODEM_ITEM.get())) {
+            if (stack.is(KvnMod.MODEM_ITEM.get())) {
+                event.getToolTip().add(Component.translatable("hint.kvn.fiber.modem").withStyle(ChatFormatting.GREEN));
+            }
+            event.getToolTip().add(Component.translatable(FiberSpool.selected(stack)
+                    ? "kvn.fiber.selected" : "hint.kvn.fiber").withStyle(ChatFormatting.AQUA));
+        } else if (stack.is(KvnMod.CHIPA.get())) {
             var use = Minecraft.getInstance().options.keyUse.getTranslatedKeyMessage();
             event.getToolTip().add(Component.translatable("hint.kvn.chipa",
-                    Minecraft.getInstance().options.keyAttack.getTranslatedKeyMessage(), use,
-                    SkyRangerClient.RELOAD.getTranslatedKeyMessage()).withStyle(ChatFormatting.GREEN));
-            event.getToolTip().add(Component.translatable(dev.kvn.Chipa.loaded(stack)
-                    ? "kvn.chipa.loaded" : "hint.kvn.chipa_ammo").withStyle(ChatFormatting.GRAY));
+                    Minecraft.getInstance().options.keyAttack.getTranslatedKeyMessage(), use).withStyle(ChatFormatting.GREEN));
+            event.getToolTip().add(Component.translatable("hint.kvn.chipa_single").withStyle(ChatFormatting.GRAY));
         } else if (stack.is(KvnMod.IGLA.get())) {
             var keys = Minecraft.getInstance().options;
             event.getToolTip().add(Component.translatable("hint.kvn.igla", keys.keyUse.getTranslatedKeyMessage(),
@@ -104,7 +110,15 @@ public final class FpvHud {
                 event.getToolTip().add(Component.translatable("kvn.mavic.load", count, Drum.SIZE).withStyle(ChatFormatting.GOLD));
             }
             event.getToolTip().add(Component.translatable("hint.kvn.mavic").withStyle(ChatFormatting.GREEN));
+        } else if (stack.is(KvnMod.SWIFT.get()) || stack.is(KvnMod.SWIFT_BATTERY.get()) || stack.getItem() instanceof Swift.Pod) {
+            boolean frame = stack.is(KvnMod.SWIFT.get());
+            event.getToolTip().add(Component.translatable(frame ? "hint.kvn.swift" : "hint.kvn.swift.attach").withStyle(ChatFormatting.GREEN));
+            if (frame) event.getToolTip().add(Component.translatable("hint.kvn.swift.power").withStyle(ChatFormatting.AQUA));
+            event.getToolTip().add(Component.translatable("hint.kvn.swift.remove").withStyle(ChatFormatting.GRAY));
+            if (frame) event.getToolTip().add(Component.translatable("hint.kvn.pod").withStyle(ChatFormatting.GRAY));
         } else if (event.getItemStack().is(KvnMod.CONTROLLER.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.swift.radio").withStyle(ChatFormatting.AQUA));
+            event.getToolTip().add(Component.translatable("hint.kvn.fiber").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.use").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.fly").withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("hint.kvn.channel").withStyle(ChatFormatting.GRAY));
@@ -112,6 +126,7 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.goggles").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.preview").withStyle(ChatFormatting.GRAY));
         } else if (event.getItemStack().is(KvnMod.DRONE_ITEM.get())) {
+            event.getToolTip().add(Component.translatable("hint.kvn.fiber").withStyle(ChatFormatting.AQUA));
             event.getToolTip().add(Component.translatable("hint.kvn.pod").withStyle(ChatFormatting.GREEN));
         }
     }
@@ -159,7 +174,10 @@ public final class FpvHud {
         g.pose().scale(scale, scale, 1);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
-        if (screen == 0 && drone != null) {
+        if (screen == 0 && drone instanceof Swift swift) {
+            RenderSystem.setShaderColor(1, 1, 1, Mth.clamp((ticks + partial) / HUD_FADE_TICKS, 0f, 1f));
+            SwiftHud.draw(g, swift, ticks, partial, w, h);
+        } else if (screen == 0 && drone != null) {
             // The camera is live immediately. Fade in just the instruments as the radio rises.
             float opacity = Mth.clamp((ticks + partial) / HUD_FADE_TICKS, 0f, 1f);
             float pitch = Math.round(drone.noseAngle() * 10) / 10f;
@@ -179,6 +197,16 @@ public final class FpvHud {
                     RenderSystem.setShaderColor((color >> 16) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, opacity);
                 }
                 region(g, w / 2 - 31, h / 2 - 31, 608, 330, 63, 63);
+                g.pose().popPose();
+            }
+            if (drone.cableAnchor().isPresent()) {
+                RenderSystem.setShaderColor(1, 1, 1, opacity);
+                g.pose().pushPose();
+                g.pose().translate(w - 26, 28, 0);
+                g.pose().scale(2.5f, 2.5f, 1);
+                int remaining = drone.remainingFiber();
+                var label = Component.translatable("kvn.fiber.remaining", remaining);
+                g.drawString(mc.font, label, -mc.font.width(label), 0, remaining <= 100 ? 0xffff483b : 0xffecffff);
                 g.pose().popPose();
             }
             if (Math.abs(drone.winding()) >= 360) {

@@ -9,16 +9,14 @@ final class FlightPhysics {
 
     private FlightPhysics() {}
 
-    // Velocity, quaternion, power, motor, yaw rate, pending mouse deltas, cable angles and winding.
+    // Velocity, quaternion, power, motor, yaw rate, pending mouse deltas, cable angles and mass.
     static native void fpv(double[] input, double[] result);
-    // Velocity, body angles, gimbal target, camera yaw, power.
+    // Last two inputs are body-local X/Z lean. Returns velocity, body angles, gimbal target, camera yaw, power.
     static native void mavic(double[] input, double[] result);
     // Speed, body angles, bank, turn rate, pitch rate, release flag.
     static native void hornet(double[] input, double[] result);
     // Impact and bounce return linear motion then angular motion.
     static native void catchNet(double[] input, double[] result);
-    static native void tumble(double[] input, double[] result);
-    static native void rebound(double[] input, double[] result);
     // Velocity, quaternion and yaw rate after rotor failure.
     static native void damaged(double[] input, double[] result);
     static native void body(double[] velocityAndYaw, double[] quaternion);
@@ -30,9 +28,9 @@ final class FlightPhysics {
     static native int route(int[] columns, double x, double z, double vx, double vz, int lookahead);
     private static native void unpowered(double[] input, double[] result);
 
-    static Vec3 fall(Vec3 velocity, boolean landed) {
+    static Vec3 fall(Vec3 velocity, boolean landed, double mass) {
         double[] next = new double[3];
-        unpowered(new double[]{velocity.x, velocity.y, velocity.z, landed ? 1 : 0}, next);
+        unpowered(new double[]{velocity.x, velocity.y, velocity.z, landed ? 1 : 0, mass}, next);
         return velocity(next);
     }
 

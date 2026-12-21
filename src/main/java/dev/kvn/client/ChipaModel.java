@@ -49,7 +49,7 @@ public final class ChipaModel implements IClientItemExtensions {
     public static final ChipaModel INSTANCE = new ChipaModel();
     private static final ResourceLocation ANIMATION = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "animations/chipa.json");
     private static final ModelResourceLocation WRAP = ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "chipa/wrap"));
-    private static final int BODY = 0, CASSETTE = 1;
+    private static final int BODY = 0, CASSETTE = 1, RING = 3;
     private static Bone[] bones;
     private static BakedModel cached;
     private static final List<List<BakedQuad>> parts = new ArrayList<>();
@@ -86,10 +86,10 @@ public final class ChipaModel implements IClientItemExtensions {
         event.registerEntityRenderer(KvnMod.FLYING_NET.get(), NetRenderer::new);
     }
 
-    private record Bone(float[] pivot, AnimationTrack shoot, AnimationTrack reload) {
-        void animate(Matrix4f matrix, boolean loading, float time) {
+    private record Bone(float[] pivot, AnimationTrack shoot) {
+        void animate(Matrix4f matrix, float time) {
             matrix.translate(pivot[0], pivot[1], pivot[2]);
-            (loading ? reload : shoot).apply(matrix, time);
+            shoot.apply(matrix, time);
             matrix.translate(-pivot[0], -pivot[1], -pivot[2]);
         }
     }
@@ -106,39 +106,44 @@ public final class ChipaModel implements IClientItemExtensions {
         Frame(Player player, float partial, boolean first, float yaw, float pitch) {
             var stack = player.getMainHandItem();
             float shot = Chipa.shotTicks(stack, player.level(), partial);
-            boolean loaded = Chipa.loaded(stack);
-            boolean loading = Chipa.reloading(stack);
-            float aim = loading ? 0 : first ? ChipaInput.aim(partial) : player.getUseItem() == stack ? 1 : 0;
-            float t = (loading ? Math.min(Chipa.RELOAD_TICKS, Chipa.reloadTicks(stack, player.level(), partial)) : shot) / 20;
-            float turn = loading ? smooth(t/0.32f) * smooth((1.5f-t)/0.42f) : 0;
+            float pin = Chipa.pinTicks(stack, player.level(), partial);
+            float reach = smooth(pin/5) * smooth((Chipa.PIN_TICKS-pin)/4);
+            float pull = smooth((pin-5)/4);
+            float release = smooth((pin-9)/3);
+            float aim = first ? ChipaInput.aim(partial) :
+                    player.getUseItem() == stack ? smooth((pin-10)/4) : 0;
+            float t = Math.max(0, shot)/20;
             var body = new Matrix4f();
             if (first) {
-                body.translation(0.28f*(1-aim)-0.045f*turn, -0.26f+0.005f*aim-0.025f*turn, -0.56f+0.12f*turn+0.09f*aim)
-                        .rotateZ(-0.06f*(1-aim)+0.16f*turn).rotateX(0.045f*(1-aim)-0.12f*turn)
-                        .rotateY(Mth.lerp(aim,-1.32f,-Mth.HALF_PI)+0.61f*turn).scale(0.77f);
+                body.translation(0.235f*(1-aim), -0.265f+0.01f*aim, -0.60f+0.13f*aim)
+                        .rotateY(-Mth.HALF_PI + 0.095f*(1-aim) + 0.20f*reach).scale(0.77f);
             } else {
                 body.translation(0.08f, player.isCrouching() ? -0.36f : -0.16f, 0)
                         .rotateY(-yaw).rotateX(-pitch)
-                        .translate(0.08f+0.09f*turn-0.12f*aim, -0.045f-0.09f*turn+0.12f*aim, -0.51f+0.25f*turn)
-                        .rotateY(-Mth.HALF_PI+1.17f*turn).scale(0.69f);
+                        .translate(0.08f-0.12f*aim, -0.045f+0.12f*aim, -0.51f)
+                        .rotateY(-Mth.HALF_PI + 0.20f*reach).scale(0.69f);
             }
             // The OBJ's origin is four model pixels above the base of the grip. -X points forward.
             body.translate(-5.85f/16, (first ? 1.15f : 1.8f)/16, 0);
-            bones[BODY].animate(body, loading, t);
+            bones[BODY].animate(body, t);
             matrices[BODY] = body;
             for (int i = 1; i < bones.length; i++) {
-                if (i == CASSETTE && !loading && !loaded && t >= 0.119f) continue;
+                if (i == CASSETTE && t >= 0.119f || i == RING && pin >= 12) continue;
                 matrices[i] = new Matrix4f(body);
-                bones[i].animate(matrices[i], loading, loaded ? 0 : t);
+                if (i == RING) {
+                    var pivot = new Vector3f(bones[RING].pivot);
+                    matrices[i].translate(pivot).translate(-0.04f*pull, 0.085f*pull-0.55f*release,
+                                    0.37f*pull+0.14f*release)
+                            .rotateY(1.24f*pull).rotateX(3f*release).rotateZ(-0.55f*pull).translate(pivot.negate());
+                } else bones[i].animate(matrices[i], t);
             }
             grip = body.transformPosition(new Vector3f(5.85f/16, (first ? -1.15f : -2.05f)/16, 0));
             support = body.transformPosition(new Vector3f((first ? -0.3f : 0.85f)/16, (first ? -0.4f : -1.85f)/16, 0.8f/16));
-            if (loading) {
-                // Reach down for the new cassette, follow its pivot, then return under the barrel.
-                var bone = bones[CASSETTE];
-                var palm = matrices[CASSETTE].transformPosition(new Vector3f(bone.pivot));
-                palm.add(-0.045f, first ? -0.132f : -0.17f, 0);
-                support.lerp(palm, smooth(t/0.21f)*smooth((1.35f-t)/0.27f));
+            if (reach > 0) {
+                // Reach the eyelet, pull sideways, then let the ring fall away from the hand.
+                var hand = new Vector3f(bones[RING].pivot)
+                        .add(-0.045f-0.04f*pull, (first ? -0.184f : -0.192f)+0.085f*pull, 0.045f+0.37f*pull);
+                support.lerp(body.transformPosition(hand), reach);
             }
         }
     }

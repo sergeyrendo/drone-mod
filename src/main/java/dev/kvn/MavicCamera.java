@@ -2,6 +2,8 @@ package dev.kvn;
 
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.Mth;
 
 // Keep the server's block pick and the rendered gimbal on the same axis.
 public final class MavicCamera {
@@ -12,11 +14,17 @@ public final class MavicCamera {
     public static final float TILT_Y = (3.903f - 4.9f) / 40, TILT_Z = 9.014f / 40;
 
     public static Quaternionf body(Mavic entity, float yaw, float partial) {
-        if (entity.damaged()) return entity.orientation(partial);
+        if (entity.lostControl()) return entity.orientation(partial);
         var velocity = entity.getDeltaMovement();
         var q = new double[4];
         FlightPhysics.body(new double[]{velocity.x, velocity.z, yaw}, q);
-        return new Quaternionf((float) q[0], (float) q[1], (float) q[2], (float) q[3]);
+        var frame = new Quaternionf((float) q[0], (float) q[1], (float) q[2], (float) q[3]);
+        return tilt(frame, entity.lean(), 15);
+    }
+
+    static Quaternionf tilt(Quaternionf frame, Vec3 lean, float degrees) {
+        float angle = degrees * Mth.DEG_TO_RAD;
+        return lean == Vec3.ZERO ? frame : frame.rotateX((float) lean.z * angle).rotateZ((float) -lean.x * angle);
     }
 
     public static Quaternionf pan(Quaternionf camera) {

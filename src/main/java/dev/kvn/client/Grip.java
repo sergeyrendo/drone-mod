@@ -58,7 +58,7 @@ public final class Grip implements IClientItemExtensions {
 
     @SubscribeEvent
     public static void registerItems(RegisterClientExtensionsEvent event) {
-        event.registerItem(INSTANCE, KvnMod.DRONE_ITEM.get(), KvnMod.MAVIC.get(), KvnMod.MAVIC_PROMO.get(),
+        event.registerItem(INSTANCE, KvnMod.DRONE_ITEM.get(), KvnMod.SWIFT.get(), KvnMod.MAVIC.get(), KvnMod.MAVIC_PROMO.get(),
                 KvnMod.CONTROLLER.get(), KvnMod.RC_PRO.get(), KvnMod.LAPTOP.get(),
                 KvnMod.CHUYKA.get(), KvnMod.CHUYKA_PINK.get());
         event.registerItem(ChipaModel.INSTANCE, KvnMod.CHIPA.get());
@@ -136,6 +136,7 @@ public final class Grip implements IClientItemExtensions {
     @SubscribeEvent
     public static void register(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(KvnMod.FLYING_DRONE.get(), Aircraft::new);
+        event.registerEntityRenderer(KvnMod.SWIFT_ENTITY.get(), SwiftModel::new);
     }
 
     @SubscribeEvent
@@ -242,6 +243,13 @@ public final class Grip implements IClientItemExtensions {
             arm(pose, buffers, light, false, 0.18f, 0.30f, 0.545f);
             float push = press(stack, partial);
             arm(pose, buffers, light, true, 0.82f - 0.29f * push, 0.30f + 0.115f * push, 0.545f + 0.071f * push);
+        } else if (stack.is(KvnMod.SWIFT.get())) {
+            pose.translate(0, -0.32, -1.12);
+            pose.mulPose(Axis.XP.rotationDegrees(17));
+            pose.scale(0.82f, 0.82f, 0.82f);
+            drone(stack, pose, buffers, light);
+            arm(pose, buffers, light, false, -0.31f, -0.09f, 0.26f);
+            arm(pose, buffers, light, true, 0.31f, -0.09f, 0.26f);
         } else if (stack.is(KvnMod.MAVIC.get()) || stack.is(KvnMod.MAVIC_PROMO.get())) {
             // Grip the undersides of the two front motor arms, clear of the rack.
             var projection = RenderSystem.getProjectionMatrix();
@@ -371,7 +379,7 @@ public final class Grip implements IClientItemExtensions {
     private static void drone(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light) {
         var mc = Minecraft.getInstance();
         pose.pushPose();
-        pose.scale(Drone.SCALE, Drone.SCALE, Drone.SCALE);
+        if (!stack.is(KvnMod.SWIFT.get())) pose.scale(Drone.SCALE, Drone.SCALE, Drone.SCALE);
         if (stack.is(KvnMod.MAVIC_PROMO.get())) MavicModels.carried(stack, pose, buffers, light);
         else mc.getItemRenderer().renderStatic(stack, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY, pose, buffers, mc.level, 0);
         pose.popPose();

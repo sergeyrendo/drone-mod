@@ -13,8 +13,24 @@ public final class NativeClientTest {
         camera();
         tracks();
         meshAndSling();
+        fiber();
         controlsAndRadar();
         soundAndTerrain();
+    }
+
+    private static void fiber() {
+        double[] points = new double[6 * NativeClient.FIBER_NODES];
+        double[] floors = new double[NativeClient.FIBER_NODES];
+        points[1] = points[7] = points[10] = points[13] = 2;
+        points[6] = points[9] = 0.45;
+        points[12] = 0.9;
+        NativeClient.fiber(points, floors, 3, 0.5);
+        assert points[1] == 2 && points[13] == 2 && points[7] < 2;
+        assert points[10] == 2 && points[12] == 0.9;
+        try {
+            NativeClient.fiber(points, new double[1], 3, 0.5);
+            throw new AssertionError("short floor array accepted");
+        } catch (IllegalArgumentException expected) { }
     }
 
     private static void soundAndTerrain() {

@@ -39,7 +39,8 @@ function podParts(model, project) {
             const suffix = groups.get(node.uuid).split(' / ').at(-1);
             const pod = suffix.startsWith('pod_');
             if (pod) assert(required.delete(suffix), 'Unknown or duplicate pod group: ' + suffix);
-            walk(node.children, pod ? suffix : part);
+            const indicator = project === 'fiber_modem' && ['linked', 'idle'].includes(suffix);
+            walk(node.children, pod || indicator ? suffix : part);
         }
     }
     walk(model.outliner, project);
@@ -112,7 +113,9 @@ bake('kvn', 'block/drone', 32, 0);
 bake('tx12', 'item/controller', 31, 0.035);
 // The head center is at Y=4 in Blockbench. The head display scale cancels vanilla's 0.625.
 bake('fpv_goggles', 'item/fpv_goggles', 16, 0.25);
-assert(images.size, 'Expected a Blockbench project name: kvn, tx12, fpv_goggles');
+bake('fiber_modem', 'block/fiber_modem', 16, 0);
+bake('fiber_optic_cable', 'item/fiber_optic_cable', 18, 0.5);
+assert(images.size, 'Expected a Blockbench project name: kvn, tx12, fpv_goggles, fiber_modem, fiber_optic_cable');
 mkdirSync(join(assets, 'textures/block'), { recursive: true });
 for (const [name, data] of images) writeFileSync(join(assets, 'textures/block', name), data);
 

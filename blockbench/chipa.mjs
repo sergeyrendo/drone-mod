@@ -42,7 +42,7 @@ function track(group, clip) {
 }
 const gun = ([x,y,z]) => [x/16, (y-4)/16, z/16];
 json('animations/chipa.json', parts.slice(0,4).map(group => ({
-    pivot: gun(group.origin).map(round), shoot: track(group,'shoot'), reload: track(group,'reload')
+    pivot: gun(group.origin).map(round), shoot: track(group,'shoot')
 })));
 // The server integrates flight in world space. Keep the clip's spin and unfolding on both sides.
 const {scale,rotation} = track(parts[4], 'shoot');

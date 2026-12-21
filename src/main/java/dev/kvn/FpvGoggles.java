@@ -43,6 +43,7 @@ final class FpvGoggles extends Item implements Equipable {
             player.displayClientMessage(Component.translatable("kvn.goggles.failed"), true);
             return;
         }
+        if (!drone.checkSignal(player)) return;
         StackData.update(stack, tag -> {
             tag.putInt("DroneId", drone.getId());
             tag.putLong("PoweredAt", player.level().getGameTime());
@@ -54,7 +55,7 @@ final class FpvGoggles extends Item implements Equipable {
         if (!(holder instanceof ServerPlayer player) || !FlightControl.powered(stack)) return;
         Drone drone = FlightControl.find(level, stack);
         if (stack != player.getItemBySlot(EquipmentSlot.HEAD) || !FlightControl.previewHand(player.getMainHandItem(), stack)
-                || (!FlightControl.lost(stack) && (drone == null || !drone.available(player)))) {
+                || (!FlightControl.lost(stack) && (drone == null || !drone.available(player) || !drone.signal()))) {
             FlightControl.stop(stack, level);
         }
     }

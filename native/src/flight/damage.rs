@@ -1,4 +1,4 @@
-//! Off-centre net impacts, motion with a damaged rotor, and ground contact.
+//! Off-centre net impacts and motion with a damaged rotor.
 use super::{attitude, length, product, Quaternion, GRAVITY, MASS};
 use crate::arrays::{read, write};
 use jni_sys::{jclass, jdoubleArray, JNIEnv};
@@ -22,47 +22,6 @@ fn catch_net([vx, vy, vz, ix, iy, iz, ax, ay, az]: [f64; 9]) -> [f64; 6] {
         0.42,
     );
     [dx, dy, dz, sx, sy, sz]
-}
-
-fn tumble([vx, vy, vz, sx, sy, sz, ground, blocked]: [f64; 8]) -> [f64; 6] {
-    let spin = if sx * sx + sy * sy + sz * sz <= 1e-6 {
-        1.0
-    } else if blocked != 0.0 {
-        -0.32
-    } else if ground != 0.0 {
-        0.48
-    } else {
-        0.965
-    };
-    let friction = if ground != 0.0 { 0.48 } else { 0.88 };
-    let [dx, dy, dz] = if ground != 0.0 && vx * vx + vz * vz < 0.0001 {
-        [0.0; 3]
-    } else {
-        [vx * friction, vy * 0.955, vz * friction]
-    };
-    [dx, dy - 0.065, dz, sx * spin, sy * spin, sz * spin]
-}
-
-fn rebound([vx, vy, vz, sx, sy, sz, ground, hit_x, hit_z]: [f64; 9]) -> [f64; 6] {
-    let spin = if hit_x != 0.0 || hit_z != 0.0 {
-        -0.45
-    } else {
-        1.0
-    };
-    if ground == 0.0 || vy > -0.24 {
-        return [0.0, 0.0, 0.0, sx * spin, sy * spin, sz * spin];
-    }
-    let dx = if hit_x != 0.0 { 0.0 } else { vx * 0.55 };
-    let dz = if hit_z != 0.0 { 0.0 } else { vz * 0.55 };
-    let spin = spin * -0.42;
-    [
-        dx,
-        -vy * 0.25,
-        dz,
-        sx * spin - vz * 0.3,
-        sy * spin,
-        sz * spin + vx * 0.3,
-    ]
 }
 
 fn slerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
@@ -126,21 +85,16 @@ fn damaged(input: [f64; 14]) -> [f64; 8] {
 }
 
 step!(Java_dev_kvn_FlightPhysics_catchNet, catch_net);
-step!(Java_dev_kvn_FlightPhysics_tumble, tumble);
-step!(Java_dev_kvn_FlightPhysics_rebound, rebound);
 step!(Java_dev_kvn_FlightPhysics_damaged, damaged);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn net_limits_and_ground_bounce() {
+    fn net_limits() {
         let v = catch_net([0., 0., 0., 0., 0., 5., 1., 0., 0.]);
         assert!((length(v[0], v[1], v[2]) - 0.42).abs() < 1e-10);
         assert!((length(v[3], v[4], v[5]) - 0.32).abs() < 1e-10);
-        let b = rebound([1., -0.4, 1., 0., 0., 0., 1., 1., 0.]);
-        assert_eq!(b, [0., 0.1, 0.55, -0.3, 0., 0.3]);
-        assert_eq!(tumble([0., -0.1, 0., 0., 0., 0., 1., 0.])[1], -0.065);
     }
 
     #[test]

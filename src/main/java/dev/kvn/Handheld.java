@@ -49,7 +49,8 @@ public final class Handheld {
                     || !level.mayInteract(player, pos)) return InteractionResult.FAIL;
             Vec3 base = Vec3.atBottomCenterOf(pos);
             if (face == Direction.UP) base = base.with(Direction.Axis.Y, context.getClickLocation().y);
-            var type = this == KvnMod.DRONE_ITEM.get() ? KvnMod.FLYING_DRONE.get() : KvnMod.MAVIC_ENTITY.get();
+            var type = this == KvnMod.DRONE_ITEM.get() ? KvnMod.FLYING_DRONE.get()
+                    : this == KvnMod.SWIFT.get() ? KvnMod.SWIFT_ENTITY.get() : KvnMod.MAVIC_ENTITY.get();
             var box = type.getDimensions().makeBoundingBox(base);
             if (box.minY < level.getMinBuildHeight() || box.maxY > level.getMaxBuildHeight()
                     || !level.getWorldBorder().isWithinBounds(box) || !level.noCollision(box)
@@ -58,6 +59,7 @@ public final class Handheld {
                 Drone drone = type.create(level);
                 if (drone == null) return InteractionResult.FAIL;
                 drone.place(player, base);
+                if (drone instanceof Swift swift && !swift.fits()) return InteractionResult.FAIL;
                 if (drone instanceof Mavic mavic) {
                     mavic.loadItem(context.getItemInHand());
                     if (!level.noCollision(mavic.getBoundingBox())) return InteractionResult.FAIL;

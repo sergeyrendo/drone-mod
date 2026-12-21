@@ -14,13 +14,14 @@ import static dev.kvn.OrientedBox.Part.*;
 /** Render and collision snapshots share the native Blockbench part definitions. */
 public final class Airframe {
     public record Rotor(float x, float y, float z, int sign, float rest) {}
-    private static final int KVN = 0, MAVIC = 1, HORNET = 2;
+    private static final int KVN = 0, MAVIC = 1, HORNET = 2, SWIFT = 3;
     private static final int STRIDE = 24, MAX_PARTS = 45;
     private static final OrientedBox.Part[] PARTS = {BODY, ARM, MOTOR, BLADE, LEG, CAMERA, POD, RACK, SOCKET};
     // Keep the entire snapshot for batched ray and movement queries.
     private final double[] parts = new double[MAX_PARTS * STRIDE];
-    public static final List<Rotor> MAVIC_ROTORS = rotors(true);
-    private static final List<Rotor> KVN_ROTORS = rotors(false);
+    public static final List<Rotor> MAVIC_ROTORS = rotors(MAVIC);
+    private static final List<Rotor> KVN_ROTORS = rotors(KVN);
+    private static final List<Rotor> SWIFT_ROTORS = rotors(SWIFT);
     private static final float[] SOCKETS = new float[Drum.SIZE * 2];
 
     static {
@@ -30,9 +31,9 @@ public final class Airframe {
         }
     }
 
-    private static List<Rotor> rotors(boolean mavic) {
+    private static List<Rotor> rotors(int model) {
         float[] data = new float[4 * 5];
-        NativeCore.rotors(mavic, data);
+        NativeCore.rotors(model, data);
         List<Rotor> rotors = new ArrayList<>(4);
         for (int i = 0; i < data.length; i += 5) {
             rotors.add(new Rotor(data[i], data[i + 1], data[i + 2], (int)data[i + 3], data[i + 4]));
@@ -72,7 +73,7 @@ public final class Airframe {
     }
 
     public static Rotor rotor(Drone drone, int index) {
-        return (drone instanceof Mavic ? MAVIC_ROTORS : KVN_ROTORS).get(index);
+        return (drone instanceof Mavic ? MAVIC_ROTORS : drone instanceof Swift ? SWIFT_ROTORS : KVN_ROTORS).get(index);
     }
     private final List<OrientedBox> boxes;
     private final AABB bounds;
@@ -82,6 +83,7 @@ public final class Airframe {
         Vec3 base = client ? drone.getPosition(partial) : drone.position();
         int model = drone instanceof Hornet ? HORNET : drone instanceof Mavic ? MAVIC : KVN;
         int layout = -1;
+        float[] mounts = SOCKETS;
         Quaternionf attitude;
         if (drone instanceof Mavic m) {
             base = base.add(0, m.bodyOffset(), 0);
@@ -89,6 +91,12 @@ public final class Airframe {
             attitude = MavicCamera.body(m, client ? m.getViewYRot(partial) : m.getYRot(), partial);
         } else {
             attitude = drone.orientation(partial);
+            if (drone instanceof Swift swift) {
+                model = SWIFT;
+                base = base.add(0, swift.pivot(), 0);
+                layout = swift.battery().isEmpty() ? 0 : 1;
+                mounts = swift.mount();
+            }
         }
 
         int broken = 0;
@@ -96,7 +104,7 @@ public final class Airframe {
             if (drone.brokenRotor(i)) broken |= 1 << i;
         }
         int count = NativeCore.airframe(model, layout, broken, drone.rotorAngle(partial), Drone.SCALE,
-                attitude.x, attitude.y, attitude.z, attitude.w, SOCKETS, parts);
+                attitude.x, attitude.y, attitude.z, attitude.w, mounts, parts);
         boxes = new ArrayList<>(count);
         AABB total = null;
         for (int i = 0; i < count * STRIDE; i += STRIDE) {

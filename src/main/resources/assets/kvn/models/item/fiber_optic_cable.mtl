@@ -1,0 +1,4 @@
+newmtl fiber_optic_cable
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fiber_optic_cable

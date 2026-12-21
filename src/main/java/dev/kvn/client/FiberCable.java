@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -28,45 +29,92 @@ import java.util.WeakHashMap;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FiberCable {
     private static final Map<Drone, FiberCable> CABLES = new WeakHashMap<>();
-    private static final double STEP = 0.8;
-    private static final int LIMIT = 160;
-    private final List<Vec3> path = new ArrayList<>();
+    private static final double STEP = 0.5;
+    private static final int LIMIT = NativeClient.FIBER_NODES;
+    private final double[] nodes = new double[LIMIT * 6], floors = new double[LIMIT];
+    private final Vec3 outlet;
+    // Older sections stop simulating but stay visible, including near the pilot.
+    private final List<Vec3> laid = new ArrayList<>();
+    private int count = 2;
     private Vec3 payout;
-    private int lastTick = -1;
 
-    private FiberCable(BlockPos anchor) {
-        payout = Vec3.atBottomCenterOf(anchor).add(0, 0.04, 0);
-        path.add(payout);
+    private FiberCable(Vec3 outlet) {
+        this.outlet = payout = outlet;
+        pin(0, outlet);
+    }
+
+    private void pin(int index, Vec3 p) {
+        int i = index * 6;
+        nodes[i] = nodes[i + 3] = p.x;
+        nodes[i + 1] = nodes[i + 4] = p.y;
+        nodes[i + 2] = nodes[i + 5] = p.z;
+    }
+
+    private Vec3 point(int index, float partial) {
+        int i = index * 6;
+        return new Vec3(Mth.lerp(partial, nodes[i + 3], nodes[i]),
+                Mth.lerp(partial, nodes[i + 4], nodes[i + 1]), Mth.lerp(partial, nodes[i + 5], nodes[i + 2]));
     }
 
     private void update(Drone drone, Vec3 tail) {
-        if (lastTick == drone.tickCount) return;
-        lastTick = drone.tickCount;
-        Vec3 last = payout;
-        // A new observer may start tracking a drone far from its launch point.
-        if (last.distanceTo(tail) > STEP * LIMIT) {
-            path.clear();
-            last = tail.add(last.subtract(tail).normalize().scale(STEP * (LIMIT - 1)));
-            path.add(last);
+        // A new observer or teleport must not create kilometres of particles in a single tick.
+        if (payout.distanceTo(tail) > STEP * LIMIT) {
+            laid.clear();
+            count = 2;
+            payout = tail.add(payout.subtract(tail).normalize().scale(STEP * (LIMIT - 2)));
+            pin(0, payout);
         }
-        while (last.distanceToSqr(tail) > STEP * STEP) {
-            last = last.add(tail.subtract(last).normalize().scale(STEP));
-            path.add(last);
-            if (path.size() > LIMIT) path.remove(0);
+        while (payout.distanceToSqr(tail) > STEP * STEP) {
+            if (count == LIMIT) {
+                laid.add(point(0, 1));
+                count--;
+                System.arraycopy(nodes, 6, nodes, 0, 6 * count);
+                pin(0, point(0, 1));
+            }
+            payout = payout.add(tail.subtract(payout).normalize().scale(STEP));
+            pin(count - 1, payout);
+            count++;
         }
-        payout = last;
-        // Settle the trailing line onto loaded surfaces without loading terrain for the effect.
+        pin(count - 1, tail);
         var level = drone.level();
-        for (int i = path.size() - 1; i > 0; i--) {
-            Vec3 p = path.get(i);
-            Vec3 next = i + 1 == path.size() ? tail : path.get(i + 1);
-            Vec3 prev = path.get(i - 1);
-            double y = Math.max(p.y - 0.12, (prev.y + next.y) * 0.5 - 0.055);
-            BlockPos block = BlockPos.containing(p.x, y - 0.025, p.z);
-            if (!level.hasChunkAt(block)) continue;
-            var shape = level.getBlockState(block).getCollisionShape(level, block);
-            if (!shape.isEmpty()) y = Math.max(y, block.getY() + shape.max(Direction.Axis.Y) + 0.025);
-            if (Math.abs(p.y - y) > 0.0001) path.set(i, p.with(Direction.Axis.Y, y));
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int i = 1; i < count - 1; i++) {
+            int j = i * 6;
+            double x = nodes[j], y = nodes[j + 1], z = nodes[j + 2];
+            pos.set(x, y, z);
+            floors[i] = y;
+            if (!level.hasChunkAt(pos)) continue;
+            floors[i] = level.getMinBuildHeight();
+            // Sample the surface under the particle, including partial blocks and stairs.
+            for (int dy = 0; dy <= 1; dy++, pos.move(Direction.DOWN)) {
+                var shape = level.getBlockState(pos).getCollisionShape(level, pos);
+                if (shape.isEmpty()) continue;
+                double height = shape.max(Direction.Axis.Y, z - pos.getZ(), x - pos.getX());
+                floors[i] = Math.max(floors[i], pos.getY() + height + 0.012);
+            }
+        }
+        NativeClient.fiber(nodes, floors, count, STEP);
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            CABLES.clear();
+            return;
+        }
+        if (mc.isPaused()) return;
+        CABLES.keySet().removeIf(d -> d.isRemoved() || d.level() != mc.level || d.cableAnchor().isEmpty());
+        for (var entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof Drone drone) || drone.cableAnchor().isEmpty()) continue;
+            var fiber = CABLES.get(drone);
+            Vec3 outlet = drone.fiberOutlet();
+            if (fiber == null || !fiber.outlet.equals(outlet)) {
+                fiber = new FiberCable(outlet);
+                CABLES.put(drone, fiber);
+            }
+            var pivot = drone.position().add(0, Drone.SCALE * 0.5, 0);
+            fiber.update(drone, local(pivot, drone.orientation(1), 0, 10.65f, -40.75f));
         }
     }
 
@@ -81,18 +129,22 @@ public final class FiberCable {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Vec3 eye = event.getCamera().getPosition();
+        // A subpixel strip breaks up on grass. Project a little over one pixel across
+        // at the current FOV, keeping the close-up diameter at six millimetres.
+        double pixel = 1.12 / (mc.getWindow().getHeight() * Math.abs(event.getProjectionMatrix().m11()));
         var buffers = mc.renderBuffers().bufferSource();
-        for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof Drone drone) || drone.cableAnchor().isEmpty()) continue;
-            var fiber = CABLES.computeIfAbsent(drone, d -> new FiberCable(d.cableAnchor().orElseThrow()));
+        for (var entry : CABLES.entrySet()) {
+            Drone drone = entry.getKey();
+            if (drone.level() != mc.level || drone.isRemoved() || drone.cableAnchor().isEmpty()) continue;
+            var fiber = entry.getValue();
+            var matrix = event.getPoseStack().last().pose();
+            fiber.drawLaid(mc, eye, matrix, pixel);
             float t = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             var pivot = drone.getPosition(t).add(0, Drone.SCALE * 0.5, 0);
+            if (pivot.distanceToSqr(eye) > 256 * 256) continue;
             Quaternionf rotation = drone.orientation(t);
-            Vec3 tail = local(pivot, rotation, 0, 10, -33);
-            fiber.update(drone, tail);
-            if (pivot.distanceToSqr(eye) > 192 * 192) continue;
+            Vec3 tail = local(pivot, rotation, 0, 10.65f, -40.75f);
             var vertices = buffers.getBuffer(RenderType.leash());
-            var matrix = event.getPoseStack().last().pose();
             int light = LevelRenderer.getLightColor(mc.level, drone.blockPosition());
             Vec3 from = tail;
             // The first half-turn takes up slack, then the line climbs around the rear hub.
@@ -108,30 +160,57 @@ public final class FiberCable {
                     Vec3 hub = local(pivot, rotation, rotor.x() + Mth.sin(a) * 4,
                             rotor.y() - 5 + u * 5, rotor.z() - Mth.cos(a) * 4);
                     Vec3 to = tail.lerp(hub, wrap);
-                    segment(vertices, matrix, light, eye, from, to);
+                    segment(vertices, matrix, light, eye, pixel, from, to);
                     from = to;
                 }
             }
-            for (int i = fiber.path.size() - 1; i >= 0; i--) {
-                Vec3 to = fiber.path.get(i);
-                segment(vertices, matrix, light, eye, from, to);
+            // Round the corners between particles without moving either plug.
+            Vec3 previous = from;
+            Vec3 middle = fiber.point(fiber.count - 2, t);
+            for (int i = fiber.count - 3; i >= 0; i--) {
+                Vec3 next = fiber.point(i, t);
+                Vec3 a = middle.lerp(previous, 0.22), b = middle.lerp(next, 0.22);
+                segment(vertices, matrix, light, eye, pixel, from, a);
+                segment(vertices, matrix, light, eye, pixel, a, b);
+                from = b;
+                previous = middle;
+                middle = next;
+            }
+            segment(vertices, matrix, light, eye, pixel, from, middle);
+            buffers.endBatch(RenderType.leash());
+        }
+    }
+
+    private void drawLaid(Minecraft mc, Vec3 eye, Matrix4f matrix, double pixel) {
+        var buffers = mc.renderBuffers().bufferSource();
+        // Cull runs of about 32 m together. End a triangle strip before skipping terrain.
+        for (int first = 0; first < laid.size(); first += 64) {
+            Vec3 from = laid.get(first);
+            if (from.distanceToSqr(eye) > 192 * 192) continue;
+            var vertices = buffers.getBuffer(RenderType.leash());
+            int light = LevelRenderer.getLightColor(mc.level, BlockPos.containing(from));
+            for (int i = first + 1; i <= Math.min(first + 64, laid.size()); i++) {
+                Vec3 to = i < laid.size() ? laid.get(i) : point(0, 1);
+                segment(vertices, matrix, light, eye, pixel, from, to);
                 from = to;
             }
             buffers.endBatch(RenderType.leash());
         }
     }
 
-    // A thin camera-facing strip with a light edge so the fibre reads against grass and sky.
-    private static void segment(VertexConsumer vertices, Matrix4f pose, int light, Vec3 eye, Vec3 start, Vec3 end) {
+    // A fine silver thread. The two edges catch different amounts of light against grass.
+    private static void segment(VertexConsumer vertices, Matrix4f pose, int light, Vec3 eye, double pixel,
+                                Vec3 start, Vec3 end) {
         Vec3 a = start.subtract(eye), b = end.subtract(eye);
         Vec3 normal = a.cross(b).normalize();
         if (normal.lengthSqr() == 0) return;
-        for (Vec3 point : new Vec3[]{a, b}) {
-            Vec3 edge = normal.scale(Mth.clamp(point.length() * 0.0014, 0.009, 0.035));
+        for (int i = 0; i < 2; i++) {
+            Vec3 point = i == 0 ? a : b;
+            Vec3 edge = normal.scale(Mth.clamp(point.length() * pixel, 0.003, 0.035));
             vertices.addVertex(pose, (float)(point.x-edge.x), (float)(point.y-edge.y), (float)(point.z-edge.z))
-                    .setColor(21, 25, 30, 255).setLight(light);
+                    .setColor(153, 170, 164, 255).setLight(light);
             vertices.addVertex(pose, (float)(point.x+edge.x), (float)(point.y+edge.y), (float)(point.z+edge.z))
-                    .setColor(142, 159, 166, 255).setLight(light);
+                    .setColor(251, 255, 236, 255).setLight(light);
         }
     }
 }

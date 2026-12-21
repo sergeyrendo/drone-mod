@@ -14,14 +14,14 @@ fn length(x: f64, y: f64, z: f64) -> f64 {
     (x * x + y * y + z * z).sqrt()
 }
 
-fn damped(x: f64, y: f64, z: f64) -> [f64; 3] {
-    let drag = 1.0 + (0.025 + 0.065 * length(x, y, z)) / MASS;
+fn damped(x: f64, y: f64, z: f64, mass: f64) -> [f64; 3] {
+    let drag = 1.0 + (0.025 + 0.065 * length(x, y, z)) / mass;
     [x / drag, y / drag, z / drag]
 }
 
-fn unpowered([x, y, z, landed]: [f64; 4]) -> [f64; 3] {
+fn unpowered([x, y, z, landed, mass]: [f64; 5]) -> [f64; 3] {
     let friction = if landed != 0.0 { 0.65 } else { 1.0 };
-    damped(x * friction, y - GRAVITY, z * friction)
+    damped(x * friction, y - GRAVITY, z * friction, mass)
 }
 
 type Quaternion = [f64; 4];
@@ -51,26 +51,27 @@ fn attitude(q: Quaternion, yaw: f64, pitch: f64, roll: f64) -> Quaternion {
     q.map(|n| n / norm)
 }
 
-fn fpv(input: [f64; 17]) -> [f64; 16] {
-    let [vx, vy, vz, qx, qy, qz, qw, power, change, motor, yaw_rate, turn, pitch, roll, cable_yaw, cable_pitch, cable_roll] =
+fn fpv(input: [f64; 18]) -> [f64; 16] {
+    let [vx, vy, vz, qx, qy, qz, qw, power, change, motor, yaw_rate, turn, pitch, roll, cable_yaw, cable_pitch, cable_roll, mass] =
         input;
     let power = (power + change).clamp(0.0, 100.0);
-    let motor = motor + (power - motor) * 0.18 / MASS;
-    let yaw = yaw_rate + (turn * 3.0 - yaw_rate) * 0.20 / MASS;
-    let step = |v: f64| (v * 0.28).clamp(-14.0, 14.0) / MASS;
+    let motor = motor + (power - motor) * 0.18 / mass;
+    let yaw = yaw_rate + (turn * 3.0 - yaw_rate) * 0.20 / mass;
+    let step = |v: f64| (v * 0.28).clamp(-14.0, 14.0) / mass;
     let (dp, dr) = (step(pitch), step(roll));
     let [x, y, z, w] = attitude([qx, qy, qz, qw], yaw, dp, dr);
     let force = GRAVITY
         * if motor <= 50.0 {
             motor / 50.0
         } else {
-            1.0 + (motor - 50.0) / (85.0 * MASS)
+            1.0 + (motor - 50.0) / (85.0 * mass)
         };
     // Rotate the unit up vector by the current normalized quaternion.
     let [vx, vy, vz] = damped(
-        vx + 2.0 * (x * y - z * w) * force / MASS,
+        vx + 2.0 * (x * y - z * w) * force / mass,
         vy + (1.0 - 2.0 * (x * x + z * z)) * force - GRAVITY,
-        vz + 2.0 * (y * z + x * w) * force / MASS,
+        vz + 2.0 * (y * z + x * w) * force / mass,
+        mass,
     );
     let (cy, cp, cr) = (cable_yaw + yaw, cable_pitch + dp, cable_roll + dr);
     let mut twist = if cy.abs() > cp.abs() { cy } else { cp };
@@ -99,8 +100,8 @@ fn fpv(input: [f64; 17]) -> [f64; 16] {
     ]
 }
 
-fn mavic(input: [f64; 15]) -> [f64; 8] {
-    let [vx, vy, vz, forward, right, lift, loaded, powered, hovering, ready, mut yaw, mut pitch, mut target_yaw, target_pitch, mut camera_yaw] =
+fn mavic(input: [f64; 17]) -> [f64; 8] {
+    let [vx, vy, vz, forward, right, lift, loaded, powered, hovering, ready, mut yaw, mut pitch, mut target_yaw, target_pitch, mut camera_yaw, lean_x, lean_z] =
         input;
     if ready != 0.0 {
         if powered != 0.0 {
@@ -113,7 +114,8 @@ fn mavic(input: [f64; 15]) -> [f64; 8] {
         camera_yaw += 0.50 * wrap(yaw + pan - camera_yaw);
         pitch += 0.45 * (target_pitch - pitch);
     }
-    let (velocity, power) = if powered == 0.0 {
+    let lean = lean_x.hypot(lean_z).min(1.0);
+    let (velocity, power) = if powered == 0.0 && !(hovering != 0.0 && lean > 0.0) {
         let v = if hovering != 0.0 {
             [0.0; 3]
         } else {
@@ -123,13 +125,16 @@ fn mavic(input: [f64; 15]) -> [f64; 8] {
     } else {
         let speed = if loaded != 0.0 { 0.38 } else { 0.46 };
         let magnitude = right.hypot(forward);
-        let factor = speed / magnitude.max(1.0);
+        let control = 1.0 - 0.42 * lean;
+        let factor = control * speed / magnitude.max(1.0);
         let (s, c) = (-camera_yaw.to_radians()).sin_cos();
-        let dx = (-right * c + forward * s) * factor;
-        let dz = (forward * c + right * s) * factor;
+        // Stick input follows the camera. Drift follows the airframe, including during free look.
+        let (sy, cy) = (-yaw.to_radians()).sin_cos();
+        let dx = (-right * c + forward * s) * factor + 0.145 * (lean_x * cy + lean_z * sy);
+        let dz = (forward * c + right * s) * factor + 0.145 * (lean_z * cy - lean_x * sy);
         let v = [
             vx + 0.24 * (dx - vx),
-            vy + 0.24 * (0.24 * lift - vy),
+            vy + 0.24 * (0.24 * lift * control - 0.04 * lean - vy),
             vz + 0.24 * (dz - vz),
         ];
         let power = 48.0 + lift * 14.0 + if magnitude > 0.0 { 8.0 } else { 0.0 };
@@ -237,7 +242,8 @@ mod tests {
     use super::*;
     #[test]
     fn level_at_half_power() {
-        let mut state = [0.0; 17];
+        let mut state = [0.0; 18];
+        state[17] = MASS;
         state[6] = 1.0;
         state[7] = 50.0;
         state[9] = 50.0;
@@ -248,7 +254,8 @@ mod tests {
 
     #[test]
     fn fpv_saturates_and_tracks_roll_past_one_revolution() {
-        let mut state = [0.0; 17];
+        let mut state = [0.0; 18];
+        state[17] = MASS;
         state[6] = 1.0;
         state[7] = 100.0;
         state[8] = 1.0;
@@ -264,11 +271,30 @@ mod tests {
     #[test]
     fn mavic_gimbal_uses_short_path_and_loaded_speed() {
         let result = mavic([
-            0., 0., 0., 1., 1., 0., 1., 1., 0., 1., 179., 0., -179., 0., 179.,
+            0., 0., 0., 1., 1., 0., 1., 1., 0., 1., 179., 0., -179., 0., 179., 0., 0.,
         ]);
         assert!((result[3] - 179.42).abs() < 1e-8);
         assert!((result[0].hypot(result[2]) - 0.24 * 0.38).abs() < 1e-8);
         assert_eq!(result[7], 56.0);
+    }
+
+    #[test]
+    fn mavic_drift_follows_the_frame_and_can_be_countered() {
+        let mut state = [0.; 17];
+        state[7] = 1.;
+        state[10] = 90.;
+        state[15] = 1.;
+        let coast = mavic(state);
+        assert!(coast[0].abs() < 1e-8 && coast[2] > 0. && coast[1] < 0.);
+        state[3] = -1.;
+        state[5] = 1.;
+        let recover = mavic(state);
+        assert!(recover[2] < 0. && recover[1] > 0.);
+        state[7] = 0.;
+        state[8] = 1.;
+        state[3] = 0.;
+        state[5] = 0.;
+        assert_eq!(mavic(state)[2], coast[2]);
     }
 
     #[test]

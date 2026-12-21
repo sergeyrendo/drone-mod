@@ -204,10 +204,6 @@ public final class SkyRangerClient {
         }
         boolean reload = false, radar = false, lock = false;
         while (RELOAD.consumeClick()) reload = true;
-        if (reload && sky == null && mc.player != null && mc.screen == null && !mc.isPaused()
-                && mc.player.getMainHandItem().is(KvnMod.CHIPA.get())) {
-            FlightControl.chipa(dev.kvn.Chipa.Action.RELOAD);
-        }
         while (RADAR.consumeClick()) radar = true;
         while (LOCK.consumeClick()) lock = true;
         boolean belt=false;

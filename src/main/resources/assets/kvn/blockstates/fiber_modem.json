@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "facing=north,lit=false": {
+      "model": "kvn:block/fiber_modem",
+      "y": 0
+    },
+    "facing=east,lit=false": {
+      "model": "kvn:block/fiber_modem",
+      "y": 90
+    },
+    "facing=south,lit=false": {
+      "model": "kvn:block/fiber_modem",
+      "y": 180
+    },
+    "facing=west,lit=false": {
+      "model": "kvn:block/fiber_modem",
+      "y": 270
+    },
+    "facing=north,lit=true": {
+      "model": "kvn:block/fiber_modem_linked",
+      "y": 0
+    },
+    "facing=east,lit=true": {
+      "model": "kvn:block/fiber_modem_linked",
+      "y": 90
+    },
+    "facing=south,lit=true": {
+      "model": "kvn:block/fiber_modem_linked",
+      "y": 180
+    },
+    "facing=west,lit=true": {
+      "model": "kvn:block/fiber_modem_linked",
+      "y": 270
+    }
+  }
+}

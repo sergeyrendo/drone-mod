@@ -26,6 +26,10 @@ final class NativeClient {
 
     static native float[] normals(float[] vertices);
 
+    static final int FIBER_NODES = 192;
+    // Interleaved XYZ and previous XYZ for each node. Java pins both ends before each step.
+    static native void fiber(double[] state, double[] floors, int count, double step);
+
     static final int SHOES = 84;
     // Wheel angles (road, drive, roller), then one Y/Z/angle triple per shoe.
     static native void belt(float[] path, long previousWheels, long currentWheels,

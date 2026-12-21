@@ -1,0 +1,13 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/block/fiber_modem.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/fpv_panel"
+  },
+  "visibility": {
+    "linked": false
+  }
+}

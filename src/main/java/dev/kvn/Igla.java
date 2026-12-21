@@ -110,6 +110,7 @@ public final class Igla extends Item {
     }
 
     public static Vec3 center(Drone drone, float partial) {
+        if (drone instanceof Swift swift) return drone.getPosition(partial).add(0, swift.pivot(), 0);
         return drone.getPosition(partial).add(0, drone instanceof Mavic m ? m.bodyOffset() + 4.9 / 40 : Drone.SCALE / 2, 0);
     }
 

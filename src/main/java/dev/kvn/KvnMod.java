@@ -9,17 +9,21 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import java.util.List;
 import java.util.function.Supplier;
 
 @Mod(KvnMod.ID)
 public final class KvnMod {
     public static final String ID = "kvn";
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(Registries.BLOCK, ID);
+    private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(Registries.ITEM, ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, ID);
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
@@ -69,6 +73,34 @@ public final class KvnMod {
     public static final Supplier<Block> DRONE = BLOCKS.register("drone", DroneBlock::new);
     public static final Supplier<Item> DRONE_ITEM = ITEMS.register("drone",
             () -> new Handheld.DroneItem(true));
+    public static final Supplier<EntityType<Swift>> SWIFT_ENTITY = ENTITIES.register("swift",
+            () -> EntityType.Builder.<Swift>of(Swift::new, MobCategory.MISC)
+                    .sized(0.94f, 0.44f).clientTrackingRange(32).updateInterval(1).build("kvn:swift"));
+    public static final Supplier<Item> SWIFT = ITEMS.register("swift", () -> new Handheld.DroneItem());
+    public static final Supplier<Item> SWIFT_BATTERY = ITEMS.register("swift_battery",
+            () -> new Item(new Item.Properties().stacksTo(16)));
+    public static final List<Supplier<Item>> SWIFT_PODS = List.of(
+            swiftPod("standard", 0.090, Swift.Shape.LONG, 0),
+            swiftPod("copper", 0.085, Swift.Shape.LONG, 18.62f),
+            swiftPod("compact", 0.070, Swift.Shape.COMPACT, 0),
+            swiftPod("compact_copper", 0.065, Swift.Shape.COMPACT, 13.53f),
+            swiftPod("rib_spring", 0.100, Swift.Shape.RIB, 0),
+            swiftPod("rib_copper", 0.095, Swift.Shape.RIB, 17.76f),
+            swiftPod("tbg_7_copper", 0.110, Swift.Shape.TBG, 14.49f),
+            swiftPod("umber_copper", 0.080, Swift.Shape.UMBER, 16.87f));
+
+    private static Supplier<Item> swiftPod(String name, double mass, Swift.Shape shape, float loopEnd) {
+        return ITEMS.register("swift_" + name, () -> new Swift.Pod(mass, shape, loopEnd));
+    }
+
+    public static final Supplier<Block> FIBER_MODEM = BLOCKS.register("fiber_modem", FiberModem::new);
+    static final Supplier<BlockEntityType<FiberModem.Port>> FIBER_PORT = BLOCK_ENTITIES.register("fiber_modem",
+            () -> BlockEntityType.Builder.of(FiberModem.Port::new, FIBER_MODEM.get()).build(null));
+    public static final Supplier<Item> MODEM_ITEM = ITEMS.register("fiber_modem",
+            () -> new BlockItem(FIBER_MODEM.get(), new Item.Properties().stacksTo(1)));
+    public static final Supplier<Item> FIBER_5KM = ITEMS.register("fiber_cable_5km", () -> new FiberSpool(5000));
+    public static final Supplier<Item> FIBER_10KM = ITEMS.register("fiber_cable_10km", () -> new FiberSpool(10000));
+    public static final Supplier<Item> FIBER_15KM = ITEMS.register("fiber_cable_15km", () -> new FiberSpool(15000));
     public static final Supplier<Item> CONTROLLER = ITEMS.register("controller",
             Handheld.Radio::new);
     public static final Supplier<Item> FPV_GOGGLES = ITEMS.register("fpv_goggles", FpvGoggles::new);
@@ -123,6 +155,7 @@ public final class KvnMod {
                 net.neoforged.bus.api.EventPriority.HIGHEST, SkySight::pressureWave);
         NativeLoader.load();
         BLOCKS.register(bus);
+        BLOCK_ENTITIES.register(bus);
         ITEMS.register(bus);
         SOUNDS.register(bus);
         PARTICLES.register(bus);
@@ -134,6 +167,13 @@ public final class KvnMod {
                     output.accept(DRONE_ITEM.get());
                     output.accept(CONTROLLER.get());
                     output.accept(FPV_GOGGLES.get());
+                    output.accept(SWIFT.get());
+                    output.accept(SWIFT_BATTERY.get());
+                    for (var pod : SWIFT_PODS) output.accept(pod.get());
+                    output.accept(MODEM_ITEM.get());
+                    output.accept(FIBER_5KM.get());
+                    output.accept(FIBER_10KM.get());
+                    output.accept(FIBER_15KM.get());
                     output.accept(CHUYKA.get());
                     output.accept(CHUYKA_PINK.get());
                     output.accept(MAVIC.get());

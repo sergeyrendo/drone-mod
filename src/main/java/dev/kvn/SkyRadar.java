@@ -22,6 +22,7 @@ public final class SkyRadar {
     public static Vec3 center(Entity e, float partial) {
         if (e instanceof Hornet) return e.getPosition(partial).add(0,Hornet.PIVOT,0);
         if (e instanceof Mavic m) return Igla.center(m,partial);
+        if (e instanceof Swift swift) return Igla.center(swift,partial);
         if (e instanceof Drone d) {
             Vec3 origin = d.getPosition(partial).add(0,Drone.SCALE/2,0);
             return origin.add(OrientedBox.rotate(d.orientation(partial),new Vec3(0,5*Drone.SCALE/32,0)));

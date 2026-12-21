@@ -5,7 +5,7 @@ import net.minecraft.world.phys.Vec3;
 /** Exercise the packaged JNI symbols and array contracts from the JVM. */
 public final class FlightPhysicsTest {
     public static void main(String[] args) {
-        double[] input = {0, 0, 0, 0, 0, 0, 1, 50, 0, 50, 0, 0, 0, 0, 0, 0, 0};
+        double[] input = {0, 0, 0, 0, 0, 0, 1, 50, 0, 50, 0, 0, 0, 0, 0, 0, 0, 1.5};
         double[] step = new double[16];
         FlightPhysics.fpv(input, step);
         assert FlightPhysics.velocity(step).lengthSqr() == 0;
@@ -13,10 +13,20 @@ public final class FlightPhysicsTest {
         input[12] = 90;
         FlightPhysics.fpv(input, step);
         assert step[2] > 0 && step[1] < 0 && step[10] < 90;
-        assert FlightPhysics.fall(Vec3.ZERO, false).y < 0;
+        double kvn = step[2];
+        input[17] = 1.17;
+        FlightPhysics.fpv(input, step);
+        double loaded = step[2];
+        input[17] = Swift.EMPTY_MASS;
+        FlightPhysics.fpv(input, step);
+        assert step[2] > loaded && loaded > kvn;
+        input[12] = 0;
+        FlightPhysics.fpv(input, step);
+        assert FlightPhysics.velocity(step).lengthSqr() == 0;
+        assert FlightPhysics.fall(Vec3.ZERO, false, 1.5).y < 0;
 
         double[] mavic = new double[8];
-        FlightPhysics.mavic(new double[]{1, 2, 3, 0, 0, 0, 1, 0, 1, 1, 0, 0, 120, 0, 0}, mavic);
+        FlightPhysics.mavic(new double[]{1, 2, 3, 0, 0, 0, 1, 0, 1, 1, 0, 0, 120, 0, 0, 0, 0}, mavic);
         assert FlightPhysics.velocity(mavic).lengthSqr() == 0;
         assert mavic[5] == 45 && mavic[6] == 22.5;
         double[] hornet = new double[7];
@@ -26,10 +36,6 @@ public final class FlightPhysicsTest {
         double[] impact = new double[6];
         FlightPhysics.catchNet(new double[]{0,0,0, 0,0,5, 1,0,0}, impact);
         assert Math.abs(FlightPhysics.spin(impact).length() - 0.32) < 1E-10;
-        FlightPhysics.tumble(new double[]{0,0,0, 0,0,0, 1,0}, impact);
-        assert impact[1] == -0.065;
-        FlightPhysics.rebound(new double[]{1,-0.4,1, 0,0,0, 1,1,0}, impact);
-        assert impact[1] == 0.1 && impact[2] == 0.55;
         FlightPhysics.damaged(new double[]{0,0,0, 0,0,0,1, 0,0, 1,1,1, 1,0}, mavic);
         assert Math.abs(FlightPhysics.rotation(mavic).lengthSquared() - 1) < 1E-6;
         assert mavic[1] < 0 && mavic[7] > 0;

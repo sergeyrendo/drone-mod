@@ -1,0 +1,159 @@
+package dev.kvn;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+public final class Swift extends Drone {
+    static final double EMPTY_MASS = 1.06; // Flight-ready frame with X4, without payload.
+    public static final double UNIT = 1.0 / 24;
+    public static final float NET_X = 0.76f, NET_Y = 0.26f, NET_Z = 0.78f;
+    private static final EntityDataAccessor<ItemStack> BATTERY =
+            SynchedEntityData.defineId(Swift.class, EntityDataSerializers.ITEM_STACK);
+    private static final EntityDataAccessor<ItemStack> PAYLOAD =
+            SynchedEntityData.defineId(Swift.class, EntityDataSerializers.ITEM_STACK);
+    private static final float[] EMPTY_MOUNT = new float[5];
+
+    // Positions relative to the frame group in the supplied Blockbench models.
+    enum Shape {
+        LONG(5.098f, -6.13f, 10.50f, 3.57f),
+        COMPACT(5.027f, -5.81f, 5.42f, 3.46f),
+        RIB(4.728f, -9.09f, 9.64f, 3.33f),
+        TBG(5.050f, -6.74f, 6.41f, 3.50f),
+        UMBER(5.098f, -6.13f, 8.75f, 3.53f);
+
+        final float clearance, back, front, diameter;
+
+        Shape(float clearance, float back, float front, float diameter) {
+            this.clearance = clearance;
+            this.back = back;
+            this.front = front;
+            this.diameter = diameter;
+        }
+    }
+
+    public static final class Pod extends Item {
+        final double mass;
+        final float[] mount;
+
+        Pod(double mass, Shape shape, float loopEnd) {
+            super(new Properties().stacksTo(16));
+            this.mass = mass;
+            mount = new float[]{shape.clearance, shape.back, shape.front, shape.diameter, loopEnd};
+        }
+    }
+
+    Swift(EntityType<? extends Swift> type, Level level) {
+        super(type, level);
+    }
+
+    @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.SWIFT.get()); }
+    public ItemStack battery() { return entityData.get(BATTERY); }
+    public ItemStack payload() { return entityData.get(PAYLOAD); }
+    @Override boolean signal() { return !battery().isEmpty(); }
+
+    @Override protected double flightMass() {
+        return EMPTY_MASS + (payload().getItem() instanceof Pod pod ? pod.mass : 0);
+    }
+
+    float[] mount() {
+        return payload().getItem() instanceof Pod pod ? pod.mount : EMPTY_MOUNT;
+    }
+
+    // Rest on the four motor feet when empty and on the straps when loaded.
+    public double pivot() {
+        return (payload().isEmpty() ? 1.2 : mount()[0]) * UNIT;
+    }
+
+    @Override protected void detonate(ServerLevel server, int slot, Vec3 point, Entity attacker) {
+        if (!payload().isEmpty()) super.detonate(server, slot, point, attacker);
+    }
+
+    boolean fits() {
+        var hull = new Airframe(this, 1);
+        if (!level().getWorldBorder().isWithinBounds(hull.bounds())
+                || hull.bounds().maxY > level().getMaxBuildHeight()) return false;
+        for (var shape : level().getBlockCollisions(this, hull.bounds().deflate(1e-6))) {
+            for (var block : shape.toAabbs()) {
+                for (var box : hull.boxes()) if (box.intersects(block)) return false;
+            }
+        }
+        return true;
+    }
+
+    @Override public InteractionResult interact(Player player, InteractionHand hand) {
+        ItemStack held = player.getItemInHand(hand);
+        boolean battery = held.is(KvnMod.SWIFT_BATTERY.get());
+        if (!held.isEmpty() && !battery && !(held.getItem() instanceof Pod)) return super.interact(player, hand);
+        var hit = Airframe.pick(player, 1);
+        if (hit == null || hit.drone() != this) return InteractionResult.PASS;
+        if (player.isSpectator() || !canService(player)) return InteractionResult.FAIL;
+        if (level().isClientSide) return InteractionResult.SUCCESS;
+
+        if (held.isEmpty()) {
+            if (player.isShiftKeyDown() && (!payload().isEmpty() || !battery().isEmpty())) {
+                var slot = payload().isEmpty() ? BATTERY : PAYLOAD;
+                player.setItemInHand(hand, entityData.get(slot).copy());
+                entityData.set(slot, ItemStack.EMPTY);
+            } else {
+                player.setItemInHand(hand, getPickResult());
+                if (!battery().isEmpty()) player.getInventory().placeItemBackInInventory(battery().copy());
+                if (!payload().isEmpty()) player.getInventory().placeItemBackInInventory(payload().copy());
+                discard();
+                return InteractionResult.CONSUME;
+            }
+        } else {
+            var slot = battery ? BATTERY : PAYLOAD;
+            if (!entityData.get(slot).isEmpty()) {
+                player.displayClientMessage(Component.translatable("kvn.swift.occupied",
+                        entityData.get(slot).getHoverName()), true);
+                return InteractionResult.CONSUME;
+            }
+            entityData.set(slot, held.copyWithCount(1));
+            if (!fits()) {
+                entityData.set(slot, ItemStack.EMPTY);
+                player.displayClientMessage(Component.translatable("kvn.swift.space"), true);
+                return InteractionResult.CONSUME;
+            }
+            if (!player.getAbilities().instabuild) held.shrink(1);
+            player.displayClientMessage(Component.translatable("kvn.swift.installed",
+                    entityData.get(slot).getHoverName()), true);
+        }
+        level().playSound(null, blockPosition(), SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.PLAYERS, 0.4f, 1.6f);
+        return InteractionResult.CONSUME;
+    }
+
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(BATTERY, ItemStack.EMPTY);
+        builder.define(PAYLOAD, ItemStack.EMPTY);
+    }
+
+    @Override protected void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        if (!battery().isEmpty()) tag.put("Battery", battery().save(registryAccess()));
+        if (!payload().isEmpty()) tag.put("Payload", payload().save(registryAccess()));
+    }
+
+    @Override protected void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        var battery = ItemStack.parseOptional(registryAccess(), tag.getCompound("Battery"));
+        var payload = ItemStack.parseOptional(registryAccess(), tag.getCompound("Payload"));
+        entityData.set(BATTERY, battery.is(KvnMod.SWIFT_BATTERY.get()) ? battery.copyWithCount(1) : ItemStack.EMPTY);
+        entityData.set(PAYLOAD, payload.getItem() instanceof Pod ? payload.copyWithCount(1) : ItemStack.EMPTY);
+    }
+}

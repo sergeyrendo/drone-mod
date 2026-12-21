@@ -8,6 +8,7 @@ mod client;
 mod collision;
 mod common;
 mod drive;
+mod fiber;
 pub mod flight;
 mod scan;
 mod suspension;

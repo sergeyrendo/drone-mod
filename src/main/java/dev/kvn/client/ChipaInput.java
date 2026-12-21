@@ -17,6 +17,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ChipaInput {
     private static float previous, current;
+    private static int pendingSlot = -1;
 
     private static boolean held(Minecraft mc) {
         return mc.player != null && mc.player.isAlive() && !mc.player.isSpectator()
@@ -37,9 +38,17 @@ public final class ChipaInput {
 
     @SubscribeEvent public static void beforeTick(ClientTickEvent.Pre event) {
         var mc = Minecraft.getInstance();
-        if (!held(mc) || mc.isPaused()) return;
-        // Vanilla consumes attacks while holding use. Read the click before that happens.
-        if (mc.screen == null && mc.options.keyAttack.consumeClick()) {
+        if (!held(mc) || mc.isPaused() || mc.screen != null) {
+            pendingSlot = -1;
+            return;
+        }
+        var stack = mc.player.getMainHandItem();
+        int slot = mc.player.getInventory().selected;
+        if (pendingSlot != slot || Chipa.shotTicks(stack, mc.level, 0) >= 0) pendingSlot = -1;
+        // Read clicks before vanilla consumes attacks while aiming.
+        if (mc.options.keyAttack.consumeClick() && Chipa.shotTicks(stack, mc.level, 0) < 0) pendingSlot = slot;
+        if (pendingSlot == slot && Chipa.pinTicks(stack, mc.level, 0) >= Chipa.PIN_TICKS) {
+            pendingSlot = -1;
             FlightControl.chipa(Chipa.Action.FIRE);
         }
     }
@@ -54,7 +63,7 @@ public final class ChipaInput {
         if (mc.isPaused()) return;
         previous = current;
         boolean raised = mc.screen == null && mc.player.getUseItem().is(KvnMod.CHIPA.get())
-                && !Chipa.reloading(mc.player.getMainHandItem());
+                && Chipa.pinTicks(mc.player.getMainHandItem(), mc.level, 0) >= Chipa.PIN_TICKS - 4;
         current = Mth.approach(current, raised ? 1f : 0f, 0.2f);
     }
 

@@ -1,0 +1,39 @@
+newmtl rubber
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/rubber
+
+newmtl modem_trim
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/modem_trim
+
+newmtl fpv_shell
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_shell
+
+newmtl fpv_panel
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fpv_panel
+
+newmtl steel
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/steel
+
+newmtl silver
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/silver
+
+newmtl amber
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/amber
+
+newmtl mint
+Ka 1 1 1
+Kd 1 1 1
+map_Kd kvn:block/mint

@@ -1,0 +1,25 @@
+newmtl part0
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 0
+map_Kd kvn:block/swift_standard
+newmtl part1
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 1
+map_Kd kvn:block/swift_standard
+newmtl part2
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 2
+map_Kd kvn:block/swift_standard
+newmtl part3
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 3
+map_Kd kvn:block/swift_standard
+newmtl part4
+Ka 0 0 0
+Kd 1 1 1
+forge_TintIndex 4
+map_Kd kvn:block/swift_standard

@@ -6,6 +6,7 @@ use jni_sys::*;
 
 const MAVIC: i32 = 1;
 const HORNET: i32 = 2;
+const SWIFT: i32 = 3;
 pub(crate) const STRIDE: usize = 24;
 pub(crate) const MAX_PARTS: usize = 45; // Fully loaded Mavic: 22 body parts + 23 rack parts.
 pub(crate) const SOCKET: f64 = Part::Socket as u8 as f64;
@@ -29,6 +30,12 @@ enum Part {
 use Part::*;
 
 type Rotor = [f32; 5]; // x, y, z, direction, rest angle
+const SWIFT_ROTORS: [Rotor; 4] = [
+    [-10.36, 1.2, 8.36, 1., 69.],
+    [10.36, 1.2, 8.36, -1., -69.],
+    [-10.36, 1.2, -8.36, -1., 111.],
+    [10.36, 1.2, -8.36, 1., -111.],
+];
 const MAVIC_ROTORS: [Rotor; 4] = [
     [-14.02, 6.51, 12.793, 1., 32.],
     [14.02, 6.51, 12.793, -1., -32.],
@@ -115,6 +122,7 @@ impl<'a> Frame<'a> {
         let (origin, unit) = match model {
             MAVIC => (4.9, 1. / 40.),
             HORNET => (6.02, 1. / 16.),
+            SWIFT => (0., 1. / 24.),
             _ => (16., scale as f64 / 32.),
         };
         Self {
@@ -235,6 +243,71 @@ impl<'a> Frame<'a> {
         }
     }
 
+    fn swift(&mut self, battery: bool, mount: [f32; 5]) {
+        self.add(Body, 0, [0., 0.1, 0.], [3.7, 2.48, 11.2]);
+        self.add(Camera, 0, [0., 0.1, 5.85], [1.4, 1.4, 0.66]);
+        self.oriented(
+            Body,
+            1,
+            [0., 4.77, -6.68],
+            [0.52, 8.15, 0.52],
+            Rotation::X(-0.39),
+        );
+        self.add(Body, 2, [0., 8.53, -8.22], [1.4, 1.3, 1.4]);
+        if battery {
+            self.add(Body, 3, [0., 3.36, 0.1], [3.3, 4.05, 8.69]);
+        }
+        for side in [-1., 1.] {
+            self.add(Arm, 0, [side * 9.04, -0.63, 0.], [0.74, 0.53, 15.56]);
+        }
+        for (i, r) in SWIFT_ROTORS.into_iter().enumerate() {
+            let [x, _, z, _, _] = r.map(f64::from);
+            self.oriented(
+                Arm,
+                i,
+                [x.signum() * 5.55, -0.52, z.signum() * 5.02],
+                [1.5, 0.92, 11.71],
+                Rotation::Y((x.signum() * z.signum() * 0.963) as f32),
+            );
+            self.add(Motor, i, [x, -0.08, z], [1.94, 2.24, 1.94]);
+            self.blades(i, r, 3, [1.45, 0.55, 7.64]);
+        }
+        let [height, back, front, diameter, loops] = mount.map(f64::from);
+        if height == 0. {
+            return;
+        }
+        let y = -height + diameter / 2. + 0.15;
+        self.add(
+            Pod,
+            0,
+            [0., y, (back + front) / 2.],
+            [diameter, diameter, front - back],
+        );
+        for z in [-1.9, 1.9] {
+            self.add(
+                Rack,
+                0,
+                [0., -height / 2. - 0.4, z],
+                [diameter + 0.4, height - 0.8, 0.76],
+            );
+        }
+        if loops > 0. {
+            let center = [0., y, (front + loops) / 2.];
+            self.add(Pod, 0, center, [4.67, 0.5, loops - front]);
+            self.add(Pod, 0, center, [0.5, 3.4, loops - front]);
+        } else {
+            for side in [-1., 1.] {
+                self.oriented(
+                    Pod,
+                    0,
+                    [side * 2.33, -1.98, 8.6],
+                    [0.64, 0.6, 7.8],
+                    Rotation::Y((-side * 0.32) as f32),
+                );
+            }
+        }
+    }
+
     fn kvn(&mut self) {
         self.add(Body, 0, [0., 21., 0.], [17., 4., 51.]);
         self.add(Body, 1, [0., 28., -4.], [17.4, 12., 24.]);
@@ -282,6 +355,11 @@ impl<'a> Frame<'a> {
             [x, y - height / 2., z],
             [height * 0.9, height + 0.7, height * 0.9],
         );
+        self.blades(index, rotor, blades, size);
+    }
+
+    fn blades(&mut self, index: usize, rotor: Rotor, blades: usize, size: V) {
+        let [x, y, z, _, _] = rotor.map(f64::from);
         if self.broken & (1 << index) != 0 {
             return;
         }
@@ -305,13 +383,13 @@ impl<'a> Frame<'a> {
 unsafe extern "system" fn Java_dev_kvn_NativeCore_rotors(
     env: *mut JNIEnv,
     _: jclass,
-    mavic: jboolean,
+    model: jint,
     output: jfloatArray,
 ) {
-    let rotors = if mavic != JNI_FALSE {
-        MAVIC_ROTORS
-    } else {
-        KVN_ROTORS
+    let rotors = match model {
+        MAVIC => MAVIC_ROTORS,
+        SWIFT => SWIFT_ROTORS,
+        _ => KVN_ROTORS,
     };
     let data: [f32; 20] = std::array::from_fn(|i| rotors[i / 5][i % 5]);
     write_float(env, output, &data);
@@ -330,7 +408,7 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
     y: jfloat,
     z: jfloat,
     w: jfloat,
-    sockets: jfloatArray,
+    mounts: jfloatArray,
     output: jdoubleArray,
 ) -> jint {
     let mut parts = [0.; MAX_PARTS * STRIDE];
@@ -344,12 +422,18 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
     );
     match model {
         MAVIC => {
-            let Some(sockets) = read_float(env, sockets) else {
+            let Some(sockets) = read_float(env, mounts) else {
                 return 0;
             };
             frame.mavic(layout, &sockets);
         }
         HORNET => frame.hornet(),
+        SWIFT => {
+            let Some(mount) = read_float(env, mounts) else {
+                return 0;
+            };
+            frame.swift(layout != 0, mount);
+        }
         _ => frame.kvn(),
     }
     let count = frame.count;
@@ -375,6 +459,26 @@ mod tests {
             assert_eq!(data[k + STRIDE], Pod as u8 as f64);
         }
         assert!(data.iter().all(|n| n.is_finite()));
+    }
+
+    #[test]
+    fn swift_parts_follow_equipment_and_blade_damage() {
+        let mut data = [0.; MAX_PARTS * STRIDE];
+        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., 0., 0);
+        frame.swift(false, [0.; 5]);
+        let empty = frame.count;
+        assert!(data[..empty * STRIDE]
+            .chunks(STRIDE)
+            .all(|p| p[0] != Pod as u8 as f64));
+        let mut frame = Frame::new(&mut data, SWIFT, IDENTITY, 1., 0., 1);
+        frame.swift(true, [5.098, -6.13, 10.5, 3.57, 18.62]);
+        assert_eq!(frame.count, empty + 6 - 3);
+        let count = frame.count;
+        let bottom = data[..count * STRIDE]
+            .chunks(STRIDE)
+            .map(|p| p[3] - p[22])
+            .fold(f64::INFINITY, f64::min);
+        assert!((bottom + 5.098 / 24.).abs() < 1e-6);
     }
 
     #[test]

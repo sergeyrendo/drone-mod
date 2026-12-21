@@ -1,6 +1,7 @@
 package dev.kvn.client;
 
 import dev.kvn.Drone;
+import dev.kvn.FiberSpool;
 import dev.kvn.Chuyka;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
@@ -9,6 +10,7 @@ import dev.kvn.Handheld;
 import dev.kvn.Hornet;
 import dev.kvn.VideoDevice;
 import dev.kvn.Mavic;
+import dev.kvn.Swift;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import org.lwjgl.glfw.GLFW;
@@ -94,7 +96,13 @@ public final class DroneInput {
                     && hit.getDirection() == Direction.UP;
             boolean usingDesk = (hand.isEmpty() || hand.is(KvnMod.VIDEO_CABLE.get()))
                     && mc.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof VideoDevice;
-            if (placing || usingDesk) {
+            boolean usingFiber = hand.is(KvnMod.MODEM_ITEM.get()) || hand.getItem() instanceof FiberSpool
+                    || hand.isEmpty() && mc.hitResult instanceof BlockHitResult block && mc.level != null
+                    && mc.level.getBlockState(block.getBlockPos()).is(KvnMod.FIBER_MODEM.get());
+            boolean usingSwift = hand.is(KvnMod.SWIFT.get()) || hand.is(KvnMod.SWIFT_BATTERY.get())
+                    || hand.getItem() instanceof Swift.Pod
+                    || hand.isEmpty() && mc.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof Swift;
+            if (placing || usingDesk || usingFiber || usingSwift) {
                 // Holding use through a placement, plug-in or exit must not immediately undo it.
                 if (pressed) {
                     event.setSwingHand(false);

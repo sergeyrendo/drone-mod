@@ -1,5 +1,15 @@
 package dev.kvn;
 
+import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import java.util.UUID;
+
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTest;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -24,6 +34,7 @@ import net.minecraft.nbt.CompoundTag;
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public class KvnGameTests {
+<<<<<<< Updated upstream
     @GameTest(template="flight")
     public static void armourAcrossSection(GameTestHelper test) {
         // Pin the origin to the last half block of a section, independently
@@ -595,6 +606,161 @@ public class KvnGameTests {
         test.assertTrue(level.getBlockState(p.west(2)).is(Blocks.GLASS), "Shattered through stone");
         test.assertTrue(level.isEmptyBlock(p.south(4)), "Nearby window survived");
         test.assertTrue(!level.isEmptyBlock(p.north(6)), "Shattered beyond radius");
+=======
+    private static void strikeBlade(GameTestHelper test, Mavic craft, int index) {
+        var blade = new Airframe(craft, 1).boxes().stream()
+                .filter(box -> box.part == OrientedBox.Part.BLADE && box.index == index).findFirst().orElseThrow();
+        var shot = new net.minecraft.world.entity.projectile.Snowball(
+                net.minecraft.world.entity.EntityType.SNOWBALL, test.getLevel());
+        shot.setPos(blade.center.add(0, .08, 0));
+        shot.setDeltaMovement(0, -.16, 0);
+        craft.hurt(test.getLevel().damageSources().thrown(shot, null), 1);
+        test.assertTrue(craft.brokenRotor(index), "Missed blade " + index);
+    }
+
+    @GameTest(template = "flight")
+    public static void mavicDamagedRotor(GameTestHelper test) {
+        var level = test.getLevel();
+        var pilot = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "mavic-test"));
+        for (int i = 0; i < 4; i++) {
+            var craft = test.spawn(KvnMod.MAVIC_ENTITY.get(), 6, 6, 6);
+            craft.setYRot(0);
+            pilot.moveTo(craft.getX(), craft.getY() - 3, craft.getZ(), 0, 0);
+            var rc = new ItemStack(KvnMod.RC_PRO.get());
+            StackData.update(rc, tag -> tag.putUUID("Drone", craft.getUUID()));
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, rc);
+            FlightControl.activate(pilot, rc, craft);
+            strikeBlade(test, craft, i);
+            test.assertTrue(craft.damaged() && !craft.lostControl() && craft.power() > 0
+                    && craft.getDeltaMovement().lengthSqr() == 0, "One blade stalled the motors or kicked the craft");
+            var r = Airframe.rotor(craft, i);
+            Vec3 side = new Vec3(r.x(), 0, r.z()).normalize();
+            var neutral = new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false);
+            double previous = 0;
+            for (int tick = 1; tick <= 80; tick++) {
+                craft.input(pilot, neutral);
+                craft.tick();
+                double bank = -OrientedBox.rotate(MavicCamera.body(craft, 0, 1), side).y;
+                test.assertTrue(bank > previous && bank - previous < .01, "Sudden or reversed tilt at " + tick);
+                previous = bank;
+            }
+            test.assertTrue(craft.controlledBy(pilot), "Lost RC link after blade hit");
+            test.assertTrue(previous > .24 && craft.getDeltaMovement().dot(side) > .1, "Wrong drift for rotor " + i);
+            var copy = new Mavic(KvnMod.MAVIC_ENTITY.get(), level);
+            copy.load(craft.saveWithoutId(new CompoundTag()));
+            test.assertTrue(copy.lean().dot(side) > .99, "Lost tilt while loading");
+            var counter = new FlightControl.Keys(false, false, -(int)Math.signum(r.z()),
+                    (int)Math.signum(r.x()), 0, 0, 1, false);
+            for (int tick = 0; tick < 10; tick++) {
+                craft.input(pilot, counter);
+                craft.tick();
+            }
+            test.assertTrue(craft.getDeltaMovement().dot(side) < 0 && craft.getDeltaMovement().y > 0,
+                    "Pilot could not counter drift and climb for rotor " + i + " velocity " + craft.getDeltaMovement());
+            strikeBlade(test, craft, i ^ 1);
+            test.assertTrue(craft.lostControl() && craft.power() == 0, "Two rotor failures still allow steering");
+            craft.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void disposableChipa(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "chipa-test"));
+        player.getAbilities().instabuild = false;
+        var stack = new ItemStack(KvnMod.CHIPA.get());
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        var gun = stack.getItem();
+        gun.inventoryTick(stack, level, player, 0, true);
+        Chipa.handle(player, Chipa.Action.FIRE);
+        test.assertTrue(Chipa.shotTicks(stack, level, 0) < 0, "Fired with the safety pin in");
+        StackData.update(stack, tag -> tag.putLong("PinStart", level.getGameTime() - Chipa.PIN_TICKS));
+        Chipa.handle(player, Chipa.Action.FIRE);
+        test.assertTrue(Chipa.shotTicks(stack, level, 0) == 0, "Built-in net failed to fire");
+        player.getCooldowns().removeCooldown(gun);
+        StackData.update(stack, tag -> tag.putLong("SpentAt", level.getGameTime() - Chipa.RECOIL_TICKS));
+        Chipa.handle(player, Chipa.Action.FIRE);
+        gun.inventoryTick(stack, level, player, 0, true);
+        test.assertTrue(stack.isEmpty(), "Spent net gun was reused");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void fiberConnection(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "fiber-test"));
+        var drone = test.spawn(KvnMod.FLYING_DRONE.get(), 4, 3, 5);
+        var mavic = test.spawn(KvnMod.MAVIC_ENTITY.get(), 7, 3, 5);
+        var hornet = test.spawn(KvnMod.HORNET_ENTITY.get(), 9, 3, 8);
+        var pos = test.absolutePos(new BlockPos(2, 3, 2));
+        level.setBlockAndUpdate(pos, KvnMod.FIBER_MODEM.get().defaultBlockState());
+        var port = (FiberModem.Port)level.getBlockEntity(pos);
+        var hand = InteractionHand.MAIN_HAND;
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        var radio = new ItemStack(KvnMod.CONTROLLER.get());
+        FlightControl.activate(player, radio, drone);
+        test.assertTrue(!FlightControl.powered(radio) && drone.power() == 0, "wireless KVN start");
+        test.assertTrue(hornet.signal() && mavic.signal(), "other aircraft require a modem");
+        player.moveTo(drone.getX(), drone.getY(), drone.getZ() - 2, 0, 34);
+        player.setYHeadRot(0);
+        player.getAbilities().instabuild = false;
+        for (int meters : new int[]{5000, 10000, 15000}) {
+            var cable = FiberSpool.spool(meters);
+            player.setItemInHand(hand, cable);
+            var click = new UseOnContext(player, hand, hit);
+            cable.getItem().useOn(click);
+            test.assertTrue(!port.occupied() && !cable.isEmpty(), "modem accepted a cable first");
+            for (Drone other : new Drone[]{mavic, hornet}) {
+                FiberSpool.select(player, cable, other);
+                test.assertTrue(!FiberSpool.selected(cable), "non-KVN selected");
+            }
+            drone.interact(player, hand);
+            test.assertTrue(FiberSpool.selected(cable) && !drone.signal(), "first click must only select");
+            cable.getItem().useOn(click);
+            test.assertTrue(port.matches(drone) && drone.signal() && cable.isEmpty(), "connection failed");
+            test.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.LIT), "modem light off");
+            int remaining = drone.remainingFiber();
+            test.assertTrue(remaining < meters && remaining >= meters - 6, "incorrect payout");
+            var saved = drone.saveWithoutId(new CompoundTag());
+            var restored = new Drone(KvnMod.FLYING_DRONE.get(), level);
+            restored.load(saved);
+            test.assertTrue(restored.remainingFiber() == remaining && restored.fiberOutlet().equals(drone.fiberOutlet()),
+                    "lost fibre data on load");
+            if (meters == 5000) {
+                saved.putDouble("FiberUsed", meters - 0.01);
+                drone.readAdditionalSaveData(saved);
+                drone.setDeltaMovement(0.1, 0, 0);
+                drone.tick();
+                test.assertTrue(!port.occupied() && !drone.signal() && drone.remainingFiber() == 0, "spool overrun");
+            } else if (meters == 10000) {
+                var other = test.spawn(KvnMod.FLYING_DRONE.get(), 8, 3, 3);
+                var spare = FiberSpool.spool(5000);
+                player.setItemInHand(hand, spare);
+                FiberSpool.select(player, spare, other);
+                spare.getItem().useOn(new UseOnContext(player, hand, hit));
+                test.assertTrue(port.matches(drone) && !other.signal() && !spare.isEmpty(), "socket overwritten");
+                var stranger = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "fiber-other"));
+                level.getBlockState(pos).useWithoutItem(level, stranger, hit);
+                test.assertTrue(port.matches(drone), "stranger unplugged the cable");
+                player.setItemInHand(hand, ItemStack.EMPTY);
+                level.getBlockState(pos).useWithoutItem(level, player, hit);
+                test.assertTrue(!port.occupied() && !drone.signal(), "manual disconnect failed");
+                test.assertTrue(player.getInventory().countItem(KvnMod.FIBER_10KM.get()) == 1, "wrong spool returned");
+                level.getBlockState(pos).useWithoutItem(level, player, hit);
+                test.assertTrue(player.getInventory().countItem(KvnMod.FIBER_10KM.get()) == 1, "duplicate refund");
+            } else {
+                StackData.update(radio, tag -> tag.putUUID("Drone", drone.getUUID()));
+                player.setItemInHand(hand, radio);
+                FlightControl.activate(player, radio, drone);
+                test.assertTrue(FlightControl.powered(radio) && drone.controlledBy(player), "wired start failed");
+                level.removeBlock(pos, false);
+                test.assertTrue(drone.cableAnchor().isEmpty(), "broken modem still connected");
+                drone.tick();
+                test.assertTrue(!FlightControl.powered(radio) && drone.power() == 0, "TX12 stayed powered after break");
+            }
+        }
+>>>>>>> Stashed changes
         test.succeed();
     }
 
@@ -630,6 +796,31 @@ public class KvnGameTests {
         test.runAfterDelay(3, () -> {
             test.assertTrue(mavic.isAlive() && mavic.getDeltaMovement().y < 0, "no net tumble");
             test.succeed();
+        });
+    }
+
+    @GameTest(template = "flight")
+    public static void netSettlesAndLosesSupport(GameTestHelper test) {
+        for (int x = 1; x <= 6; x++) for (int z = 1; z <= 6; z++)
+            test.setBlock(x, 2, z, net.minecraft.world.level.block.Blocks.STONE);
+        var drone = test.spawn(KvnMod.MAVIC_ENTITY.get(), 3, 4, 3);
+        drone.catchInNet(drone.position(), Vec3.ZERO);
+        CompoundTag tag = drone.saveWithoutId(new CompoundTag());
+        tag.putFloat("NetQz", (float)Math.sin(.38));
+        tag.putFloat("NetQw", (float)Math.cos(.38));
+        drone.load(tag);
+        test.runAfterDelay(60, () -> {
+            var q = drone.orientation(1);
+            double up = 1 - 2 * (q.x*q.x + q.z*q.z);
+            test.assertTrue(Math.abs(up) > .99, "net balanced on an edge: " + up);
+            test.assertTrue(drone.onGround() && drone.getDeltaMovement().length() < .003,
+                    "unstable rest: " + drone.getDeltaMovement() + " ground=" + drone.onGround());
+            for (int x = 1; x <= 6; x++) for (int z = 1; z <= 6; z++)
+                test.setBlock(x, 2, z, net.minecraft.world.level.block.Blocks.AIR);
+            test.runAfterDelay(3, () -> {
+                test.assertTrue(drone.getDeltaMovement().y < -.1, "floating after support removed");
+                test.succeed();
+            });
         });
     }
 

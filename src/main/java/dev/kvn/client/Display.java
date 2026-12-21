@@ -12,6 +12,7 @@ import dev.kvn.Hornet;
 import dev.kvn.FlightControl;
 import dev.kvn.KvnMod;
 import dev.kvn.StackData;
+import dev.kvn.Swift;
 import dev.kvn.Mavic;
 import dev.kvn.MavicCamera;
 import dev.kvn.Handheld;
@@ -157,6 +158,9 @@ public final class Display {
             } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));
+            } else if (drone instanceof Swift swift) {
+                var lens = attitude.transform(new Vector3f(0, 0.1f, 6.18f)).mul((float)Swift.UNIT);
+                setPosition(swift.getPosition(partial).add(lens.x, swift.pivot() + lens.y, lens.z));
             } else {
                 Vector3f offset = attitude.transform(new Vector3f(0.04f, 0.32f, 0.72f)).mul(Drone.SCALE);
                 setPosition(drone.getPosition(partial).add(offset.x, 0.5 * Drone.SCALE + offset.y, offset.z));
@@ -479,7 +483,7 @@ public final class Display {
         Matrix4f projection = new Matrix4f().perspective(fov,
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
-                optics ? 0.04f : 0.29f * Drone.SCALE, Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
+                optics || drone instanceof Swift ? 0.04f : 0.29f * Drone.SCALE, Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         mc.getProfiler().push("kvn_camera");
         double previousViewScale = Entity.getViewScale();
