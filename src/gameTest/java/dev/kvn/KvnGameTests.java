@@ -3,6 +3,13 @@ package dev.kvn;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.Connection;
+import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -14,12 +21,10 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTest;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -34,7 +39,22 @@ import net.minecraft.nbt.CompoundTag;
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public class KvnGameTests {
-<<<<<<< Updated upstream
+    // FakePlayer disables riding. Use a real seat-capable player with a local
+    // packet sink. No login event or client pack sync is needed on GameTest.
+    private static ServerPlayer crewMember(GameTestHelper test) {
+        var level=test.getLevel();
+        var cookie=CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(),"sky-test"),false);
+        var player=new ServerPlayer(level.getServer(),level,cookie.gameProfile(),cookie.clientInformation()) {
+            @Override public boolean isCreative() { return true; }
+        };
+        player.connection=new ServerGamePacketListenerImpl(level.getServer(),new Connection(PacketFlow.SERVERBOUND),
+                player,cookie) {
+            @Override public void send(Packet<?> packet) {}
+            @Override public void send(Packet<?> packet,PacketSendListener listener) {}
+        };
+        return player;
+    }
+
     @GameTest(template="flight")
     public static void armourAcrossSection(GameTestHelper test) {
         // Pin the origin to the last half block of a section, independently
@@ -66,7 +86,7 @@ public class KvnGameTests {
     public static void walkOnArmour(GameTestHelper test) {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
         sky.setYRot(0);
-        var walker=test.makeMockServerPlayerInLevel();
+        var walker=crewMember(test);
         for (double x : new double[]{-1.29,0.65,1.29}) {
             Vec3 start=sky.position().add(x,2.6,3.4);
             walker.setPos(start);
@@ -124,7 +144,7 @@ public class KvnGameTests {
     @GameTest(template = "flight")
     public static void wrenchPickup(GameTestHelper test) {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
-        var player=test.makeMockServerPlayerInLevel();
+        var player=crewMember(test);
         player.setPos(sky.position().add(0,0,-5));
         player.setYRot(0);
         player.setXRot(0);
@@ -134,7 +154,7 @@ public class KvnGameTests {
                 "Crouching with an empty hand picked up the vehicle");
         player.setShiftKeyDown(false);
         player.setItemInHand(hand,new ItemStack(KvnMod.WRENCH.get()));
-        var rider=test.makeMockServerPlayerInLevel();
+        var rider=crewMember(test);
         test.assertTrue(rider.startRiding(sky,true),"Missing passenger");
         sky.interact(player,hand);
         test.assertTrue(sky.isAlive() && sky.isVehicle(),"Packed with passenger");
@@ -154,7 +174,7 @@ public class KvnGameTests {
     @GameTest(template = "flight", timeoutTicks = 100)
     public static void hatchEntry(GameTestHelper test) {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
-        var player=test.makeMockServerPlayerInLevel();
+        var player=crewMember(test);
         Vec3 rear=sky.position().add(0,0,-5);
         player.setPos(rear);
         player.setYRot(0);
@@ -205,7 +225,7 @@ public class KvnGameTests {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,5);
         sky.setPos(Vec3.atBottomCenterOf(base));
         sky.setYRot(0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         test.assertTrue(driver.startRiding(sky,true),"No driver");
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -262,7 +282,7 @@ public class KvnGameTests {
         second.setPos(base.getX()+0.5,base.getY(),parked);
         first.setYRot(direction>0 ? 0 : 180);
         second.setYRot(first.getYRot());
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(first.position());
         driver.startRiding(first,true);
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -288,7 +308,7 @@ public class KvnGameTests {
         second.setPos(first.position().add(0,0,10));
         first.setYRot(0);
         second.setYRot(sideways?90:0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(first.position());
         driver.startRiding(first,true);
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -397,7 +417,7 @@ public class KvnGameTests {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,7,4);
         sky.setPos(Vec3.atBottomCenterOf(base).add(0,11,0));
         sky.setYRot(0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         driver.startRiding(sky,true);
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -425,7 +445,7 @@ public class KvnGameTests {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,5,4);
         sky.setPos(Vec3.atBottomCenterOf(base));
         sky.setYRot(0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         test.assertTrue(driver.startRiding(sky,true),"Driver missing");
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -457,7 +477,7 @@ public class KvnGameTests {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,5);
         sky.setPos(Vec3.atBottomCenterOf(base));
         sky.setYRot(0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         test.assertTrue(driver.startRiding(sky,true),"No driver");
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -484,7 +504,7 @@ public class KvnGameTests {
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
         sky.setPos(Vec3.atBottomCenterOf(base));
         sky.setYRot(0);
-        var driver=test.makeMockServerPlayerInLevel();
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         driver.startRiding(sky,true);
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -510,7 +530,10 @@ public class KvnGameTests {
         var slime=test.spawn(EntityType.SLIME,5,2,11);
         slime.setSize(2,true);
         slime.setNoAi(true);
-        var driver=test.makeMockServerPlayerInLevel();
+        // Measure displacement independently of Voxel Trauma's run-over
+        // damage. A dead slime stops participating in collision resolution.
+        slime.setInvulnerable(true);
+        var driver=crewMember(test);
         driver.setPos(sky.position());
         driver.startRiding(sky,true);
         var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
@@ -522,8 +545,10 @@ public class KvnGameTests {
         for (int i=4;i<=37;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
         test.runAtTickTime(38,()->{
             test.assertTrue(sky.getZ()>base.getZ()+2,"Driver did not reach the slime");
-            test.assertTrue(slime.getZ()>base.getZ()+5.5 && !sky.armor().overlaps(slime.getBoundingBox().deflate(1e-5)),
-                    "Moving hull passed through slime");
+            test.assertTrue(slime.isAlive() && slime.getZ()>base.getZ()+5.5
+                            && !sky.armor().overlaps(slime.getBoundingBox().deflate(1e-5)),
+                    "Moving hull passed through slime, relative hull "+(sky.getZ()-base.getZ())
+                            +", slime "+slime.position().subtract(Vec3.atBottomCenterOf(base))+", alive "+slime.isAlive());
             test.succeed();
         });
     }
@@ -532,7 +557,7 @@ public class KvnGameTests {
     public static void longRangeRadar(GameTestHelper test) {
         var level=test.getLevel();
         var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),6,2,6);
-        var player=test.makeMockServerPlayerInLevel();
+        var player=crewMember(test);
         player.setPos(sky.position());
         player.startRiding(sky,true);
         sky.controls(player,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
@@ -562,7 +587,7 @@ public class KvnGameTests {
         var sky = test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 6, 2, 6);
         sky.setPos(Vec3.atBottomCenterOf(base).add(0.22,0,0));
         sky.setYRot(0);
-        var driver = test.makeMockServerPlayerInLevel();
+        var driver = crewMember(test);
         driver.setPos(sky.position());
         test.assertTrue(driver.startRiding(sky,true), "Cannot seat driver");
         var buckle = new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,true);
@@ -606,7 +631,9 @@ public class KvnGameTests {
         test.assertTrue(level.getBlockState(p.west(2)).is(Blocks.GLASS), "Shattered through stone");
         test.assertTrue(level.isEmptyBlock(p.south(4)), "Nearby window survived");
         test.assertTrue(!level.isEmptyBlock(p.north(6)), "Shattered beyond radius");
-=======
+        test.succeed();
+    }
+
     private static void strikeBlade(GameTestHelper test, Mavic craft, int index) {
         var blade = new Airframe(craft, 1).boxes().stream()
                 .filter(box -> box.part == OrientedBox.Part.BLADE && box.index == index).findFirst().orElseThrow();
@@ -760,7 +787,6 @@ public class KvnGameTests {
                 test.assertTrue(!FlightControl.powered(radio) && drone.power() == 0, "TX12 stayed powered after break");
             }
         }
->>>>>>> Stashed changes
         test.succeed();
     }
 

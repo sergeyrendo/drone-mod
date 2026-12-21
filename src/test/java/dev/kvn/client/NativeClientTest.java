@@ -1,6 +1,9 @@
 package dev.kvn.client;
 
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -16,6 +19,29 @@ public final class NativeClientTest {
         fiber();
         controlsAndRadar();
         soundAndTerrain();
+        blastSmoke();
+    }
+
+    private static void blastSmoke() {
+        var rng=RandomSource.create(35L);
+        var look=new Vector3f(0,0,1);
+        var right=new Vector3f(1,0,0);
+        var up=new Vector3f(0,1,0);
+        for (int sample=0;sample<48;sample++) {
+            var fire=new SkyBlast.Cell(Vec3.ZERO,0.63f,true,rng);
+            fire.advance(8,1,look,right,up,0);
+            assert fire.opacity==0 : "The flash must stay short";
+            var smoke=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng);
+            assert smoke.life>=84 && smoke.life<=100;
+            float previous=1;
+            for (int tick=8;tick<=100;tick++) {
+                smoke.advance(tick,1,look,right,up,0);
+                assert smoke.opacity<=previous : "Smoke became opaque again";
+                if (tick==60) assert smoke.opacity>0.2f && smoke.y>1 && Math.abs(smoke.depth)<smoke.r;
+                previous=smoke.opacity;
+            }
+            assert smoke.opacity==0;
+        }
     }
 
     private static void fiber() {

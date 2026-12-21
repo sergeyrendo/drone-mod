@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 /** One expanding 3D cloud. SnAssets textures supply density inside each
  * cross-section. Heat and soot share the same back-to-front depth slices. */
 final class SkyBlast extends TextureSheetParticle {
+    private static final int FIRE_TICKS=8, SMOKE_TICKS=100, SMOKE_VARIATION=16, OVERLAP_FADE=14;
     private static final ArrayDeque<SkyBlast> active=new ArrayDeque<>();
     private final SpriteSet textures;
     private final ParticleRenderType sheet;
@@ -27,7 +28,7 @@ final class SkyBlast extends TextureSheetParticle {
     private Cell[] cells;
     private float radius;
     private SkyEffectView.Sightline sightline;
-    private int layers;
+    private int layers, cellCount;
 
     SkyBlast(ClientLevel level,double x,double y,double z,SpriteSet textures,ParticleRenderType sheet) {
         super(level,x,y,z);
@@ -35,18 +36,20 @@ final class SkyBlast extends TextureSheetParticle {
         this.sheet=sheet;
         center=new Vec3(x,y,z);
         hasPhysics=false;
-        lifetime=25;
+        lifetime=SMOKE_TICKS;
     }
 
     static void clear() { active.clear(); }
 
     void ignite(long seed,Vec3 normal,boolean air,int detail) {
         int nearby=0;
-        for (var old:active) {
+        // Keep the previous plume alongside the new one. During sustained
+        // fire, fade older overlapping smoke without cutting short the flash.
+        for (var it=active.descendingIterator();it.hasNext();) {
+            var old=it.next();
             if (old.center.distanceToSqr(center)>3.24) continue;
             nearby++;
-            // Retain the leading tongues of fire, then dissolve old overlapping soot.
-            if (old.age>=6) old.lifetime=Math.min(old.lifetime,old.age+4);
+            if (nearby>1) old.lifetime=Math.min(old.lifetime,Math.max(FIRE_TICKS,old.age)+OVERLAP_FADE);
         }
         if (active.size()>=24) active.removeFirst().remove();
         if (nearby>=3 || active.size()>=12) detail=Math.max(detail,2);
@@ -56,6 +59,7 @@ final class SkyBlast extends TextureSheetParticle {
         int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
         layers=detail==1 ? 15 : detail==2 ? 10 : 5;
         cells=new Cell[2+arms*3];
+        cellCount=cells.length;
         cells[0]=new Cell(Vec3.ZERO,0.78f,false,rng);
         cells[1]=new Cell(Vec3.ZERO,0.63f,true,rng);
         float angle=rng.nextFloat()*Mth.TWO_PI;
@@ -76,7 +80,22 @@ final class SkyBlast extends TextureSheetParticle {
         }
     }
 
-    @Override public void tick() { if (++age>=lifetime) remove(); }
+    @Override public void tick() {
+        if (++age>=lifetime || cells==null) {
+            remove();
+            return;
+        }
+        // Retire spent cells once per tick, outside the depth-slice loop.
+        if (age==FIRE_TICKS || age>=SMOKE_TICKS-SMOKE_VARIATION) {
+            int live=0;
+            for (int i=0;i<cellCount;i++) {
+                if (cells[i].life>age) cells[live++]=cells[i];
+            }
+            java.util.Arrays.fill(cells,live,cellCount,null);
+            cellCount=live;
+            if (live==0) remove();
+        }
+    }
     @Override public void remove() {
         active.remove(this);
         super.remove();
@@ -86,7 +105,7 @@ final class SkyBlast extends TextureSheetParticle {
         return SkyEffectView.bounds(center, 6);
     }
 
-    private static final class Cell {
+    static final class Cell {
         final Vec3 direction;
         final boolean fire;
         final int texture;
@@ -101,19 +120,22 @@ final class SkyBlast extends TextureSheetParticle {
             texture=fire ? 5+rng.nextInt(7) : rng.nextInt(5);
             phase=rng.nextFloat()*Mth.TWO_PI;
             spin=(rng.nextFloat()-0.5f)*0.19f;
-            life=fire ? 3.6f+rng.nextFloat()*4.2f : 16+rng.nextFloat()*9;
+            life=fire ? 3.6f+rng.nextFloat()*4.2f : SMOKE_TICKS-rng.nextFloat()*SMOKE_VARIATION;
         }
 
         void advance(float t,float expansion,Vector3f look,Vector3f right,Vector3f up,int ambient) {
             float f=t/life;
             if (f>=1) { opacity=0; return; }
-            float curl=phase+t*spin;
+            // Turbulence slows while the cloud continues to rise. Extending
+            // the lifetime alone would fling the soot outside its volume.
+            float motion=fire ? t : t/(1+0.022f*t);
+            float curl=phase+motion*spin;
             float cos=Mth.cos(curl), sin=Mth.sin(curl);
             ax=right.x*cos+up.x*sin; ay=right.y*cos+up.y*sin; az=right.z*cos+up.z*sin;
             bx=up.x*cos-right.x*sin; by=up.y*cos-right.y*sin; bz=up.z*cos-right.z*sin;
-            float drift=fire ? t*0.014f : t*0.024f;
+            float drift=fire ? t*0.014f : motion*0.024f;
             x=(float)direction.x*expansion+cos*drift;
-            y=(float)direction.y*expansion+drift*(1.1f+f)+0.005f*t;
+            y=(float)direction.y*expansion+(fire ? drift*(1.1f+f)+0.005f*t : rise(t)+drift*(0.15f+0.55f*f));
             z=(float)direction.z*expansion+sin*drift;
             depth=look.dot(x,y,z);
             if (fire) {
@@ -126,11 +148,13 @@ final class SkyBlast extends TextureSheetParticle {
                 float heat=Math.max(0,1-t/6.5f);
                 int grey=(int)(37+sin*10+direction.y*12+f*29);
                 color=(grey+(int)(heat*84))<<16 | (grey+(int)(heat*9))<<8 | grey;
-                opacity=(0.64f-0.40f*heat)*(1-f*f);
+                opacity=(0.64f-0.40f*heat)*(1-f*f)*(1-0.40f*f);
                 light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(heat*15)),LightTexture.sky(ambient));
             }
         }
     }
+
+    private static float rise(float t) { return 0.028f*t; }
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         if (cells==null || !isAlive()) return;
@@ -157,15 +181,19 @@ final class SkyBlast extends TextureSheetParticle {
         camera.getLeftVector().negate(right);
         var up=camera.getUpVector();
         int ambient=level.hasChunkAt(BlockPos.containing(center)) ? super.getLightColor(partial) : LightTexture.pack(0,15);
-        for (var cell:cells) cell.advance(t,expansion,look,right,up,ambient);
-        int slices=age<8 ? layers : layers*2/3;
+        for (int i=0;i<cellCount;i++) cells[i].advance(t,expansion,look,right,up,ambient);
+        int slices=age<FIRE_TICKS ? layers : layers*2/3;
         float spacing=(1.35f+2.65f*expansion)/slices;
-        float density=Math.min(1.6f,spacing*5.2f)*Mth.clamp((lifetime-t)*0.25f,0,1);
+        float density=Math.min(1.6f,spacing*5.2f)*Mth.clamp((lifetime-t)/OVERLAP_FADE,0,1);
+        // Follow the projection of the rising cloud, including when looking
+        // horizontally or down from above.
+        float depthOffset=look.y*rise(t);
         for (int slice=0;slice<slices;slice++) {
-            float plane=(slices*0.5f-0.5f-slice)*spacing+t*0.032f;
-            for (var c:cells) {
+            float plane=(slices*0.5f-0.5f-slice)*spacing+depthOffset;
+            for (int i=0;i<cellCount;i++) {
+                var c=cells[i];
                 float dz=plane-c.depth;
-                if (c.opacity<0.10f || Math.abs(dz)>=c.r) continue;
+                if (c.opacity*density<0.10f || Math.abs(dz)>=c.r) continue;
                 // Slice a sphere at this depth. Centres are fixed in world
                 // space, so turning the camera changes overlap and occlusion.
                 float section=Mth.sqrt(c.r*c.r-dz*dz);
