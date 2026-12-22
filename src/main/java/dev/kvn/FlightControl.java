@@ -276,19 +276,35 @@ public final class FlightControl {
         @Override public Type<Window> type() { return WINDOW; }
     }
 
-    private record Designation(int id, Vec3 point) implements CustomPacketPayload {
+    private record Designation(int id, int target, Vec3 point) implements CustomPacketPayload {
         @Override public Type<Designation> type() { return DESIGNATION; }
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id).writeVarInt(target);
+            if (target == -1) buf.writeDouble(point.x).writeDouble(point.y).writeDouble(point.z);
+        }
+
+        static Designation read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt(), target = buf.readVarInt();
+            return new Designation(id, target, target == -1
+                    ? new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()) : Vec3.ZERO);
+        }
 
         void handle(ServerPlayer player) {
             if (player != null && player.isAlive() && !player.isSpectator()
                     && find(player.level(), VideoDevice.controls(player)) instanceof Hornet hornet && hornet.getId() == id) {
-                hornet.designate(player, point);
+                if (target == -1) hornet.designate(player, point);
+                else if (player.level().getEntity(target) instanceof SkyRanger sky) hornet.lock(player, sky);
             }
         }
     }
 
     public static void designate(Hornet hornet, Vec3 point) {
-        PacketDistributor.sendToServer(new Designation(hornet.getId(), point));
+        PacketDistributor.sendToServer(new Designation(hornet.getId(), -1, point));
+    }
+
+    public static void lock(Hornet hornet, SkyRanger sky) {
+        PacketDistributor.sendToServer(new Designation(hornet.getId(), sky.getId(), Vec3.ZERO));
     }
 
     static void window(ServerPlayer player, ChunkPos center) {
@@ -352,7 +368,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("27");
+        var registrar = event.registrar("28");
         registrar.playToClient(HORNET_BURST, StreamCodec.ofMember(HornetBurst::write, HornetBurst::read),
                 (burst, ctx) -> dev.kvn.client.HornetDebris.play(burst));
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
@@ -369,9 +385,7 @@ public final class FlightControl {
                         buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt(), buf.readBoolean(), buf.readBoolean(),
                         buf.readBoolean(),buf.readBoolean())),
                 (crew, ctx) -> crew.handle((ServerPlayer) ctx.player()));
-        registrar.playToServer(DESIGNATION, StreamCodec.of(
-                (buf, d) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z),
-                buf -> new Designation(buf.readVarInt(), new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()))),
+        registrar.playToServer(DESIGNATION, StreamCodec.ofMember(Designation::write, Designation::read),
                 (d, ctx) -> d.handle((ServerPlayer) ctx.player()));
         registrar.playToServer(IGLA, StreamCodec.of(
                 (buf, fire) -> buf.writeVarInt(fire.targetId()), buf -> new Igla.Fire(buf.readVarInt())),

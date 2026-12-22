@@ -171,8 +171,11 @@ public final class KvnMod {
     public static final Supplier<Item> MAVIC = ITEMS.register("mavic", () -> new Handheld.DroneItem());
     public static final Supplier<Item> MAVIC_PROMO = ITEMS.register("mavic_promo", () -> new Handheld.DroneItem());
     public static final Supplier<Item> RC_PRO = ITEMS.register("rc_pro", Handheld.Radio::new);
-    public static final Supplier<Item> HORNET = ITEMS.register("hornet", () -> new Item(new Item.Properties().stacksTo(1)));
-    public static final Supplier<Item> LAUNCHER = ITEMS.register("hornet_launcher", Launcher.Item::new);
+    static {
+        for (var variant : WingVariant.values()) variant.register(ITEMS, ENTITIES);
+    }
+    public static final Supplier<Item> HORNET = WingVariant.HORNET::aircraftItem;
+    public static final Supplier<Item> LAUNCHER = WingVariant.HORNET::launcherItem;
     public static final Supplier<Item> LAPTOP = ITEMS.register("laptop", Handheld.Radio::new);
     public static final Supplier<Item> MONITOR = ITEMS.register("monitor", VideoDevice.MonitorItem::new);
     public static final Supplier<Item> VIDEO_CABLE = ITEMS.register("video_cable", () -> new Item(new Item.Properties().stacksTo(1)));
@@ -182,12 +185,8 @@ public final class KvnMod {
     public static final Supplier<EntityType<VideoDevice>> DESK_MONITOR = ENTITIES.register("monitor",
             () -> EntityType.Builder.<VideoDevice>of(VideoDevice::new, MobCategory.MISC)
                     .sized(1.22f, 0.92f).clientTrackingRange(5).build("kvn:monitor"));
-    public static final Supplier<EntityType<Hornet>> HORNET_ENTITY = ENTITIES.register("hornet",
-            () -> EntityType.Builder.<Hornet>of(Hornet::new, MobCategory.MISC)
-                    .sized(2.6f, 0.8f).clientTrackingRange(12).updateInterval(1).build("kvn:hornet"));
-    public static final Supplier<EntityType<Launcher>> LAUNCHER_ENTITY = ENTITIES.register("hornet_launcher",
-            () -> EntityType.Builder.<Launcher>of(Launcher::new, MobCategory.MISC)
-                    .sized(1.6f, 2.4f).clientTrackingRange(10).build("kvn:hornet_launcher"));
+    public static final Supplier<EntityType<Hornet>> HORNET_ENTITY = WingVariant.HORNET::aircraftType;
+    public static final Supplier<EntityType<Launcher>> LAUNCHER_ENTITY = WingVariant.HORNET::launcherType;
     public static final Supplier<Item> GRENADE = ITEMS.register("grenade", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final Supplier<Item> FINNED = ITEMS.register("grenade_finned", () -> new Item(new Item.Properties().stacksTo(16)));
     public static final Supplier<Item> VOG = ITEMS.register("grenade_vog", () -> new Item(new Item.Properties().stacksTo(16)));
@@ -240,8 +239,10 @@ public final class KvnMod {
                     output.accept(MAVIC.get());
                     output.accept(MAVIC_PROMO.get());
                     output.accept(RC_PRO.get());
-                    output.accept(HORNET.get());
-                    output.accept(LAUNCHER.get());
+                    for (var variant : WingVariant.values()) {
+                        output.accept(variant.aircraftItem());
+                        output.accept(variant.launcherItem());
+                    }
                     output.accept(LAPTOP.get());
                     output.accept(MONITOR.get());
                     output.accept(VIDEO_CABLE.get());

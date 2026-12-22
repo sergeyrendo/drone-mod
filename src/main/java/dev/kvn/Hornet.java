@@ -27,8 +27,10 @@ import java.util.UUID;
 
 public final class Hornet extends Drone {
     public static final int RANGE = 15_000;
+    public static final int LOCK_RANGE = 192;
+    public static final int OBSERVE_MODE = 1;
     public static final int START_TICKS = 24;
-    public static final double PIVOT = 6.02 / 16;
+    public static final double PIVOT = WingVariant.HORNET.pivot();
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     private static final EntityDataAccessor<Vector3f> OFFSET =
@@ -38,14 +40,21 @@ public final class Hornet extends Drone {
     private static final EntityDataAccessor<CompoundTag> DAMAGE =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.COMPOUND_TAG);
     private static final int FAILURE = 6;
-    private int throttle;
+    private static final EntityDataAccessor<Integer> TARGET =
+            SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.INT);
+    private final WingVariant variant;
+    private int settingInput;
     private float pitchInput, rollInput;
     private int yawInput;
     private UUID launcher;
 
-    public Hornet(EntityType<? extends Hornet> type, Level level) {
+    Hornet(EntityType<? extends Hornet> type, Level level, WingVariant variant) {
         super(type, level);
+        this.variant = variant;
     }
+
+    public WingVariant variant() { return variant; }
+    public boolean hasObservationCamera() { return variant != WingVariant.HORNET; }
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
@@ -53,6 +62,7 @@ public final class Hornet extends Drone {
         builder.define(OFFSET, new Vector3f());
         builder.define(START, 0L);
         builder.define(DAMAGE, new CompoundTag());
+        builder.define(TARGET, -1);
     }
 
     // A short, immutable history of cuts in model space. Use one entity update
@@ -69,7 +79,7 @@ public final class Hornet extends Drone {
                 || source.getDirectEntity() instanceof SkyRanger || source.getDirectEntity() instanceof PantsirMissile
                 || !(amount > 0)) return false;
         if (amount >= FAILURE) shatter();
-        else puncture(position().add(0,PIVOT,0), Mth.ceil(amount));
+        else puncture(position().add(0,variant.pivot(),0), Mth.ceil(amount));
         return true;
     }
 
@@ -81,7 +91,7 @@ public final class Hornet extends Drone {
 
     void puncture(Vec3 point, int severity) {
         if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable()) return;
-        Vec3 local = OrientedBox.rotate(orientation(1).conjugate(),point.subtract(position()).subtract(0,PIVOT,0));
+        Vec3 local = OrientedBox.rotate(orientation(1).conjugate(),point.subtract(position()).subtract(0,variant.pivot(),0));
         int[] previous = holes();
         int[] cuts = java.util.Arrays.copyOf(previous,previous.length+4);
         int n = previous.length;
@@ -100,7 +110,7 @@ public final class Hornet extends Drone {
         entityData.set(DAMAGE,tag);
         if (burning()) {
             entityData.set(POWER,0);
-            entityData.set(LOCK,Optional.empty());
+            clearCourse();
         }
         server.playSound(null,point.x,point.y,point.z,KvnMod.AIRFRAME_HIT.near().get(),
                 SoundSource.NEUTRAL,.72f,1.09f-.06f*severity);
@@ -125,10 +135,10 @@ public final class Hornet extends Drone {
 
     void mount(ServerPlayer player, Launcher frame) {
         launcher = frame.getUUID();
-        Vec3 pivot = frame.position().add(Launcher.MOUNT.yRot(-frame.getYRot() * Mth.DEG_TO_RAD));
-        place(player, pivot.add(0, -PIVOT, 0));
+        Vec3 pivot = frame.position().add(variant.mount().yRot(-frame.getYRot() * Mth.DEG_TO_RAD));
+        place(player, pivot.add(0, -variant.pivot(), 0));
         setYRot(frame.getYRot());
-        setXRot(Launcher.PITCH);
+        setXRot(variant.pitch());
         entityData.set(START, level().getGameTime() + START_TICKS);
         updateRotation();
     }
@@ -156,7 +166,7 @@ public final class Hornet extends Drone {
         return super.available(player) && distanceToSqr(player) <= RANGE * RANGE;
     }
 
-    @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.HORNET.get()); }
+    @Override public ItemStack getPickResult() { return new ItemStack(variant.aircraftItem()); }
 
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
         if (!player.getItemInHand(hand).isEmpty() || !onGround()) return InteractionResult.PASS;
@@ -164,40 +174,82 @@ public final class Hornet extends Drone {
     }
 
     @Override void connect(ServerPlayer player) {
-        int setting = entityData.get(LOCK).isPresent() ? power() : 65;
+        int setting = hasCourse() ? power() : 65;
         super.connect(player);
-        throttle = 0;
+        settingInput = 0;
         if (!damaged()) entityData.set(POWER, setting);
     }
 
     @Override protected void disconnect() {
-        throttle = 0;
+        settingInput = 0;
         // Closing the laptop before release leaves the aircraft on its cradle.
         if (flightTicks() <= 0 && launcher != null && ((ServerLevel)level()).getEntity(launcher) instanceof Launcher frame
-                && !frame.loaded() && distanceToSqr(frame) < 9) {
+                && frame.variant() == variant && !frame.loaded() && distanceToSqr(frame) < 9) {
             frame.returnToFrame();
             discard();
             return;
         }
         // A selected point is flown on the server even after the video link closes.
-        if (damaged() || entityData.get(LOCK).isEmpty()) super.disconnect();
+        if (damaged() || !hasCourse()) super.disconnect();
+    }
+
+    @Override void controls(FlightControl.Keys packet) {
+        super.controls(packet);
+        if (hasObservationCamera() && packet.mode() == OBSERVE_MODE) clearCourse();
     }
 
     @Override void steer(ServerPlayer player, int power, int yaw, float pitch, float roll) {
         if (!controlledBy(player)) return;
         lastInput = tickCount;
-        throttle = Integer.signum(power);
+        settingInput = Integer.signum(power);
         yawInput = Integer.signum(yaw);
         pitchInput = Mth.clamp(pitch, -1, 1);
         rollInput = Mth.clamp(roll, -1, 1);
+        if (hasObservationCamera() && hasCourse()
+                && (yawInput != 0 || Math.abs(pitchInput) > .05f || Math.abs(rollInput) > .05f)) clearCourse();
     }
 
     public Vec3 lens(float partial) {
-        return getPosition(partial).add(0, PIVOT, 0)
-                .add(OrientedBox.rotate(orientation(partial), new Vec3(0, 0.23/16, 20.86/16)));
+        return getPosition(partial).add(0, variant.pivot(), 0)
+                .add(OrientedBox.rotate(orientation(partial), variant.lens()));
+    }
+
+    public static Vec3 targetCenter(SkyRanger sky) {
+        return sky.armor().boxes().getFirst().center;
+    }
+
+    public boolean canLock(SkyRanger sky) {
+        if (variant == WingVariant.HORNET || flightTicks() < 0 || damaged() || sky == null
+                || sky.level() != level() || !sky.isAlive() || sky.isInvisible()) return false;
+        Vec3 eye = lens(1), point = targetCenter(sky);
+        Vec3 delta = point.subtract(eye);
+        return delta.lengthSqr() <= LOCK_RANGE * LOCK_RANGE && delta.dot(getLookAngle()) > 0
+                && SkyRadar.clearSight(this, eye, point, false);
+    }
+
+    void lock(ServerPlayer player, SkyRanger sky) {
+        if (!controlledBy(player) || !available(player) || !canLock(sky)) return;
+        entityData.set(LOCK, Optional.empty());
+        entityData.set(TARGET, sky.getId());
+    }
+
+    public SkyRanger lockedTarget() {
+        int id = entityData.get(TARGET);
+        return id != -1 && level().getEntity(id) instanceof SkyRanger sky && sky.isAlive() ? sky : null;
+    }
+
+    private boolean hasCourse() {
+        return entityData.get(TARGET) != -1 || entityData.get(LOCK).isPresent();
+    }
+
+    private void clearCourse() {
+        entityData.set(TARGET, -1);
+        entityData.set(LOCK, Optional.empty());
     }
 
     public Vec3 waypoint() {
+        var sky = lockedTarget();
+        if (sky != null) return targetCenter(sky);
         return entityData.get(LOCK).map(pos -> Vec3.atLowerCornerOf(pos).add(
                 new Vec3(entityData.get(OFFSET)))).orElse(null);
     }
@@ -205,13 +257,15 @@ public final class Hornet extends Drone {
     // Only steer toward a point. Never query blocks or load chunks at a packet coordinate.
     void designate(ServerPlayer player, Vec3 point) {
         if (!controlledBy(player) || !available(player) || damaged()) return;
-        Vec3 delta = point.subtract(position().add(0, PIVOT, 0));
-        if (!Double.isFinite(delta.lengthSqr()) || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)
-                || delta.dot(getLookAngle()) <= 0) return;
+        Vec3 delta = point.subtract(position().add(0, variant.pivot(), 0));
+        if (!Double.isFinite(delta.lengthSqr()) || delta.lengthSqr() < 1e-6
+                || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)
+                || !hasObservationCamera() && delta.dot(getLookAngle()) <= 0) return;
         setWaypoint(point);
     }
 
     private void setWaypoint(Vec3 point) {
+        entityData.set(TARGET, -1);
         // Packed BlockPos only reserves 12 bits for Y. A ray through the sky
         // can extend far beyond build height, so keep its full Y in the offset.
         BlockPos block = BlockPos.containing(point.x, 0, point.z);
@@ -231,7 +285,7 @@ public final class Hornet extends Drone {
             int i = cuts.length-4;
             if (i>=0) {
                 Vec3 mark = new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
-                Vec3 at = position().add(0,PIVOT,0).add(OrientedBox.rotate(orientation(1),mark));
+                Vec3 at = position().add(0,variant.pivot(),0).add(OrientedBox.rotate(orientation(1),mark));
                 dev.kvn.client.HornetDebris.trail(at,getDeltaMovement());
             }
         }
@@ -240,30 +294,36 @@ public final class Hornet extends Drone {
         if (!isRemoved()) setBoundingBox(new Airframe.Target(this,new Airframe(this,1).bounds()));
     }
 
+    // The synced setting selects speed on Lancet and Bulava, and throttle on Hornet.
+    double pilotSetting(int direction, FlightControl.Keys keys) {
+        if (keys != null && keys.analog()) return (keys.throttleStick() + 1) * .5;
+        return Mth.clamp(power() + 2 * direction, 0, 100) * .01;
+    }
+
     @Override protected void command(double[] input, boolean connected, FlightControl.Keys keys) {
-        if (burning()) connected=false;
-        if (damaged() || !connected && !ownerAvailable()) entityData.set(LOCK, Optional.empty());
+        if (burning()) connected = false;
+        if (damaged() || !connected && !ownerAvailable()
+                || entityData.get(TARGET) != -1 && !canLock(lockedTarget())) clearCourse();
         if (!connected || tickCount - lastInput > 5) {
             pitchInput = rollInput = 0;
-            yawInput = throttle = 0;
+            yawInput = settingInput = 0;
         }
-        boolean powered = connected || entityData.get(LOCK).isPresent();
+        boolean powered = connected || hasCourse();
         input[3] = powered ? 1 : 0;
-        input[15] = !powered ? 0 : keys != null && keys.analog() ? (keys.throttleStick() + 1) * .5
-                : Mth.clamp(power() + 2 * throttle, 0, 100) * .01;
+        input[15] = powered ? pilotSetting(settingInput, keys) : 0;
         input[16] += pitchInput;
         input[17] += yawInput;
         input[18] += rollInput;
-        if (!entityData.get(LOCK).isPresent()) input[25] = 0;
+        if (!hasCourse()) input[25] = 0;
     }
 
     @Override protected void afterFlight(double[] state) {
-        if (state[46] != 0) entityData.set(LOCK, Optional.empty());
+        if (state[46] != 0) clearCourse();
     }
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
         if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {
-            detonate((ServerLevel) level(), 0, position().add(0,PIVOT,0), null);
+            detonate((ServerLevel) level(), 0, position().add(0,variant.pivot(),0), null);
         }
     }
 
@@ -272,7 +332,8 @@ public final class Hornet extends Drone {
         tag.put("HornetDamage",entityData.get(DAMAGE).copy());
         tag.putLong("Start", entityData.get(START));
         if (launcher != null) tag.putUUID("Launcher", launcher);
-        Vec3 point = waypoint();
+        // A runtime entity ID must never become a stale fixed point on reload.
+        Vec3 point = entityData.get(LOCK).isPresent() ? waypoint() : null;
         if (point != null && !damaged()) {
             tag.putDouble("PointX", point.x);
             tag.putDouble("PointY", point.y);
@@ -287,6 +348,7 @@ public final class Hornet extends Drone {
         int length=damage.getIntArray("Cuts").length;
         entityData.set(DAMAGE,length%4==0 && length<FAILURE*4 && damage.getInt("Points")<FAILURE
                 ? damage.copy() : new CompoundTag());
+        clearCourse();
         entityData.set(START, tag.getLong("Start"));
         if (tag.hasUUID("Launcher")) launcher = tag.getUUID("Launcher");
         if (tag.contains("PointX") && !damaged()) {

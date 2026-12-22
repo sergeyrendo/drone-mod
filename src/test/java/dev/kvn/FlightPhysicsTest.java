@@ -15,7 +15,7 @@ public final class FlightPhysicsTest {
         assert Math.abs(step[1] + .4905) < .001;
         input[3] = 1;
         input[15] = .65;
-        for (int model = 0; model < 4; model++) {
+        for (int model = 0; model < 6; model++) {
             input[0] = model;
             long other = NativeFlight.create();
             assert NativeFlight.advance(other, input, world, step);

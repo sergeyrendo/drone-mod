@@ -1,6 +1,7 @@
 package dev.kvn;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.kvn.client.DroneInput;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -13,6 +14,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import org.lwjgl.glfw.GLFW;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.util.ArrayList;
@@ -32,6 +35,10 @@ public final class FlightClientBenchmark {
     private static volatile String capture;
     private static volatile boolean checkKeys, sport;
     private static Drone fpv;
+    private static volatile int targetId = -1;
+    private static volatile int wingInput;
+    private static Launcher rail;
+    private static SkyRanger vehicle;
 
     @SubscribeEvent public static void frame(RenderFrameEvent.Post event) {
         if (!ENABLED) return;
@@ -42,6 +49,16 @@ public final class FlightClientBenchmark {
             return;
         }
         if (mc.level == null || mc.player == null) return;
+        if (wingInput != 0) {
+            int step = wingInput;
+            wingInput = 0;
+            checkWingInput(mc, step);
+        }
+        if (targetId != -1 && mc.level.getEntity(targetId) instanceof SkyRanger sky
+                && FlightControl.find(mc.level, mc.player.getMainHandItem()) instanceof Hornet wing) {
+            targetId = -1;
+            FlightControl.lock(wing, sky);
+        }
         if (checkKeys) {
             checkKeys = false;
             KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(org.lwjgl.glfw.GLFW.GLFW_KEY_F6));
@@ -69,6 +86,10 @@ public final class FlightClientBenchmark {
                 || !server.getWorldPath(LevelResource.ROOT).normalize().getFileName().toString().equals("FlightBench")) return;
         var level = server.overworld();
         var pilot = server.getPlayerList().getPlayers().getFirst();
+        if (Boolean.getBoolean("kvn.flight.wingCheck")) {
+            wingCheck(pilot);
+            return;
+        }
         if (Boolean.getBoolean("kvn.flight.fpvCheck")) {
             fpvCheck(pilot);
             return;
@@ -123,6 +144,102 @@ public final class FlightClientBenchmark {
                 done = true;
             }
         }
+    }
+
+    private static void checkWingInput(Minecraft mc, int step) {
+        switch (step) {
+            case 71 -> {
+                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_V));
+            }
+            case 74 -> mc.player.setYRot(mc.player.getYRot() + 110);
+            case 78 -> mc.player.setYRot(mc.player.getYRot() - 79);
+            case 82, 91 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(
+                    0, step == 82 ? 18 : -18, false, false, false, 0, 0));
+            case 95 -> {
+                mc.player.setYRot(mc.player.getYRot() - 11);
+                mc.player.setXRot(mc.player.getXRot() + 3);
+            }
+            case 99 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+                    0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
+            case 100 -> mc.player.setYRot(mc.player.getYRot() + 14);
+            case 102 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 18, false, false, false, 0, 0));
+            case 105 -> {
+                DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, -18, false, false, false, 0, 0));
+                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_V));
+                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
+            }
+            case 115 -> mc.player.setYRot(mc.player.getYRot() + 12);
+            case 121, 125 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+        }
+    }
+
+    // -PflightBench -PwingCheck: exercise real laptop input, both optical modes and the lock packet.
+    private static void wingCheck(net.minecraft.server.level.ServerPlayer pilot) {
+        var level = pilot.serverLevel();
+        // Let route and camera tickets expire before stopping the integrated server.
+        if (ticks >= 410) {
+            if (++ticks == 590) done = true;
+            return;
+        }
+        int age = ticks % 205;
+        var variant = ticks < 205 ? WingVariant.LANCET : WingVariant.BULAVA;
+        if (ticks == 0) {
+            x = pilot.getBlockX();
+            z = pilot.getBlockZ();
+            level.setDayTime(1000);
+            for (int i = -29; i <= 12; i++)
+                for (int j = -2; j < 116; j++)
+                    level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(new BlockPos(x+4, 180, z+3), Blocks.STONE.defaultBlockState());
+            pilot.teleportTo(level, x+4.5, 181, z+3., 53, 10);
+        }
+        if (age == 10) {
+            rail = variant.launcherType().create(level);
+            rail.setPos(x+.5, 180, z+6.);
+            level.addFreshEntity(rail);
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(variant.aircraftItem()));
+            rail.interact(pilot, InteractionHand.MAIN_HAND);
+            vehicle = KvnMod.SKYRANGER_ENTITY.get().create(level);
+            vehicle.setPos(x-17., 180, z+101.);
+            for (int i = -22; i <= -10; i++)
+                for (int j = 95; j <= 107; j++)
+                    level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.addFreshEntity(vehicle);
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+        if (age == 60) {
+            var laptop = new ItemStack(KvnMod.LAPTOP.get());
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, laptop);
+            rail.launch(pilot, laptop);
+            fpv = FlightControl.find(level, laptop);
+        }
+        switch (age) {
+            case 71, 74, 78, 82, 91, 95, 99, 100, 102, 105, 115, 121, 125 -> wingInput = age;
+        }
+        if (age == 104 && ((Hornet)fpv).waypoint() != null)
+            throw new IllegalStateException(variant + " turned before attack");
+        if (age == 114) {
+            var point = ((Hornet)fpv).waypoint();
+            if (point == null || Math.abs(point.x - x) > 4)
+                throw new IllegalStateException(variant + " lost marked point after panning");
+        }
+        if (age == 121 && (((Hornet)fpv).waypoint() != null || fpv.getYRot() < .1))
+            throw new IllegalStateException(variant + " failed manual mouse turn");
+        if (age == 129) targetId = vehicle.getId();
+        if (age == 138 && (!(fpv instanceof Hornet wing) || wing.lockedTarget() != vehicle))
+            throw new IllegalStateException(variant + " missing server lock");
+        if (age == 54 || age == 77 || age == 88 || age == 94 || age == 104 || age == 113 || age == 120 || age == 138 || age == 143)
+            capture = variant.id() + "-" + age + ".png";
+        if (age == 190) {
+            if (!fpv.isRemoved()) throw new IllegalStateException(variant + " failed to reach the vehicle");
+            System.out.println("Wing check " + variant + " complete");
+            targetId = -1;
+            rail.discard();
+            vehicle.discard();
+            pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+        ticks++;
     }
 
     // Exercise the real video feed and OSD in the disposable benchmark world.

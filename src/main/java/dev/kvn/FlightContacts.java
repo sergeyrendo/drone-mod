@@ -31,7 +31,7 @@ final class FlightContacts {
         geometry = EMPTY;
         double pivot = drone instanceof Swift swift ? swift.pivot()
                 : drone instanceof Mavic mavic ? mavic.bodyOffset() + 4.9 / 40
-                : drone instanceof Hornet ? Hornet.PIVOT : Drone.SCALE / 2;
+                : drone instanceof Hornet wing ? wing.variant().pivot() : Drone.SCALE / 2;
         // Conservative spheres from native/airframe.rs: furthest tip from
         // the pivot, including fully extended blades, equipment and antenna.
         // The narrow phase below always uses the actual model geometry.
@@ -42,7 +42,7 @@ final class FlightContacts {
         if (drone.netted()) {
             net = drone instanceof Mavic ? new Vec3(.55, .16 + shift, .56)
                     : drone instanceof Swift ? new Vec3(Swift.NET_X, Swift.NET_Y, Swift.NET_Z)
-                    : drone instanceof Hornet ? new Vec3(1.53, .41, 1.47) : new Vec3(.79, .38, .79);
+                    : drone instanceof Hornet wing ? wing.variant().extents() : new Vec3(.79, .38, .79);
             radius = net.length() + shift;
         }
         // Enclose arbitrary body rotation, one tick of travel, acceleration and the

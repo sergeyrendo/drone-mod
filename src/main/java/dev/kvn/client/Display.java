@@ -175,6 +175,8 @@ public final class Display {
             // Coordinates relative to the OBJ pivot (0.5, 0.5, 0.5), as in Grip.Aircraft.
             if (drone instanceof Hornet hornet) {
                 setPosition(hornet.lens(partial));
+                var controls = DroneInput.wingControls(hornet);
+                if (controls != null) controls.orient(attitude);
             } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));

@@ -20,7 +20,7 @@ public final class SkyRadar {
     public static final List<Integer> SCALES = List.of(96,128,256,RANGE);
 
     public static Vec3 center(Entity e, float partial) {
-        if (e instanceof Hornet) return e.getPosition(partial).add(0,Hornet.PIVOT,0);
+        if (e instanceof Hornet wing) return e.getPosition(partial).add(0,wing.variant().pivot(),0);
         if (e instanceof Mavic m) return Igla.center(m,partial);
         if (e instanceof Swift swift) return Igla.center(swift,partial);
         if (e instanceof Drone d) {
@@ -42,13 +42,17 @@ public final class SkyRadar {
         var point = center(e,1);
         var delta = point.subtract(origin);
         if (delta.lengthSqr() > RANGE*RANGE) return false;
-        var level = sky.level();
+        return clearSight(sky, origin, point, true);
+    }
+
+    static boolean clearSight(Entity observer, Vec3 origin, Vec3 point, boolean allowMissingChunks) {
+        var level = observer.level();
         // A distant drone can be loaded by a second player. Check terrain in
         // loaded chunks only, without generating the intervening corridor.
-        var ray = new ClipContext(origin,point,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky);
+        var ray = new ClipContext(origin,point,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,observer);
         return BlockGetter.traverseBlocks(origin,point,ray,(context,pos)->{
             var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
-            if (chunk==null) return null;
+            if (chunk==null) return allowMissingChunks ? null : Boolean.FALSE;
             var state=chunk.getBlockState(pos);
             if (state.isAir()) return null;
             var shape=context.getBlockShape(state,chunk,pos);
@@ -62,10 +66,15 @@ public final class SkyRadar {
     }
 
     public enum Type {
-        MAVIC, HORNET, FPV, PLAYER, MOB;
+        MAVIC, HORNET, FPV, PLAYER, MOB, LANCET, BULAVA;
 
         static Type of(Entity e) {
-            return e instanceof Mavic ? MAVIC : e instanceof Hornet ? HORNET : e instanceof Drone ? FPV
+            if (e instanceof Hornet wing) return switch (wing.variant()) {
+                case HORNET -> HORNET;
+                case LANCET -> LANCET;
+                case BULAVA -> BULAVA;
+            };
+            return e instanceof Mavic ? MAVIC : e instanceof Drone ? FPV
                     : e instanceof Player ? PLAYER : MOB;
         }
     }

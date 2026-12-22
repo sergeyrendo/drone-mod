@@ -19,6 +19,8 @@ extern "system" fn Java_dev_kvn_NativeCore_damagedRadius(_: *mut JNIEnv, _: jcla
 
 const HORNET: i32 = 2;
 const SWIFT: i32 = 3;
+const LANCET: i32 = 4;
+const BULAVA: i32 = 5;
 pub(crate) const STRIDE: usize = 24;
 pub(crate) const MAX_PARTS: usize = 45; // Fully loaded Mavic: 22 body parts + 23 rack parts.
 pub(crate) const SOCKET: f64 = Part::Socket as u8 as f64;
@@ -134,6 +136,7 @@ impl<'a> Frame<'a> {
         let (origin, unit) = match model {
             MAVIC => (4.9, 1. / 40.),
             HORNET => (6.02, 1. / 16.),
+            LANCET | BULAVA => (6., 1. / 16.),
             SWIFT => (0., 1. / 24.),
             _ => (16., scale as f64 / 32.),
         };
@@ -212,6 +215,77 @@ impl<'a> Frame<'a> {
                 Rotation::Z(self.spin[0] + 0.3927),
             );
         }
+    }
+
+    // Mirror one tapered wing segment into all four quadrants. The endpoints
+    // are measured from the shaft in the mesh, with the chord along local Z.
+    fn panels(&mut self, first: usize, root: [f64; 2], tip: [f64; 2], z: [f64; 2], thickness: f64) {
+        let dx = tip[0] - root[0];
+        let dy = tip[1] - root[1];
+        let angle = dy.atan2(dx);
+        let size = [dx.hypot(dy), thickness, z[1] - z[0]];
+        for i in 0..4 {
+            let sx = if i & 2 == 0 { 1. } else { -1. };
+            let sy = if i & 1 == 0 { 1. } else { -1. };
+            let center = [
+                sx * (root[0] + tip[0]) / 2.,
+                self.origin + sy * (root[1] + tip[1]) / 2.,
+                (z[0] + z[1]) / 2.,
+            ];
+            self.oriented(
+                Arm,
+                first + i,
+                center,
+                size,
+                Rotation::Z((sx * sy * angle) as f32),
+            );
+        }
+    }
+
+    fn pusher(&mut self, z: f64, diameter: f64, blades: usize, rest_deg: f32, size: V) {
+        self.add(
+            Motor,
+            0,
+            [0., self.origin, z + 0.47],
+            [diameter, diameter, 1.96],
+        );
+        if self.broken & 1 != 0 {
+            return;
+        }
+        for i in 0..blades {
+            let angle = rest_deg.to_radians()
+                + self.spin[0]
+                + i as f32 * std::f32::consts::TAU / blades as f32;
+            let (s, c) = (angle as f64).sin_cos();
+            let center = [c * size[0] / 2., self.origin + s * size[0] / 2., z];
+            self.oriented(Blade, 0, center, size, Rotation::Z(angle));
+        }
+    }
+
+    fn lancet(&mut self) {
+        self.add(Body, 0, [0., 6., -1.5], [3.92, 3.86, 23.]);
+        self.add(Body, 1, [0., 6., -14.75], [3.6, 3.54, 3.5]);
+        self.add(Body, 2, [0., 6., -19.], [2.6, 2.56, 5.]);
+        self.add(Pod, 0, [0., 6., 13.], [3.64, 3.56, 6.]);
+        self.add(Camera, 0, [0., 6., 17.79], [3.24, 3.1, 3.58]);
+        self.panels(0, [1.5, 1.53], [8.35, 5.8], [-0.5, 6.15], 0.66);
+        self.panels(0, [8.35, 5.8], [13.55, 9.05], [-0.2, 5.65], 0.5);
+        self.panels(4, [1.5, 1.45], [8.75, 6.33], [-16.15, -11.1], 0.59);
+        self.panels(4, [8.75, 6.33], [12.18, 8.65], [-16., -11.9], 0.46);
+        self.pusher(-22.915, 2.03, 2, -34., [4.57, 0.91, 0.26]);
+    }
+
+    fn bulava(&mut self) {
+        self.add(Body, 0, [0., 6., -1.], [4.1, 3.88, 18.]);
+        self.add(Body, 1, [0., 6., -12.], [3.44, 3.29, 4.]);
+        self.add(Body, 2, [0., 6., -16.42], [2.34, 2.25, 4.84]);
+        self.add(Pod, 0, [0., 6., 11.9], [3.71, 3.45, 7.8]);
+        self.add(Camera, 0, [0., 5.87, 17.37], [3.45, 3.25, 3.15]);
+        self.panels(0, [1.5, 1.31], [10., 6.03], [-2.9, 2.1], 0.65);
+        self.panels(0, [10., 6.03], [18.43, 10.71], [-2.58, 1.3], 0.46);
+        self.panels(4, [1., 1.11], [4.59, 4.35], [-16.73, -13.27], 0.62);
+        self.panels(4, [4.59, 4.35], [7.56, 7.03], [-16.62, -14.11], 0.43);
+        self.pusher(-20.265, 1.87, 3, 40., [3.98, 0.76, 0.21]);
     }
 
     fn mavic(&mut self, layout: i32, sockets: &[f32; 10]) {
@@ -449,6 +523,8 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
             frame.mavic(layout, &sockets);
         }
         HORNET => frame.hornet(),
+        LANCET => frame.lancet(),
+        BULAVA => frame.bulava(),
         SWIFT => {
             let Some(mount) = read_float(env, mounts) else {
                 return 0;
@@ -520,6 +596,48 @@ mod tests {
             let mut frame = Frame::new(&mut data, HORNET, IDENTITY, 1., [1.; 4], mask);
             frame.hornet();
             assert_eq!(frame.count, 15 - (mask & 1) as usize);
+        }
+    }
+
+    #[test]
+    fn crossed_wings_match_mesh_and_leave_the_middle_open() {
+        // Mesh extents in Blockbench units relative to the propeller shaft.
+        for (model, span, height, tail, nose, blades) in [
+            (LANCET, 13.674, 9.228, -23.421, 19.585, 2),
+            (BULAVA, 18.521, 10.808, -20.771, 18.947, 3),
+        ] {
+            for broken in [0, 1] {
+                let mut data = [0.; MAX_PARTS * STRIDE];
+                let mut frame = Frame::new(&mut data, model, IDENTITY, 1., [0.7; 4], broken);
+                if model == LANCET {
+                    frame.lancet();
+                } else {
+                    frame.bulava();
+                }
+                let count = frame.count;
+                let parts = data[..count * STRIDE].chunks_exact(STRIDE);
+                let matching = |tag: Part| parts.clone().filter(move |p| p[0] == tag as u8 as f64);
+                assert_eq!(
+                    matching(Blade).count(),
+                    if broken == 0 { blades } else { 0 }
+                );
+                assert_eq!(matching(Motor).count(), 1);
+                assert!(matching(Arm).all(|p| (p[3] - 6. / 16.).abs() > p[22]));
+                for (i, (min, max)) in [(-span, span), (6. - height, 6. + height), (tail, nose)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let lo = parts
+                        .clone()
+                        .map(|p| p[2 + i] - p[21 + i])
+                        .fold(f64::INFINITY, f64::min);
+                    let hi = parts
+                        .clone()
+                        .map(|p| p[2 + i] + p[21 + i])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    assert!((lo * 16. - min).abs() < 0.15 && (hi * 16. - max).abs() < 0.15);
+                }
+            }
         }
     }
 

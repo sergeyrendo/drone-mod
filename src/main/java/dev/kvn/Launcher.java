@@ -25,19 +25,26 @@ import java.util.UUID;
 /** A reusable frame. The loaded item becomes a flight entity only when the pilot starts it. */
 public final class Launcher extends Entity {
     public static final float PITCH = -14.84f;
-    // The two pads of Launcher-Frame-16x are at y=31.9 and 28.2, z=6.2 and 20.1.
-    public static final Vec3 MOUNT = new Vec3(0, 31.88 / 16, -13.1 / 16);
+    private final WingVariant variant;
     private static final EntityDataAccessor<Boolean> LOADED =
             SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.BOOLEAN);
     private UUID owner;
     private long busyUntil;
 
-    public Launcher(EntityType<? extends Launcher> type, Level level) {
+    Launcher(EntityType<? extends Launcher> type, Level level, WingVariant variant) {
         super(type, level);
+        this.variant = variant;
     }
 
+    public WingVariant variant() { return variant; }
+
     public static final class Item extends net.minecraft.world.item.Item {
-        Item() { super(new Properties().stacksTo(1)); }
+        private final WingVariant variant;
+
+        Item(WingVariant variant) {
+            super(new Properties().stacksTo(1));
+            this.variant = variant;
+        }
 
         @Override public InteractionResult useOn(UseOnContext context) {
             var player = context.getPlayer();
@@ -46,7 +53,7 @@ public final class Launcher extends Entity {
             if (player == null || context.getClickedFace() != Direction.UP || !level.mayInteract(player, pos)
                     || !player.mayUseItemAt(pos, Direction.UP, context.getItemInHand())) return InteractionResult.FAIL;
             if (level.isClientSide) return InteractionResult.SUCCESS;
-            Launcher frame = KvnMod.LAUNCHER_ENTITY.get().create(level);
+            Launcher frame = variant.launcherType().create(level);
             if (frame == null) return InteractionResult.FAIL;
             frame.owner = player.getUUID();
             frame.setYRot(player.getDirection().toYRot());
@@ -76,7 +83,7 @@ public final class Launcher extends Entity {
     }
 
     @Override public boolean isPickable() { return true; }
-    @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.LAUNCHER.get()); }
+    @Override public ItemStack getPickResult() { return new ItemStack(variant.launcherItem()); }
     public boolean loaded() { return entityData.get(LOADED); }
 
     private boolean accessible(Player player) {
@@ -91,19 +98,19 @@ public final class Launcher extends Entity {
 
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
         ItemStack held = player.getItemInHand(hand);
-        if (hand != InteractionHand.MAIN_HAND || (!held.isEmpty() && !held.is(KvnMod.HORNET.get()))) {
+        if (hand != InteractionHand.MAIN_HAND || (!held.isEmpty() && !held.is(variant.aircraftItem()))) {
             return InteractionResult.PASS;
         }
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!accessible(player)) return InteractionResult.FAIL;
         if (held.isEmpty()) {
-            player.setItemInHand(hand, loaded() ? new ItemStack(KvnMod.HORNET.get()) : getPickResult());
+            player.setItemInHand(hand, loaded() ? new ItemStack(variant.aircraftItem()) : getPickResult());
             if (loaded()) entityData.set(LOADED, false);
             else discard();
         } else if (!loaded()) {
             entityData.set(LOADED, true);
             if (!player.getAbilities().instabuild) held.shrink(1);
-            player.displayClientMessage(Component.translatable("kvn.hornet.ready"), true);
+            player.displayClientMessage(Component.translatable("kvn.hornet.ready", variant.aircraftItem().getDescription()), true);
         } else return InteractionResult.FAIL;
         click();
         return InteractionResult.CONSUME;
@@ -139,7 +146,7 @@ public final class Launcher extends Entity {
             player.displayClientMessage(Component.translatable("kvn.hornet.unavailable"), true);
             return;
         }
-        Hornet craft = KvnMod.HORNET_ENTITY.get().create(level());
+        Hornet craft = variant.aircraftType().create(level());
         if (craft == null) return;
         craft.mount(player, this);
         var bounds = new Airframe(craft, 1).bounds();

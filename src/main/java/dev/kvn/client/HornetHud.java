@@ -4,6 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import dev.kvn.FlightControl;
 import dev.kvn.Hornet;
 import dev.kvn.Launcher;
+import dev.kvn.SkyRanger;
+import dev.kvn.WingVariant;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -28,6 +30,7 @@ final class HornetHud {
     private static final Color SHADOW = new Color(6,22,14,195), RED = new Color(252,94,83);
     private static final Font FONT = new Font(Font.SANS_SERIF, Font.BOLD, 12);
     private static int entity = -1;
+    private static int hovered = -1;
     private static long lastTick;
     private static float zoom, focal, mouseX, mouseY;
     private static boolean thermal;
@@ -38,8 +41,19 @@ final class HornetHud {
 
     // Use the last displayed image, not the pilot's crosshair or next server tick.
     // The camera looks along -Z. The inverse projection below also accounts for bank.
-    static void click(Hornet craft) {
-        if (entity != craft.getId() || eye == null) return;
+    record Aim(Vec3 point, int target) {
+        void send(Hornet craft) {
+            if (target != -1 && craft.level().getEntity(target) instanceof SkyRanger sky && craft.canLock(sky))
+                FlightControl.lock(craft, sky);
+            else FlightControl.designate(craft, point);
+        }
+    }
+
+    static Aim aim(Hornet craft) {
+        if (entity != craft.getId() || eye == null) return null;
+        if (hovered >= 0 && craft.level().getEntity(hovered) instanceof SkyRanger sky && craft.canLock(sky)) {
+            return new Aim(Hornet.targetCenter(sky), sky.getId());
+        }
         var ray = rotation.transform(new Vector3f(mouseX*CX, -mouseY*CY, -focal).normalize());
         Vec3 direction = new Vec3(ray);
         Vec3 end = eye.add(direction.scale(256));
@@ -47,19 +61,30 @@ final class HornetHud {
         var block = level.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
         if (block.getType() != HitResult.Type.MISS) end = block.getLocation();
         Vec3 point = block.getType() == HitResult.Type.MISS ? eye.add(direction.scale(Hornet.RANGE)) : end;
+        SkyRanger vehicle = null;
         for (var candidate : level.getEntities(craft,new AABB(eye,end).inflate(1),
                 e -> e.isPickable() && !e.isSpectator() && !(e instanceof Launcher))) {
             var hit = candidate.getBoundingBox().clip(eye,end);
-            if (hit.isPresent() && hit.get().distanceToSqr(eye) < point.distanceToSqr(eye)) point = hit.get();
+            if (hit.isPresent() && hit.get().distanceToSqr(eye) < point.distanceToSqr(eye)) {
+                point = hit.get();
+                vehicle = candidate instanceof SkyRanger sky ? sky : null;
+            }
         }
-        FlightControl.designate(craft,point);
+        // Up close, the vehicle can extend beyond its on-screen selection box.
+        return new Aim(point, vehicle != null && craft.canLock(vehicle) ? vehicle.getId() : -1);
+    }
+
+    static Point project(Vec3 point) {
+        var p = rotation.transformInverse(point.subtract(eye).toVector3f());
+        if (p.z >= -0.01f) return null;
+        return new Point(Math.round(CX - focal*p.x/p.z), Math.round(CY + focal*p.y/p.z));
     }
 
     static void draw(GuiGraphics gui, Hornet craft, Camera camera) {
         eye = camera.getPosition();
         rotation.set(camera.rotation());
-        mouseX = DroneInput.cursorX();
-        mouseY = DroneInput.cursorY();
+        mouseX = craft.hasObservationCamera() ? 0 : DroneInput.cursorX();
+        mouseY = craft.hasObservationCamera() ? 0 : DroneInput.cursorY();
         long tick = craft.level().getGameTime();
         boolean changed = entity != craft.getId() || lastTick != tick || zoom != DroneInput.zoom() || thermal != DroneInput.thermal();
         lastTick = tick;
@@ -67,26 +92,28 @@ final class HornetHud {
         zoom = DroneInput.zoom();
         thermal = DroneInput.thermal();
 
-        gui.pose().pushPose();
-        gui.pose().translate(-9, H-330, 0);
-        gui.pose().scale(0.65f,0.65f,1);
-        XaeroDisplay.draw(gui,craft);
-        gui.pose().popPose();
-        PANEL.draw(gui,changed,g -> instruments(g,craft));
-        Vec3 point = craft.waypoint();
-        if (point != null) {
-            var p = rotation.transformInverse(point.subtract(eye).toVector3f());
-            if (p.z < -0.01f) {
-                int x = Math.round(CX - focal*p.x/p.z);
-                int y = Math.round(CY + focal*p.y/p.z);
-                lock(gui,Mth.clamp(x,30,W-30),Mth.clamp(y,30,H-30));
-            }
-        }
         int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
-        gui.pose().pushPose();
-        gui.pose().translate(x-1,y-1,0);
-        CURSOR.draw(gui, false, HornetHud::drawArrow);
-        gui.pose().popPose();
+        if (craft.variant() == WingVariant.HORNET) {
+            hovered = -1;
+            gui.pose().pushPose();
+            gui.pose().translate(-9, H-330, 0);
+            gui.pose().scale(0.65f,0.65f,1);
+            XaeroDisplay.draw(gui,craft);
+            gui.pose().popPose();
+            PANEL.draw(gui,changed,g -> instruments(g,craft));
+            Vec3 point = craft.waypoint();
+            Point p = point == null ? null : project(point);
+            if (p != null) lock(gui,Mth.clamp(p.x,30,W-30),Mth.clamp(p.y,30,H-30));
+        } else {
+            hovered = WingHud.draw(gui,craft,changed,x,y);
+        }
+        // The middle cross already marks the exact click point at rest.
+        if (craft.variant() == WingVariant.HORNET || x != CX || y != CY) {
+            gui.pose().pushPose();
+            gui.pose().translate(x-1,y-1,0);
+            CURSOR.draw(gui, false, HornetHud::drawArrow);
+            gui.pose().popPose();
+        }
         RenderSystem.disableBlend();
     }
 

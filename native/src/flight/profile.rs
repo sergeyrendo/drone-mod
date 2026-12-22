@@ -10,6 +10,8 @@ pub const SWIFT: usize = 3;
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct Wing {
+    // When present the pilot selects speed in blocks per second, not motor power.
+    pub speed_range: Option<[f64; 2]>,
     pub area: f64,
     pub span: f64,
     pub chord: f64,
@@ -41,12 +43,14 @@ pub struct Profile {
     pub wing: Option<Wing>,
 }
 
-pub static PROFILES: LazyLock<[Profile; 4]> = LazyLock::new(|| {
+pub static PROFILES: LazyLock<[Profile; 6]> = LazyLock::new(|| {
     [
         include_str!("profiles/kvn.json"),
         include_str!("profiles/mavic.json"),
         include_str!("profiles/hornet.json"),
         include_str!("profiles/swift.json"),
+        include_str!("profiles/lancet.json"),
+        include_str!("profiles/bulava.json"),
     ]
     .map(|s| serde_json::from_str(s).expect("Invalid built-in aircraft profile"))
 });
@@ -101,7 +105,7 @@ impl Frame {
         }
         .map(|(x, z)| DVec3::new(x, 0., z) - com);
         // F_y, (r x F)_x, reaction torque, (r x F)_z. Invert once per tick.
-        let mix = if model == HORNET {
+        let mix = if spec.wing.is_some() {
             DMat4::IDENTITY
         } else {
             let col =

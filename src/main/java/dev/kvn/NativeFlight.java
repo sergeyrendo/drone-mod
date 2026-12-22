@@ -57,13 +57,13 @@ final class NativeFlight implements AutoCloseable {
         }
     }
 
-    void prepare(Drone d, Vec3 velocity, Quaternionf q, boolean powered, FlightControl.Keys keys) {
-        in[0] = d instanceof Mavic ? 1 : d instanceof Hornet ? 2 : d instanceof Swift ? 3 : 0;
+    void prepare(Drone d, Vec3 pos, Vec3 velocity, Quaternionf q, boolean powered, FlightControl.Keys keys) {
+        in[0] = d.flightModel();
         in[1] = HZ;
         in[2] = keys == null ? d.defaultFlightMode() : keys.mode();
         in[3] = powered ? 1 : 0;
         in[4] = d.level().getGameTime() * .05;
-        in[5] = d.getX(); in[6] = d.getY(); in[7] = d.getZ();
+        in[5] = pos.x; in[6] = pos.y; in[7] = pos.z;
         in[8] = velocity.x * 20; in[9] = velocity.y * 20; in[10] = velocity.z * 20;
         in[11] = q.x; in[12] = q.y; in[13] = q.z; in[14] = q.w;
         in[15] = d.power() * .01;
@@ -76,13 +76,7 @@ final class NativeFlight implements AutoCloseable {
         in[22] = d instanceof Mavic m ? m.layout() : -1;
         in[23] = d.getYRot();
         in[24] = d instanceof Hornet h ? h.flightTicks() : 0;
-        Vec3 point = d instanceof Hornet h ? h.waypoint() : null;
-        in[25] = point == null ? 0 : 1;
-        if (point != null) {
-            in[26] = point.x - d.getX();
-            in[27] = point.y - d.getY() - Hornet.PIVOT;
-            in[28] = point.z - d.getZ();
-        }
+        course(d, pos);
         in[29] = d.onGround() ? 1 : 0;
         in[30] = WIND;
         in[31] = keys != null && keys.analog() ? keys.deadzone() : 0;
@@ -98,6 +92,17 @@ final class NativeFlight implements AutoCloseable {
         in[46] = d.netted() ? 1 : 0;
     }
 
+    private void course(Drone d, Vec3 position) {
+        in[25] = 0;
+        if (!(d instanceof Hornet wing)) return;
+        Vec3 point = wing.waypoint();
+        if (point == null) return;
+        in[25] = wing.lockedTarget() == null ? 1 : 2;
+        in[26] = point.x - position.x;
+        in[27] = point.y - position.y - wing.variant().pivot();
+        in[28] = point.z - position.z;
+    }
+
     boolean tick(double[] geometry) {
         if (!run(geometry == null ? EMPTY : geometry, out)) return false;
         restore = false;
@@ -106,8 +111,7 @@ final class NativeFlight implements AutoCloseable {
     }
 
     double[] predict(Drone d, FlightControl.Keys k, Quaternionf q, Vec3 pos) {
-        prepare(d, vector(out, 0).scale(.05), q, true, k);
-        in[5] = pos.x; in[6] = pos.y; in[7] = pos.z;
+        prepare(d, pos, vector(out, 0).scale(.05), q, true, k);
         in[40] = 1;
         in[36] = out[27];
         in[1] = out[29];
@@ -117,7 +121,7 @@ final class NativeFlight implements AutoCloseable {
             in[19] = k.analog() ? k.throttleStick() : k.lift();
             in[23] = out[31] + Mth.clamp(k.roll(), -90, 90);
         } else {
-            if (d instanceof Hornet) in[15] = k.analog() ? (k.throttleStick() + 1) * .5 : in[15] + k.power() * .02;
+            if (d instanceof Hornet wing) in[15] = wing.pilotSetting(k.power(), k);
             else in[15] = d.fpvThrottle(k.power(), k);
             double scale = d instanceof Hornet ? 1 : 1. / 18.;
             in[16] += k.pitch() * scale; in[17] += k.yaw(); in[18] += k.roll() * scale;

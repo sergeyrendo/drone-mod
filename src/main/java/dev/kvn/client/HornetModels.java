@@ -7,6 +7,7 @@ import dev.kvn.Hornet;
 import dev.kvn.KvnMod;
 import dev.kvn.Launcher;
 import dev.kvn.VideoDevice;
+import dev.kvn.WingVariant;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.Minecraft;
@@ -32,14 +33,19 @@ public final class HornetModels {
         return ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "hornet/" + name));
     }
 
-    static final ModelResourceLocation BODY = model("airframe"), PROP = model("propeller");
+    static ModelResourceLocation model(WingVariant variant, String part) {
+        return model(variant == WingVariant.HORNET ? part : variant.id() + "_" + part);
+    }
+
     private static final ModelResourceLocation BASE = model("keyboard"), LID = model("lid");
     private static final ModelResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
 
     @SubscribeEvent public static void parts(ModelEvent.RegisterAdditional event) {
         Minecraft.getInstance().execute(HornetSkin::clear);
-        event.register(BODY);
-        event.register(PROP);
+        for (var variant : WingVariant.values()) {
+            event.register(model(variant, "airframe"));
+            event.register(model(variant, "propeller"));
+        }
         event.register(BASE);
         event.register(LID);
         event.register(SOCKET);
@@ -48,8 +54,10 @@ public final class HornetModels {
     }
 
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
-        event.registerEntityRenderer(KvnMod.HORNET_ENTITY.get(), Aircraft::new);
-        event.registerEntityRenderer(KvnMod.LAUNCHER_ENTITY.get(), Frame::new);
+        for (var variant : WingVariant.values()) {
+            event.registerEntityRenderer(variant.aircraftType(), context -> new Aircraft(context, variant));
+            event.registerEntityRenderer(variant.launcherType(), context -> new Frame(context, variant));
+        }
         event.registerEntityRenderer(KvnMod.DESK_LAPTOP.get(), Desk::new);
         event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
     }
@@ -61,25 +69,32 @@ public final class HornetModels {
     }
 
     private static class Aircraft extends EntityRenderer<Hornet> {
-        private final ItemStack model = new ItemStack(KvnMod.HORNET.get());
+        private final ItemStack plane;
+        private final ModelResourceLocation body, propeller;
 
-        Aircraft(EntityRendererProvider.Context context) {
+        Aircraft(EntityRendererProvider.Context context, WingVariant variant) {
             super(context);
+            plane = new ItemStack(variant.aircraftItem());
+            body = model(variant, "airframe");
+            propeller = model(variant, "propeller");
             shadowRadius = 0.6f;
         }
 
         @Override public void render(Hornet entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
             pose.pushPose();
-            pose.translate(0,Hornet.PIVOT,0);
+            pose.translate(0,entity.variant().pivot(),0);
             pose.mulPose(entity.orientation(partial));
-            if (entity.damagePoints()==0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition())>96*96
-                    && !SkyRangerClient.observing(entity.getId())) part(model, BODY, pose, buffers, light);
-            else HornetSkin.render(entity,pose,buffers,light);
-            if (entity.netted()) ChipaModel.wrap(pose, buffers, light, 1.53f, 0.41f, 1.47f);
+            if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
+                    && !SkyRangerClient.observing(entity.getId())) part(plane, body, pose, buffers, light);
+            else HornetSkin.render(entity, body, pose, buffers, light);
+            if (entity.netted()) {
+                var size = entity.variant().extents();
+                ChipaModel.wrap(pose, buffers, light, (float)size.x, (float)size.y, (float)size.z);
+            }
             if (!entity.brokenRotor(0)) {
                 pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(0, partial)));
-                part(model, PROP, pose, buffers, light);
+                part(plane, propeller, pose, buffers, light);
             }
             pose.popPose();
             super.render(entity, yaw, partial, pose, buffers, light);
@@ -89,21 +104,27 @@ public final class HornetModels {
     }
 
     private static class Frame extends EntityRenderer<Launcher> {
-        private final ItemStack frame = new ItemStack(KvnMod.LAUNCHER.get()), plane = new ItemStack(KvnMod.HORNET.get());
+        private final ItemStack frame, plane;
 
-        Frame(EntityRendererProvider.Context context) { super(context); }
+        Frame(EntityRendererProvider.Context context, WingVariant variant) {
+            super(context);
+            frame = new ItemStack(variant.launcherItem());
+            plane = new ItemStack(variant.aircraftItem());
+        }
 
         @Override public void render(Launcher entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
             var renderer = Minecraft.getInstance().getItemRenderer();
+            var variant = entity.variant();
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-            pose.translate(0,18.0/16,0);
+            pose.translate(0,variant.frameCenter(),0);
             renderer.renderStatic(frame, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                     pose, buffers, entity.level(), entity.getId());
             if (entity.loaded()) {
-                pose.translate(0,Launcher.MOUNT.y - 18.0/16,Launcher.MOUNT.z);
-                pose.mulPose(Axis.XP.rotationDegrees(Launcher.PITCH));
+                var mount = variant.mount();
+                pose.translate(mount.x, mount.y - variant.frameCenter(), mount.z);
+                pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
                 renderer.renderStatic(plane, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                         pose, buffers, entity.level(), entity.getId());
             }

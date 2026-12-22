@@ -8,12 +8,12 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Quaternionf;
 
 /** Snapshot before removal. The aircraft may already be outside entity tracking range. */
-public record HornetBurst(int id, Vec3 center, Vec3 velocity, Quaternionf rotation,
+public record HornetBurst(int id, WingVariant variant, Vec3 center, Vec3 velocity, Quaternionf rotation,
                           float rotor, boolean propeller, int[] cuts) implements CustomPacketPayload {
     @Override public Type<HornetBurst> type() { return FlightControl.HORNET_BURST; }
 
     static void send(ServerLevel level, Hornet plane) {
-        var burst = new HornetBurst(plane.getId(), plane.position().add(0,Hornet.PIVOT,0),
+        var burst = new HornetBurst(plane.getId(), plane.variant(), plane.position().add(0,plane.variant().pivot(),0),
                 plane.getDeltaMovement(), plane.orientation(1), plane.rotorAngle(1), !plane.brokenRotor(0),
                 plane.holes());
         for (var player : level.players()) {
@@ -26,6 +26,7 @@ public record HornetBurst(int id, Vec3 center, Vec3 velocity, Quaternionf rotati
 
     void write(FriendlyByteBuf buf) {
         buf.writeVarInt(id);
+        buf.writeEnum(variant);
         buf.writeVec3(center);
         buf.writeVec3(velocity);
         buf.writeQuaternion(rotation);
@@ -35,7 +36,7 @@ public record HornetBurst(int id, Vec3 center, Vec3 velocity, Quaternionf rotati
     }
 
     static HornetBurst read(FriendlyByteBuf buf) {
-        return new HornetBurst(buf.readVarInt(), buf.readVec3(), buf.readVec3(), buf.readQuaternion(),
+        return new HornetBurst(buf.readVarInt(), buf.readEnum(WingVariant.class), buf.readVec3(), buf.readVec3(), buf.readQuaternion(),
                 buf.readFloat(), buf.readBoolean(), buf.readVarIntArray(24));
     }
 }

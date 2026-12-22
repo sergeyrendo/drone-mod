@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 
@@ -30,8 +31,8 @@ final class HornetSkin {
 
     static void clear() { cache.clear(); originals.clear(); }
 
-    static void render(Hornet plane, PoseStack pose, MultiBufferSource buffers, int light) {
-        var model = Minecraft.getInstance().getModelManager().getModel(HornetModels.BODY);
+    static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers, int light) {
+        var model = Minecraft.getInstance().getModelManager().getModel(body);
         draw(surface(model, plane, plane.holes()), pose, buffers.getBuffer(TYPE), light);
     }
 

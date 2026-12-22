@@ -77,7 +77,7 @@ public final class HornetDebris {
         var plane=mc.level.getEntity(burst.id()) instanceof Hornet h ? h : null;
         // Shear the wing panels and fuselage into separate, textured pieces.
         // Every polygon that straddles a fracture is divided at that plane.
-        var model=models.getModel(HornetModels.BODY);
+        var model=models.getModel(HornetModels.model(burst.variant(), "airframe"));
         var section=new HornetSection(model.getParticleIcon());
         var surface=HornetSkin.surface(model,plane,burst.cuts());
         // Separate the tail before cutting across the span. Otherwise a wing root
@@ -109,7 +109,7 @@ public final class HornetDebris {
         shatter(section,center,burst,burst.rotation(),scatter,rng,size,8);
         shatter(section,tail,burst,burst.rotation(),scatter,rng,size,8);
         if (burst.propeller() && step==1) {
-            var prop=models.getModel(HornetModels.PROP);
+            var prop=models.getModel(HornetModels.model(burst.variant(), "propeller"));
             shatter(new HornetSection(prop.getParticleIcon()),HornetSkin.original(prop),burst,
                     new Quaternionf(burst.rotation()).rotateZ(burst.rotor()),scatter,rng,size,4);
         }

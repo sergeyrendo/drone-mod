@@ -4,7 +4,34 @@ use super::{
     profile::{Frame, Wing},
     rigid_body::{Body, G, RHO},
 };
-use glam::DVec3;
+use glam::{DQuat, DVec3, EulerRot};
+
+/// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
+/// then level out as the marker approaches the reticle. The normal motor,
+/// drag, gravity and collision steps still determine speed and displacement.
+pub fn follow(b: &mut Body, point: DVec3, dt: f64) {
+    let angles = b.angles();
+    let horizontal = point.x.hypot(point.z);
+    let turn = if horizontal < 0.5 {
+        0.
+    } else {
+        wrap((-point.x).atan2(point.z) - angles.y)
+    };
+    let pitch = (-point.y).atan2(horizontal);
+    let bank = (turn * 2.5).clamp(-0.49, 0.49);
+    let yaw = angles.y + (turn * 2.8).clamp(-0.85, 0.85) * dt;
+    let nose = angles.x + ((pitch - angles.x) * 3.2).clamp(-1.1, 1.1) * dt;
+    let roll = angles.z + wrap(bank - angles.z) * (1. - (-3.6 * dt).exp());
+    b.q = DQuat::from_euler(EulerRot::YXZ, -yaw, nose, roll);
+    b.omega *= (-14. * dt).exp();
+    let speed = b.velocity.length();
+    let forward = b.q * DVec3::Z;
+    b.velocity = b
+        .velocity
+        .lerp(forward * speed, 1. - (-10. * dt).exp())
+        .normalize_or_zero()
+        * speed;
+}
 
 /// Lift is normal to the relative air velocity. Attached flow transitions
 /// continuously to a separated, flat-plate approximation beyond stall.

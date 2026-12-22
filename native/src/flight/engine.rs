@@ -2,7 +2,7 @@ use super::{
     contacts::{Impact, World},
     controller::{Command, Controller},
     motors::Motors,
-    profile::{Frame, HORNET, MAVIC},
+    profile::{Frame, HORNET, MAVIC, PROFILES},
     rigid_body::{Body, G, RHO},
     wind, wing,
 };
@@ -21,9 +21,11 @@ pub struct Aircraft {
 /// Reference inputs for standalone tests and benchmarks. Layout matches NativeFlight.java.
 ///
 /// 0..5 model/Hz/mode/armed/game seconds, 5..15 world position, velocity and
-/// xyzw attitude, 15..20 collective, pitch/yaw/roll sticks and climb request.
+/// xyzw attitude, 15..20 collective or normalized speed selection, pitch/yaw/roll
+/// sticks and climb request. Mode 1 on Lancet/Bulava is camera observation.
 /// 20..30 damage mask, payload kg, rack layout, heading, launch age, waypoint
-/// flag and vector, on-ground flag. 30..37 wind speed, deadzone, expo, rates,
+/// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
+/// 30..37 wind speed, deadzone, expo, rates,
 /// charge. 37..46 restored body rates, restore flag, weather and four RPM.
 /// 46 is the net flag. 47 reserved. All vectors are XYZ, range ends exclusive.
 pub fn scenario(model: usize, hz: usize) -> [f64; 48] {
@@ -32,7 +34,7 @@ pub fn scenario(model: usize, hz: usize) -> [f64; 48] {
     v[1] = hz as f64;
     v[3] = 1.;
     v[6] = 100.;
-    if model == HORNET {
+    if PROFILES[model].wing.is_some() {
         v[10] = 22.;
     }
     v[14] = 1.;
@@ -52,7 +54,7 @@ fn put(out: &mut [f64], i: usize, v: DVec3) {
 impl Aircraft {
     /// Advances exactly 50 ms. 0..31 are the pilot telemetry (see FlightHud),
     /// 31..38 position and quaternion, 38..42 rotor phases, 42..48 contacts,
-    /// waypoint release and throttle, 48..52 cable rotation and damage bits,
+    /// waypoint release and pilot setting, 48..52 cable rotation and damage bits,
     /// 52..59 angular acceleration, mass and COM, 59..62 wind/heading feedback.
     pub fn tick(&mut self, input: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
         // Transactional commit. A malformed snapshot never contaminates the next tick.
@@ -65,7 +67,10 @@ impl Aircraft {
         Some(result)
     }
     fn advance(&mut self, v: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
-        if !v.iter().all(|x| x.is_finite()) || !(0.0..=3.0).contains(&v[0]) {
+        if !v.iter().all(|x| x.is_finite())
+            || !(0.0..PROFILES.len() as f64).contains(&v[0])
+            || v[0].fract() != 0.
+        {
             return None;
         }
         let hz = v[1] as usize;
@@ -108,8 +113,25 @@ impl Aircraft {
         let mut release = false;
         let mut alpha = DVec3::ZERO;
         let net = v[46] != 0.;
-        let rail = model == HORNET && v[24] < 7. && !net;
-        let destination = b.position + vector(v, 26);
+        let fixed = f.spec.wing.is_some();
+        let rail = fixed && v[24] < 7. && !net;
+        let selection = c.power;
+        let speed = f
+            .spec
+            .wing
+            .and_then(|w| w.speed_range)
+            .map(|[min, max]| min + (max - min) * selection);
+        let camera_wing = fixed && model != HORNET;
+        let observing = camera_wing && v[2] == 1. && c.armed;
+        let point_attack = camera_wing && v[25] == 1.;
+        let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
+        let destination = if observing {
+            // Hold the aircraft's heading on the horizon. Camera angles stay client-side.
+            let forward = b.q * DVec3::Z;
+            b.position + DVec3::new(forward.x, 0., forward.z).normalize_or_zero() * 100.
+        } else {
+            b.position + vector(v, 26)
+        };
         for step in 0..hz / 20 {
             let t = v[4] + dt * step as f64;
             let old_pos = b.position;
@@ -124,7 +146,12 @@ impl Aircraft {
                 wind::field(b.position, t, v[30].clamp(0., 25.), v[41].clamp(0., 2.))
             };
             let air = b.q.conjugate() * (b.velocity - wind);
-            let motor_input = if model == HORNET {
+            if let Some(target) = speed.filter(|_| c.armed) {
+                // The propeller animation and energy use follow the automatic drive.
+                c.power = (0.35 + 0.65 * selection + 0.05 * (target - b.velocity.length()))
+                    .clamp(0.1, 1.);
+            }
+            let motor_input = if fixed {
                 [c.power.sqrt(), 0., 0., 0.]
             } else {
                 self.controller.mix(&c, b, &f, dt)
@@ -139,13 +166,26 @@ impl Aircraft {
             }
             if let Some(wing) = f.spec.wing.filter(|_| !net) {
                 let p = destination - b.position;
-                if v[25] != 0. && (p.length() < 0.5 || p.dot(b.q * DVec3::Z) <= 0.) {
+                // A point picked at the edge of the camera may already be abeam
+                // when the server receives the click. Allow the initial turn.
+                let passed =
+                    p.dot(b.q * DVec3::Z) <= 0. && (!point_attack || p.length_squared() < 16.);
+                if !observing && v[25] != 0. && (p.length_squared() < 0.25 || passed) {
                     release = true;
                 }
-                let point = (v[25] != 0. && !release).then_some(p);
+                let point = (v[25] != 0. && !observing && !tracking && !release).then_some(p);
                 let surface = wing::aerodynamic(b, &f, wing, air, &c, point);
                 load.force += surface.force;
-                load.torque += surface.torque;
+                // The X wings trim out propeller roll so a neutral stick holds
+                // a straight course. During lock the bank comes from follow().
+                if model != HORNET {
+                    load.torque.z = 0.;
+                }
+                if tracking && !release && c.armed {
+                    load.torque = DVec3::ZERO;
+                } else {
+                    load.torque += surface.torque;
+                }
             } else {
                 let area = if net {
                     f.drag + DVec3::splat(0.16)
@@ -163,7 +203,18 @@ impl Aircraft {
             } else {
                 b.q * load.force - DVec3::Y * (G * f.mass)
             };
-            alpha = b.step(force / f.mass, load.torque, f.inertia, dt);
+            let mut acceleration = force / f.mass;
+            if let Some(target) = speed.filter(|_| !rail && c.armed && c.broken == 0) {
+                // Change only speed along the current path. Bank, lift, wind drift
+                // and the collision solver keep control of the direction of travel.
+                let path = b.velocity.normalize_or_zero();
+                let change = ((target - b.velocity.length()) * 5.).clamp(-12., 12.);
+                acceleration += path * (change - acceleration.dot(path));
+            }
+            alpha = b.step(acceleration, load.torque, f.inertia, dt);
+            if tracking && !release && c.armed {
+                wing::follow(b, destination - old_pos, dt);
+            }
             spin += b.omega * dt;
             impact.merge(world.solve(
                 &mut b.position,
@@ -210,7 +261,7 @@ impl Aircraft {
         } else if model == MAVIC {
             self.motors.speed.iter().sum::<f64>() * 25.
         } else {
-            c.power * 100.
+            selection * 100.
         };
         put(&mut out, 48, spin * (180. / PI));
         out[51] = impact.rotor_mask as f64;

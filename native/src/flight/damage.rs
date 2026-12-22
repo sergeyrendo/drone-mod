@@ -1,6 +1,6 @@
 //! An inelastic net capture. The retained mesh is a distributed mass,
 //! approximated by a thin shell around the aircraft's principal axes.
-use super::profile::Frame;
+use super::profile::{Frame, PROFILES};
 use crate::arrays::{read, write};
 use glam::{DQuat, DVec3};
 use jni_sys::{jclass, jdoubleArray, JNIEnv};
@@ -21,7 +21,11 @@ fn catch_net(v: [f64; 19]) -> [f64; 6] {
     if !v.iter().all(|n| n.is_finite()) {
         return [0.; 6];
     }
-    let mut frame = Frame::new((v[9] as usize).min(3), v[10].clamp(0., 5.), v[11] as i32);
+    let mut frame = Frame::new(
+        (v[9] as usize).min(PROFILES.len() - 1),
+        v[10].clamp(0., 5.),
+        v[11] as i32,
+    );
     let q = DQuat::from_slice(&v[12..16]);
     if !(0.5..=2.).contains(&q.length_squared()) {
         return [0.; 6];

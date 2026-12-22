@@ -1,0 +1,13 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/lancet.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/lancet"
+  },
+  "visibility": {
+    "propeller": false
+  }
+}

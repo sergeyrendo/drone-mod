@@ -266,7 +266,7 @@ public class Drone extends Entity {
         var q = entityData.get(ROTATION);
         FlightPhysics.catchNet(new double[]{
                 v.x, v.y, v.z, incoming.x, incoming.y, incoming.z, arm.x, arm.y, arm.z,
-                this instanceof Mavic ? 1 : this instanceof Hornet ? 2 : this instanceof Swift ? 3 : 0,
+                flightModel(),
                 this instanceof Swift s && s.payload().getItem() instanceof Swift.Pod pod ? pod.mass : 0,
                 this instanceof Mavic m ? m.layout() : -1,
                 q.x, q.y, q.z, q.w, flight.out[6], flight.out[7], flight.out[8]
@@ -416,6 +416,10 @@ public class Drone extends Entity {
     public double[] telemetry() { return flight.out; }
     public int defaultFlightMode() { return this instanceof Mavic ? 4 : 0; }
 
+    int flightModel() {
+        return this instanceof Mavic ? 1 : this instanceof Hornet wing ? wing.variant().model() : this instanceof Swift ? 3 : 0;
+    }
+
     void controls(FlightControl.Keys packet) { sticks = packet; }
 
     void receive(float[] frame) {
@@ -549,7 +553,7 @@ public class Drone extends Entity {
 
     protected final Vec3 flightVelocity(Vec3 velocity, boolean connected) {
         if (tickCount - lastInput > 6) resetInput();
-        flight.prepare(this, velocity, entityData.get(ROTATION), connected && !lostControl(), sticks);
+        flight.prepare(this, position(), velocity, entityData.get(ROTATION), connected && !lostControl(), sticks);
         command(flight.in, connected, sticks);
         if (lostControl()) flight.in[3] = 0;
         if (!flight.tick(tickGeometry)) {

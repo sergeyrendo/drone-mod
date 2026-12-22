@@ -1,0 +1,172 @@
+package dev.kvn;
+
+import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.UUID;
+
+import static net.minecraft.world.InteractionHand.MAIN_HAND;
+
+@GameTestHolder("kvn")
+@PrefixGameTestTemplate(false)
+public class WingGameTests {
+    private static FakePlayer pilot(GameTestHelper test) {
+        var player = new FakePlayer(test.getLevel(), new GameProfile(UUID.randomUUID(), "wing-test"));
+        player.getAbilities().instabuild = false;
+        player.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 3, 5))));
+        return player;
+    }
+
+    @GameTest(template = "flight")
+    public static void matchingRailAndCancelledLaunch(GameTestHelper test) {
+        var player = pilot(test);
+        for (var variant : WingVariant.values()) {
+            var frame = test.spawn(variant.launcherType(), 7, 3, 7);
+            for (var other : WingVariant.values()) {
+                if (other == variant) continue;
+                player.setItemInHand(MAIN_HAND, new ItemStack(other.aircraftItem()));
+                frame.interact(player, MAIN_HAND);
+                test.assertTrue(!frame.loaded() && player.getMainHandItem().is(other.aircraftItem()),
+                        variant + " accepted " + other);
+            }
+            player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(frame.readyFor(player) && player.getMainHandItem().isEmpty(), variant + " failed to load");
+            var laptop = new ItemStack(KvnMod.LAPTOP.get());
+            player.setItemInHand(MAIN_HAND, laptop);
+            frame.launch(player, laptop);
+            var craft = FlightControl.find(test.getLevel(), laptop);
+            test.assertTrue(!frame.loaded() && craft instanceof Hornet wing && wing.variant() == variant
+                    && wing.controlledBy(player) && wing.flightTicks() < 0, variant + " launch failed");
+            FlightControl.stop(laptop, test.getLevel());
+            craft.tick();
+            test.assertTrue(craft.isRemoved() && frame.readyFor(player), variant + " lost on cancellation");
+            player.setItemInHand(MAIN_HAND, ItemStack.EMPTY);
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(!frame.loaded() && player.getMainHandItem().is(variant.aircraftItem()),
+                    variant + " unloaded the wrong item");
+            frame.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void wingSpeedKeysAndRelease(GameTestHelper test) {
+        var player = pilot(test);
+        for (var variant : new WingVariant[]{WingVariant.LANCET, WingVariant.BULAVA}) {
+            var craft = test.spawn(variant.aircraftType(), 6, 5, 2);
+            var saved = craft.saveWithoutId(new CompoundTag());
+            saved.putLong("Start", test.getLevel().getGameTime() - 90);
+            craft.readAdditionalSaveData(saved);
+            craft.connect(player);
+            Vec3 cruise = fly(craft, player, new Vec3(0, 0, 1.1), 0, 60);
+            Vec3 faster = fly(craft, player, cruise, 1, 25);
+            test.assertTrue(faster.length() > cruise.length() + .2, variant + " W did not accelerate");
+            Vec3 slower = fly(craft, player, faster, -1, 30);
+            test.assertTrue(slower.length() < cruise.length() - .1, variant + " S did not slow down");
+            Vec3 held = fly(craft, player, slower, 0, 30);
+            Vec3 later = fly(craft, player, held, 0, 50);
+            test.assertTrue(craft.power() == 40 && Math.abs(held.length() - later.length()) < .005,
+                    variant + " changed speed after release");
+            Vec3 minimum = fly(craft, player, later, -1, 80);
+            test.assertTrue(minimum.length() < held.length() && minimum.length() > .8 && Math.abs(minimum.y) < .05,
+                    variant + " failed to maintain level flight at minimum speed");
+            craft.discard();
+        }
+        test.succeed();
+    }
+
+    private static Vec3 fly(Hornet craft, FakePlayer player, Vec3 velocity, int direction, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            craft.steer(player, direction, 0, 0, 0);
+            velocity = craft.flightVelocity(velocity, true);
+        }
+        return velocity;
+    }
+
+    @GameTest(template = "flight")
+    public static void observationAndManualFlightCancelAttack(GameTestHelper test) {
+        var player = pilot(test);
+        for (var variant : WingVariant.values()) {
+            var wing = test.spawn(variant.aircraftType(), 6, 5, 2);
+            wing.connect(player);
+            wing.setYRot(0);
+            Vec3 ahead = wing.position().add(0, 0, 90);
+            wing.designate(player, ahead);
+            test.assertTrue(wing.waypoint() != null, variant + " missed normal waypoint");
+            wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false,
+                    Hornet.OBSERVE_MODE, -2, 0, 0, 0, 0, 0, 1, 1, 1));
+            if (variant == WingVariant.HORNET) {
+                test.assertTrue(wing.waypoint() != null, "Hornet switched to observation");
+            } else {
+                test.assertTrue(wing.waypoint() == null, variant + " kept old course in observation");
+                wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false));
+                Vec3 side = wing.position().add(100, -3, -1);
+                wing.designate(player, side);
+                wing.steer(player, 1, 0, 0, 0);
+                test.assertTrue(wing.waypoint() != null && side.distanceToSqr(wing.waypoint()) < 1e-6,
+                        variant + " lost marked point when accelerating");
+                wing.steer(player, 0, 0, .3f, 0);
+                test.assertTrue(wing.waypoint() == null, variant + " ignored pilot override");
+            }
+            wing.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void skyRangerLockFollowsVisibleVehicle(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = pilot(test);
+        for (var variant : WingVariant.values()) {
+            var sky = test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 6, 3, 10);
+            var craft = test.spawn(variant.aircraftType(), 6, 5, 2);
+            craft.setYRot(0);
+            craft.setXRot(0);
+            var saved = craft.saveWithoutId(new CompoundTag());
+            saved.putLong("Start", level.getGameTime() - 90);
+            craft.readAdditionalSaveData(saved);
+            craft.connect(player);
+            var wall = BlockPos.containing(craft.lens(1).lerp(Hornet.targetCenter(sky), .5));
+            level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+            craft.lock(player, sky);
+            test.assertTrue(craft.lockedTarget() == null, variant + " locked through a wall");
+            level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+            craft.lock(player, sky);
+            if (variant == WingVariant.HORNET) {
+                test.assertTrue(craft.lockedTarget() == null && craft.waypoint() == null, "Hornet acquired a vehicle");
+            } else {
+                test.assertTrue(craft.lockedTarget() == sky, variant + " failed to lock visible SkyRanger");
+                var before = craft.waypoint();
+                sky.setPos(sky.position().add(2, 0, 0));
+                Vec3 velocity = craft.flightVelocity(new Vec3(0, 0, 1.2), true);
+                test.assertTrue(velocity.z > 0 && craft.lockedTarget() == sky
+                        && craft.waypoint().distanceToSqr(before.add(2, 0, 0)) < 1e-6, variant + " lost moving target");
+                var point = craft.position().add(0, 0, 30);
+                craft.designate(player, point);
+                test.assertTrue(craft.lockedTarget() == null && craft.waypoint() != null
+                                && point.distanceToSqr(craft.waypoint()) < 1e-6,
+                        variant + " ignored manual waypoint");
+                craft.lock(player, sky);
+                test.assertTrue(craft.lockedTarget() == sky, variant + " failed to reacquire");
+                sky.discard();
+                craft.flightVelocity(velocity, true);
+                craft.disconnect();
+                test.assertTrue(craft.lockedTarget() == null && craft.waypoint() == null && craft.power() == 0,
+                        variant + " kept a stale waypoint");
+            }
+            if (!sky.isRemoved()) sky.discard();
+            craft.discard();
+        }
+        test.succeed();
+    }
+}

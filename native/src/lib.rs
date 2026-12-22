@@ -20,5 +20,5 @@ pub extern "system" fn Java_dev_kvn_NativeLoader_apiVersion(
     _env: *mut jni_sys::JNIEnv,
     _class: jni_sys::jclass,
 ) -> jni_sys::jint {
-    3
+    4
 }

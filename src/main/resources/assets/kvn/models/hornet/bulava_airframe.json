@@ -1,0 +1,13 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/bulava.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/bulava"
+  },
+  "visibility": {
+    "propeller": false
+  }
+}

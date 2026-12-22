@@ -83,8 +83,109 @@ fn envelope() {
     }
 }
 #[test]
+fn x_wings_leave_the_rail_hold_speed_slow_down_and_glide() {
+    for (model, min, max) in [(4, 18., 40.), (5, 17., 37.)] {
+        let mut r = Run::new(model, 200);
+        r.v[10] = 0.;
+        r.v[15] = 0.65;
+        r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(-14.84_f64.to_radians()).to_array());
+        for age in 0..=7 {
+            r.v[24] = age as f64;
+            r.steps(1);
+        }
+        r.show("takeoff");
+        assert!(r.v[6] > 100.5 && r.v[9] > 2. && r.v[10] > 17.);
+        r.steps(120);
+        r.show("cruise");
+        let cruise = min + 0.65 * (max - min);
+        assert!((r.v[10] - cruise).abs() < 0.2 && r.v[9].abs() < 0.75);
+        assert_eq!(r.out[47], 65.);
+        r.v[15] = 1.;
+        r.steps(1);
+        assert!(r.v[10] > cruise && r.v[10] < cruise + 0.7);
+        r.steps(120);
+        r.show("maximum");
+        assert!((r.v[8].hypot(r.v[10]) - max).abs() < 0.2 && r.v[9].abs() < 0.75);
+        assert!(r.v[8].abs() < 0.1, "uncommanded turn in still air");
+        r.v[15] = 0.;
+        r.steps(100);
+        r.show("minimum");
+        assert!((r.v[10] - min).abs() < 0.2 && r.v[9].abs() < 0.75);
+        r.v[3] = 0.;
+        r.steps(450);
+        r.show("glide");
+        assert!(r.v[9] < 0. && r.v[10] > 10.);
+    }
+}
+
+#[test]
+fn x_wings_observe_straight_and_take_side_waypoints() {
+    for model in [4, 5] {
+        let mut r = Run::new(model, 200);
+        r.v[15] = 0.65;
+        r.v[30] = 2.;
+        r.steps(100);
+        r.v[2] = 1.;
+        r.v[16..19].fill(1.);
+        let heading = r.out[10];
+        let height = r.v[6];
+        r.steps(80);
+        assert!((r.out[10] - heading).abs() < 0.5 && (r.v[6] - height).abs() < 1.);
+        r.v[16..19].fill(0.);
+        r.v[2] = 0.;
+        r.v[25] = 1.;
+        let point = DVec3::from_slice(&r.v[5..]) + DVec3::new(145., -23., -2.);
+        let mut nearest = f64::INFINITY;
+        for _ in 0..180 {
+            let delta = point - DVec3::from_slice(&r.v[5..]);
+            nearest = nearest.min(delta.length());
+            if nearest < 2. {
+                break;
+            }
+            r.v[26..29].copy_from_slice(&delta.to_array());
+            r.steps(1);
+            assert_eq!(r.out[46], 0.);
+        }
+        assert!(
+            nearest < 2.,
+            "model {model} missed the side waypoint by {nearest}"
+        );
+    }
+}
+
+#[test]
+fn x_wings_bank_toward_moving_marker() {
+    for model in [4, 5] {
+        for (side, speed) in [(-1., 0.65), (1., 0.65), (-1., 1.), (1., 1.)] {
+            let mut r = Run::new(model, 200);
+            r.v[15] = speed;
+            r.v[30] = 2.2;
+            r.steps(100);
+            let mut marker = DVec3::from_slice(&r.v[5..]) + DVec3::new(-side * 42., -28., 83.);
+            r.v[25] = 2.;
+            let mut nearest = f64::INFINITY;
+            for tick in 0..120 {
+                let delta = marker - DVec3::from_slice(&r.v[5..]);
+                nearest = nearest.min(delta.length());
+                if nearest < 2. {
+                    break;
+                }
+                r.v[26..29].copy_from_slice(&delta.to_array());
+                r.steps(1);
+                marker.x += 0.09 * side;
+                if tick == 10 {
+                    r.show("turn");
+                    assert!(r.out[11] * side > 12. && r.v[9] < 0.);
+                }
+            }
+            assert!(nearest < 2., "model {model} missed by {nearest} blocks");
+        }
+    }
+}
+
+#[test]
 fn large_coordinates_and_frequencies() {
-    for model in 0..4 {
+    for model in 0..6 {
         let mut baseline = DVec3::ZERO;
         for hz in [1000, 500, 400, 200, 100] {
             let mut r = Run::new(model, hz);
@@ -103,7 +204,7 @@ fn large_coordinates_and_frequencies() {
 }
 #[test]
 fn engines_off_and_inertia() {
-    for m in 0..4 {
+    for m in 0..6 {
         let mut r = Run::new(m, 200);
         r.v[3] = 0.;
         r.v[10] = 0.;
@@ -118,7 +219,7 @@ fn engines_off_and_inertia() {
 }
 #[test]
 fn long_run() {
-    for model in 0..4 {
+    for model in 0..6 {
         let mut r = Run::new(model, 200);
         r.v[30] = 1.7;
         r.steps(12000);

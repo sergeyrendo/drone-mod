@@ -12,6 +12,7 @@ import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
 import dev.kvn.Swift;
 import dev.kvn.VideoDevice;
+import dev.kvn.WingVariant;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -82,8 +83,16 @@ public final class FpvHud {
             if (stack.is(KvnMod.MONITOR.get()))
                 event.getToolTip().add(Component.translatable("hint.kvn.video.monitor").withStyle(ChatFormatting.GREEN));
             event.getToolTip().add(Component.translatable("hint.kvn.video.cable").withStyle(ChatFormatting.AQUA));
-        } else if (stack.is(KvnMod.HORNET.get()) || stack.is(KvnMod.LAUNCHER.get()) || stack.is(KvnMod.LAPTOP.get())) {
+        } else if (stack.is(KvnMod.LAPTOP.get()) || WingVariant.isEquipment(stack)) {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
+            if (!stack.is(KvnMod.HORNET.get()) && !stack.is(KvnMod.LAUNCHER.get())) {
+                event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
+                event.getToolTip().add(Component.translatable("hint.kvn.wing.camera", DroneInput.OBSERVE.getTranslatedKeyMessage(),
+                        DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+                event.getToolTip().add(Component.translatable("hint.kvn.wing.attack", DroneInput.ATTACK.getTranslatedKeyMessage())
+                        .withStyle(ChatFormatting.GRAY));
+                event.getToolTip().add(Component.translatable("hint.kvn.wing.lock").withStyle(ChatFormatting.GOLD));
+            }
             if (stack.is(KvnMod.LAPTOP.get())) {
                 event.getToolTip().add(Component.translatable("hint.kvn.video.place").withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.video.launch").withStyle(ChatFormatting.GRAY));

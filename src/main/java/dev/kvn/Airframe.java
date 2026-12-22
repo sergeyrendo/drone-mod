@@ -14,7 +14,7 @@ import static dev.kvn.OrientedBox.Part.*;
 /** Render and collision snapshots share the native Blockbench part definitions. */
 public final class Airframe {
     public record Rotor(float x, float y, float z, int sign, float rest) {}
-    private static final int KVN = 0, MAVIC = 1, HORNET = 2, SWIFT = 3;
+    private static final int KVN = 0, MAVIC = 1, SWIFT = 3;
     private static final int STRIDE = 24, MAX_PARTS = 45;
     private static final OrientedBox.Part[] PARTS = {BODY, ARM, MOTOR, BLADE, LEG, CAMERA, POD, RACK, SOCKET};
     // Keep the entire snapshot for batched ray and movement queries.
@@ -87,7 +87,7 @@ public final class Airframe {
     public Airframe(Drone drone, float partial) {
         boolean client = drone.level().isClientSide;
         Vec3 base = client ? drone.getPosition(partial) : drone.position();
-        int model = drone instanceof Hornet ? HORNET : drone instanceof Mavic ? MAVIC : KVN;
+        int model = drone.flightModel();
         int layout = -1;
         float[] mounts = SOCKETS;
         Quaternionf attitude;
@@ -98,7 +98,6 @@ public final class Airframe {
         } else {
             attitude = drone.orientation(partial);
             if (drone instanceof Swift swift) {
-                model = SWIFT;
                 base = base.add(0, swift.pivot(), 0);
                 layout = swift.battery().isEmpty() ? 0 : 1;
                 mounts = swift.mount();
@@ -106,13 +105,14 @@ public final class Airframe {
         }
 
         int broken = 0;
-        for (int i = 0; i < (model == HORNET ? 1 : 4); i++) {
+        boolean singleRotor = drone instanceof Hornet;
+        for (int i = 0; i < (singleRotor ? 1 : 4); i++) {
             if (drone.brokenRotor(i)) broken |= 1 << i;
         }
         int count = NativeCore.airframe(model, layout, broken, drone.rotorAngle(0, partial),
-                model == HORNET ? 0 : drone.rotorAngle(1, partial),
-                model == HORNET ? 0 : drone.rotorAngle(2, partial),
-                model == HORNET ? 0 : drone.rotorAngle(3, partial), Drone.SCALE,
+                singleRotor ? 0 : drone.rotorAngle(1, partial),
+                singleRotor ? 0 : drone.rotorAngle(2, partial),
+                singleRotor ? 0 : drone.rotorAngle(3, partial), Drone.SCALE,
                 attitude.x, attitude.y, attitude.z, attitude.w, mounts, parts);
         boxes = new ArrayList<>(count);
         AABB total = null;

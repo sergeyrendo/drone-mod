@@ -21,6 +21,7 @@ import java.util.zip.GZIPInputStream;
 public final class NativeClientTest {
     public static void main(String[] args) throws IOException {
         camera();
+        wingCamera();
         swiftHorizon();
         pilotSettings();
         tracks();
@@ -436,6 +437,36 @@ public final class NativeClientTest {
         NativeClient.sling(points, rest, 0, -0.01f, 0, 0, 0, 0, 1);
         assert points[1] == rest[1] && points[40] == rest[40];
         assert points[4] < rest[4];
+    }
+
+    private static void wingCamera() {
+        var wing = new WingControls();
+        wing.move(9, -6, 1);
+        assert wing.bank() == .5f && wing.elevator() == -.25f;
+        var view = new Quaternionf().rotationZ(.45f);
+        wing.orient(view);
+        assert view.equals(new Quaternionf().rotationZ(.45f), 1e-6f);
+        wing.observe(true);
+        wing.move(120, 0, 1);
+        wing.orient(view);
+        assert wing.bank() == 0 && wing.elevator() == 0;
+        assert view.transformPositiveZ(new Vector3f()).distance(-1, 0, 0) < .0001f;
+        wing.move(-200, 0, 1);
+        wing.orient(view.identity());
+        assert view.transformPositiveZ(new Vector3f()).distance(1, 0, 0) < .0001f;
+        wing.observe(true);
+        wing.move(0, 100, 10);
+        wing.orient(view.identity());
+        assert Math.abs(view.transformPositiveZ(new Vector3f()).y + Math.sin(Math.toRadians(10))) < .0001;
+        float[] normal = new float[4], zoom = new float[4];
+        NativeClient.lens(0, 0, 0, 1, 1, normal);
+        NativeClient.lens(0, 0, 0, 1, 10, zoom);
+        assert Math.abs(Math.tan(normal[3] / 2) / Math.tan(zoom[3] / 2) - 10) < .0001;
+        wing.observe(false);
+        wing.move(-9, 6, 1);
+        assert wing.bank() < 0 && wing.elevator() > 0;
+        for (int i = 0; i < 40; i++) wing.tick();
+        assert wing.bank() == 0 && wing.elevator() == 0;
     }
 
     private static void controlsAndRadar() {

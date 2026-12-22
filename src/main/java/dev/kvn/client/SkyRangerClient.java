@@ -25,6 +25,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.settings.IKeyConflictContext;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -37,6 +38,14 @@ public final class SkyRangerClient {
     static final KeyMapping MISSILE = new KeyMapping("key.kvn.pantsir.missile", GLFW.GLFW_KEY_J, "key.categories.kvn");
     static final KeyMapping RADAR = new KeyMapping("key.kvn.sky.radar", GLFW.GLFW_KEY_Z, "key.categories.kvn");
     static final KeyMapping LOCK = new KeyMapping("key.kvn.sky.lock", GLFW.GLFW_KEY_X, "key.categories.kvn");
+    static {
+        var crew = new IKeyConflictContext() {
+            public boolean isActive() { return vehicle() != null && Minecraft.getInstance().screen == null; }
+            public boolean conflicts(IKeyConflictContext other) { return this == other; }
+        };
+        RADAR.setKeyConflictContext(crew);
+        LOCK.setKeyConflictContext(crew);
+    }
     static final KeyMapping CONSOLE = new KeyMapping("key.kvn.sky.console", GLFW.GLFW_KEY_C, "key.categories.kvn");
     static final KeyMapping CABIN = new KeyMapping("key.kvn.sky.cabin", GLFW.GLFW_KEY_I, "key.categories.kvn");
     static final KeyMapping BELT = new KeyMapping("key.kvn.sky.belt", GLFW.GLFW_KEY_B, "key.categories.kvn");
