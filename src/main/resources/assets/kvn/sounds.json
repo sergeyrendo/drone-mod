@@ -47,8 +47,34 @@
   "pantsir_door_open": {"subtitle":"subtitles.kvn.pantsir_door_open","sounds":[{"name":"kvn:pantsir/door_open","attenuation_distance":25}]},
   "pantsir_shell": {"subtitle":"subtitles.kvn.pantsir_shell","sounds":[{"name":"kvn:pantsir/shell0","attenuation_distance":2048},{"name":"kvn:pantsir/shell1","attenuation_distance":2048}]},
   "pantsir_shell_far": {"subtitle":"subtitles.kvn.pantsir_shell","sounds":[{"name":"kvn:pantsir/shell_far","attenuation_distance":2048}]},
-  "pantsir_gun": {"subtitle":"subtitles.kvn.pantsir_gun","sounds":[{"name":"kvn:pantsir/gun0","attenuation_distance":768},{"name":"kvn:pantsir/gun1","attenuation_distance":768}]},
-  "pantsir_gun_far": {"subtitle":"subtitles.kvn.pantsir_gun","sounds":[{"name":"kvn:pantsir/gun_far","attenuation_distance":768}]},
+  "pantsir_gun": {
+    "subtitle": "subtitles.kvn.pantsir_gun",
+    "sounds": [
+      { "name": "kvn:pantsir/live/near0", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near1", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near2", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near3", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near4", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near5", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near6", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near7", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near8", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near9", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near10", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/near11", "attenuation_distance": 768 }
+    ]
+  },
+  "pantsir_gun_far": {
+    "subtitle": "subtitles.kvn.pantsir_gun",
+    "sounds": [
+      { "name": "kvn:pantsir/live/far0", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/far1", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/far2", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/far3", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/far4", "attenuation_distance": 768 },
+      { "name": "kvn:pantsir/live/far5", "attenuation_distance": 768 }
+    ]
+  },
   "pantsir_launch": {"subtitle":"subtitles.kvn.pantsir_launch","sounds":[{"name":"kvn:pantsir/launch","attenuation_distance":960}]},
   "pantsir_blast": {"subtitle":"subtitles.kvn.pantsir_blast","sounds":[{"name":"kvn:pantsir/blast","attenuation_distance":1024}]},
   "pantsir_blast_far": {"subtitle":"subtitles.kvn.pantsir_blast","sounds":[{"name":"kvn:pantsir/blast_far","attenuation_distance":1152}]},

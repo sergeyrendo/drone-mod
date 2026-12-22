@@ -2,7 +2,10 @@ package dev.kvn;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.sounds.JOrbisAudioStream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
@@ -12,6 +15,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.io.IOException;
+import java.util.HashSet;
 
 /** Optional isolated visual smoke test. Only included on the development classpath. */
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
@@ -24,6 +30,31 @@ public final class PantsirClientCheck {
     private static long deadline;
     private static Pantsir truck;
 
+    // The bench runs muted. Resolve the actual sound events after resource
+    // reload and use the same decoder as the game for every variant.
+    private static void checkGuns(Minecraft mc,SoundEvent event,String prefix,int count) {
+        var bank=mc.getSoundManager().getSoundEvent(event.getLocation());
+        if (bank==null || bank.getWeight()!=count)
+            throw new AssertionError("Expected "+count+" sounds for "+event.getLocation());
+        var remaining=new HashSet<String>();
+        for (int i=0;i<count;i++) remaining.add("kvn:pantsir/live/"+prefix+i);
+        var random=RandomSource.create(4827);
+        for (int i=0;i<512 && !remaining.isEmpty();i++) {
+            var sample=bank.getSound(random);
+            if (!remaining.remove(sample.getLocation().toString())) continue;
+            try (var input=mc.getResourceManager().open(sample.getPath());
+                 var stream=new JOrbisAudioStream(input)) {
+                if (sample.getAttenuationDistance()!=768 || stream.getFormat().getChannels()!=1
+                        || stream.getFormat().getSampleRate()!=48000 || !stream.readAll().hasRemaining())
+                    throw new AssertionError("Invalid cannon sample "+sample.getPath());
+            } catch (IOException e) {
+                throw new AssertionError("Cannot decode "+sample.getPath(),e);
+            }
+        }
+        if (!remaining.isEmpty()) throw new AssertionError("Missing cannon sounds "+remaining);
+        com.mojang.logging.LogUtils.getLogger().info("Pantsir check decoded {} variants of {}",count,event.getLocation());
+    }
+
     @SubscribeEvent public static void frame(RenderFrameEvent.Post event) {
         if (!ENABLED) return;
         var mc=Minecraft.getInstance();
@@ -33,7 +64,11 @@ public final class PantsirClientCheck {
             return;
         }
         if (mc.player==null || mc.level==null || mc.screen!=null || mc.getOverlay()!=null) return;
-        ready=true;
+        if (!ready) {
+            checkGuns(mc,KvnMod.PANTSIR_GUN.get(),"near",12);
+            checkGuns(mc,KvnMod.PANTSIR_GUN_FAR.get(),"far",6);
+            ready=true;
+        }
         // Vanilla skips the first-person hand pass when the GUI is hidden.
         mc.options.hideGui=tick<20 || tick>=85;
         if (tick>=270 && mc.player.getVehicle() instanceof Pantsir p) {
