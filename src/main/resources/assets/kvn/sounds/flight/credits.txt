@@ -1,0 +1,41 @@
+Flight audio for KVN, Swift FPV, Hornet and Mavic
+Edited mono recordings, 48 kHz Ogg Vorbis. Engine loops use equal-power crossfades.
+The locator is an original synthesized three-pulse tone.
+All _far cues are filtered mixes of the corresponding near recordings below.
+They use frequency-dependent attenuation, short reflections and diffuse decay.
+Loop lengths are matched sample for sample.
+The explosion mixes add a short bass transient, filtered rumble and early reflections.
+
+Freesound recordings released under CC0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+KVN and FPV
+qubodup, Quadcopter Drone Stalking Hovering 1
+https://freesound.org/people/qubodup/sounds/854353/
+DCPoke, UAS Drone Hover 01
+https://freesound.org/people/DCPoke/sounds/387985/
+Sadiquecat, Tiny Hawk 2 short flight
+https://freesound.org/people/Sadiquecat/sounds/677833/
+
+Hornet
+Mozfoo, Prop Plane
+https://freesound.org/people/Mozfoo/sounds/440163/
+rcEyeSoar, rc plane fly-by 2
+https://freesound.org/people/rcEyeSoar/sounds/176973/
+DCPoke, UAS Drone Hover 01 (quiet upper layer)
+
+Mavic
+Sadiquecat, DJI Mavic Mini 2 field recordings
+Start https://freesound.org/people/Sadiquecat/sounds/683299/
+Hover https://freesound.org/people/Sadiquecat/sounds/683298/
+Landing https://freesound.org/people/Sadiquecat/sounds/683297/
+
+Impact layers
+qubodup, EXPLOSIVE
+https://freesound.org/people/qubodup/sounds/182423/
+qubodup, Explosion
+https://freesound.org/people/qubodup/sounds/442958/
+qubodup, Fast Collision Reverb
+https://freesound.org/people/qubodup/sounds/332057/
+The airframe hit, Hornet panel and chip sounds use transients from this recording,
+mixed with original damped resonances and a sequence of softer rebounds.

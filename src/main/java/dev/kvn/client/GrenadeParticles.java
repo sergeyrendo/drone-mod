@@ -29,12 +29,17 @@ public final class GrenadeParticles {
     }
 
     public static void play(GrenadeBurst burst) {
-        if (burst.impact() != null) {
-            SkyParticles.playImpact(burst.impact(), burst.kind().particleSize() / Grenade.Kind.OFSP_25.particleSize());
-            return;
-        }
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
+        if (burst.impact() != null) {
+            float scale=burst.kind().particleSize() / Grenade.Kind.OFSP_25.particleSize();
+            var sound=burst.origin()==GrenadeBurst.Origin.KVN ? KvnMod.KVN_BLAST : KvnMod.FPV_BLAST;
+            var point=burst.center().add(burst.impact().vector().scale(.08));
+            DroneAudio.explosion(mc,sound,point,Mth.clamp(1.19f-.19f*scale,.88f,1.12f));
+            if (mc.gameRenderer.getMainCamera().getPosition().distanceToSqr(point)<=128*128)
+                SkyParticles.playImpact(burst.impact(),scale);
+            return;
+        }
         var random = mc.level.random;
         Vec3 p = burst.center();
         float size = burst.kind().particleSize();

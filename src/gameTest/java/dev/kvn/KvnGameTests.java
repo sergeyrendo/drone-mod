@@ -1030,6 +1030,10 @@ public class KvnGameTests {
                 test.assertTrue(drone.cableAnchor().isEmpty(), "broken modem still connected");
                 drone.tick();
                 test.assertTrue(!FlightControl.powered(radio) && drone.power() == 0, "TX12 stayed powered after break");
+                test.assertTrue(drone.locating(), "KVN locator needs to work with broken fibre");
+                drone.flight.battery = 0;
+                drone.tick();
+                test.assertTrue(!drone.locating(), "KVN locator ran with an empty battery");
             }
         }
         test.succeed();

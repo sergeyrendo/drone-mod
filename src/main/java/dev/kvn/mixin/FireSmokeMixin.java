@@ -1,6 +1,12 @@
 package dev.kvn.mixin;
 
 import dev.kvn.client.FireDetail;
+import dev.kvn.client.SkyParticles;
+import net.minecraft.client.particle.ParticleRenderType;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import ru.player.firesystem.client.particle.FireRenderTypes;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.TextureSheetParticle;
@@ -22,6 +28,11 @@ abstract class FireSmokeMixin extends TextureSheetParticle {
 
     @Override public int getLightColor(float partial) {
         return FireDetail.smokeLight(super.getLightColor(partial),glow,age+partial,y-originY);
+    }
+
+    @Inject(method="getRenderType",at=@At("RETURN"),cancellable=true)
+    private void kvn$sortSmoke(CallbackInfoReturnable<ParticleRenderType> result) {
+        if (result.getReturnValue()==FireRenderTypes.SMOKE) result.setReturnValue(SkyParticles.SMOKE);
     }
 
     @ModifyConstant(method = "tick0", constant = @Constant(intValue = 1100))

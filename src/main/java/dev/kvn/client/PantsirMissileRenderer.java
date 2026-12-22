@@ -29,7 +29,7 @@ import java.util.EnumSet;
 public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile> {
     private static final ResourceLocation SKIN=ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"textures/entity/pantsir_57e6.png");
     private static final ResourceLocation WHITE=ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
-    private static final java.util.Map<PantsirMissile,Vec3> NOZZLES=new java.util.WeakHashMap<>();
+    private static final java.util.Map<PantsirMissile,PantsirSmoke.Trail> TRAILS=new java.util.WeakHashMap<>();
     private static final ModelPart.Cube FLAME=new ModelPart.Cube(0,0,-0.72f,-0.72f,PantsirMissile.LENGTH*16,
             1.44f,1.44f,4.5f,0,0,0,false,64,64,EnumSet.allOf(Direction.class));
 
@@ -65,8 +65,9 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
     @SubscribeEvent public static void trail(EntityTickEvent.Post event) {
         if (!(event.getEntity() instanceof PantsirMissile m) || !m.level().isClientSide || m.tickCount<2) return;
         var rail=m.rail(1);
+        var trail=TRAILS.computeIfAbsent(m,key->new PantsirSmoke.Trail(key.launchTick()));
         if (rail!=null) {
-            NOZZLES.put(m,rail.mouth());
+            trail.tail=rail.mouth();
             return;
         }
         var prev=m.getPosition(0);
@@ -74,23 +75,25 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
         double distance=step.length();
         if (distance<0.01 || distance>12) return;
         var tail=m.position().subtract(step.scale(PantsirMissile.LENGTH/distance));
-        var old=NOZZLES.put(m,tail);
-        if (old==null) return;
-        smoke(old,tail);
+        smoke(trail,tail);
     }
 
     static void finish(int id,Vec3 impact) {
         if (Minecraft.getInstance().level.getEntity(id) instanceof PantsirMissile m) {
-            var tail=NOZZLES.remove(m);
-            if (tail!=null) smoke(tail,impact);
+            var trail=TRAILS.remove(m);
+            if (trail!=null) smoke(trail,impact);
         }
     }
 
-    private static void smoke(Vec3 start,Vec3 tail) {
+    private static void smoke(PantsirSmoke.Trail trail,Vec3 tail) {
+        Vec3 start=trail.tail;
+        trail.tail=tail;
+        if (start==null) return;
         var mc=Minecraft.getInstance();
         var rng=mc.level.random;
         double distance=start.distanceTo(tail);
         if (distance>24 || distance<0.01) return;
+        trail.length+=distance;
         double range=tail.distanceTo(mc.gameRenderer.getMainCamera().getPosition());
         if (range>256) return;
         var mode=mc.options.particles().get();
@@ -100,8 +103,8 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
         for (int i=0;i<count;i++) {
             var point=tail.lerp(start,(double)i/count);
             var rise=Vec3.ZERO.offsetRandom(rng,0.026f).add(0.006,0.018,0);
-            PantsirSmoke.emit(point,rise,(float)(0.6+0.24*spacing)+0.18f*rng.nextFloat(),
-                    PantsirSmoke.TRAIL_TICKS,rng.nextBoolean()?0xfff9e9:0xd9d9d6,0.73f);
+            PantsirSmoke.trail(point,rise,(float)(0.6+0.24*spacing)+0.18f*rng.nextFloat(),
+                    rng.nextBoolean()?0xfff9e9:0xd9d9d6,trail,trail.length-distance*i/count);
         }
     }
 }

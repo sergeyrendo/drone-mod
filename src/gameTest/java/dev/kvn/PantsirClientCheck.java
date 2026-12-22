@@ -83,6 +83,10 @@ public final class PantsirClientCheck {
         }
         // Keep exactly the same view for the full plume lifetime.
         if (tick==255 && ++plumeAge<=405) {
+            if (plumeAge==63) capture="smoke-5s.png";
+            if (plumeAge==163) capture="smoke-10s.png";
+            if (plumeAge==223) capture="smoke-13s.png";
+            if (plumeAge==265) capture="smoke-15s.png";
             if (plumeAge==303) capture="smoke-16s.png";
             if (plumeAge==395) capture="smoke-cleared.png";
             return;
@@ -125,6 +129,12 @@ public final class PantsirClientCheck {
             }
             case 218 -> truck.launch(player);
             case 233 -> capture="blast.png";
+            case 244 -> {
+                // Frame the trails and blast against the cloud layer.
+                var p=truck.position();
+                player.teleportTo(level,p.x+22,85,p.z+10,86,-11);
+                level.setBlockAndUpdate(BlockPos.containing(p.x+22,84,p.z+10),Blocks.STONE.defaultBlockState());
+            }
             case 256 -> {
                 player.startRiding(truck,true);
                 player.setNoGravity(false);

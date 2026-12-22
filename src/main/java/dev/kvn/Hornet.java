@@ -1,14 +1,12 @@
 package dev.kvn;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -104,11 +102,16 @@ public final class Hornet extends Drone {
             entityData.set(POWER,0);
             entityData.set(LOCK,Optional.empty());
         }
-        server.playSound(null,point.x,point.y,point.z,SoundEvents.ANVIL_HIT,SoundSource.NEUTRAL,.45f,1.8f);
+        server.playSound(null,point.x,point.y,point.z,KvnMod.AIRFRAME_HIT.near().get(),
+                SoundSource.NEUTRAL,.72f,1.09f-.06f*severity);
     }
 
     void shatter() {
         if (!(level() instanceof ServerLevel server) || !isAlive()) return;
+        breakApart(server);
+    }
+
+    private void breakApart(ServerLevel server) {
         HornetBurst.send(server,this);
         FlightControl.crashed(server,this);
         discard();
@@ -116,10 +119,8 @@ public final class Hornet extends Drone {
 
     @Override protected void detonate(ServerLevel server,int slot,Vec3 point,Entity attacker) {
         if (!isAlive()) return;
-        shatter();
-        // HornetBurst already renders the flash. Avoid a second vanilla burst on impact.
-        server.explode(this,null,null,getX(),getY(.5),getZ(),2.0f,false,Level.ExplosionInteraction.BLOCK,
-                false,ParticleTypes.SMOKE,ParticleTypes.LARGE_SMOKE,SoundEvents.GENERIC_EXPLODE);
+        breakApart(server);
+        crashExplosion(server);
     }
 
     void mount(ServerPlayer player, Launcher frame) {
@@ -254,8 +255,6 @@ public final class Hornet extends Drone {
         input[17] += yawInput;
         input[18] += rollInput;
         if (!entityData.get(LOCK).isPresent()) input[25] = 0;
-        if (flightTicks() == 0) level().playSound(null, blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH,
-                SoundSource.NEUTRAL, 1, 0.65f);
     }
 
     @Override protected void afterFlight(double[] state) {

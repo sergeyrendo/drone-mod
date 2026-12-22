@@ -1,6 +1,5 @@
 package dev.kvn.client;
 
-import com.mojang.math.Axis;
 import dev.kvn.Hornet;
 import dev.kvn.HornetBurst;
 import dev.kvn.KvnMod;
@@ -9,6 +8,7 @@ import net.minecraft.client.ParticleStatus;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ClipContext;
@@ -22,6 +22,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -29,11 +30,15 @@ import java.util.List;
 
 import static dev.kvn.client.HornetSkin.Face;
 
-/** Short-lived render fragments. No extra save data, item drops or collision entities. */
+/** Client debris sleeps on contact. No extra save data, drops or collision entities. */
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class HornetDebris {
     private static final ArrayDeque<Piece> pieces=new ArrayDeque<>();
-    private static final int LIMIT=52, LIFE=160;
+    private static final int LIMIT=256, AIR_LIMIT=20*30, GROUND_LIFE=20*120;
+    private static int impactCooldown;
+    private static Impact impact;
+
+    private record Impact(KvnMod.FlightSound sound,Vec3 point,float gain,float pitch,double score) {}
 
     public static void trail(Vec3 p, Vec3 motion) {
         var mc=Minecraft.getInstance();
@@ -47,6 +52,8 @@ public final class HornetDebris {
     @SubscribeEvent public static void unload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             pieces.clear();
+            impactCooldown=0;
+            impact=null;
             HornetSkin.clear();
         }
     }
@@ -55,93 +62,233 @@ public final class HornetDebris {
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
         Vec3 p=burst.center();
+        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1);
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;
         var cloud=mc.particleEngine.createParticle(KvnMod.SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
         if (cloud instanceof SkyBlast volume) volume.igniteHornet(burst.id(),step);
         if (distance>128) return;
-        var rng=RandomSource.create(burst.id()*0x9e3779b97f4a7c15L);
+        // All viewers of a breakup use the same shuffle, without sending per-piece data.
+        long seed=burst.id()*0x9e3779b97f4a7c15L ^ BlockPos.containing(p).asLong();
+        var rng=RandomSource.create(seed);
+        var scatter=new Scatter(seed);
         var models=mc.getModelManager();
         var plane=mc.level.getEntity(burst.id()) instanceof Hornet h ? h : null;
         // Shear the wing panels and fuselage into separate, textured pieces.
         // Every polygon that straddles a fracture is divided at that plane.
-        List<Face> center=HornetSkin.surface(models.getModel(HornetModels.BODY),plane,burst.cuts());
+        var model=models.getModel(HornetModels.BODY);
+        var section=new HornetSection(model.getParticleIcon());
+        var surface=HornetSkin.surface(model,plane,burst.cuts());
+        // Separate the tail before cutting across the span. Otherwise a wing root
+        // can carry a detached strip of stabilizer a full block behind it.
+        var tail=new ArrayList<Face>();
+        List<Face> center=new ArrayList<>();
+        split(section,surface,new Vec3(jitter(rng,.34),jitter(rng,.22),1),-.61+jitter(rng,.106),tail,center);
         for (int side:new int[]{-1,1}) {
             var wing=new ArrayList<Face>();
             var rest=new ArrayList<Face>();
-            split(center,new Vec3(side,0,.06),.156,rest,wing);
+            // Stay outside the top panel so its outer rim cannot float above a wing.
+            double rootAt=.264+jitter(rng,.025);
+            split(section,center,new Vec3(side,0,jitter(rng,.09)),rootAt,rest,wing);
             center=rest;
-            for (double offset: step==1 ? new double[]{1.09,.62} : new double[0]) {
+            int panels=step==1 ? 3+rng.nextInt(3) : step==2 ? 3 : 2;
+            for (int i=panels-1;i>0;i--) {
+                double offset=rootAt+(1.49-rootAt)*(i+jitter(rng,.23))/panels;
                 var tip=new ArrayList<Face>();
                 var root=new ArrayList<Face>();
-                split(wing,new Vec3(side,0,rng.nextDouble()-.5),offset,root,tip);
-                add(tip,burst,burst.rotation(),rng);
+                split(section,wing,new Vec3(side,jitter(rng,.11),jitter(rng,.42)),offset,root,tip);
+                add(tip,burst,burst.rotation(),scatter);
                 wing=root;
             }
-            add(wing,burst,burst.rotation(),rng);
+            add(wing,burst,burst.rotation(),scatter);
         }
-        for (double z:step==1 ? new double[]{.88,.35,-.14,-.63,-.99} : new double[]{.44,-.62}) {
-            var front=new ArrayList<Face>();
-            var back=new ArrayList<Face>();
-            split(center,new Vec3(.5-rng.nextDouble(),.32,1),z,back,front);
-            add(front,burst,burst.rotation(),rng);
-            center=back;
-        }
-        add(center,burst,burst.rotation(),rng);
+        // Only wing panels keep their silhouette. Break the cabin, boom and fins
+        // in all three directions, even at reduced particle settings.
+        double size=step==1 ? .235 : step==2 ? .28 : .33;
+        shatter(section,center,burst,burst.rotation(),scatter,rng,size,8);
+        shatter(section,tail,burst,burst.rotation(),scatter,rng,size,8);
         if (burst.propeller() && step==1) {
-            var prop=HornetSkin.original(models.getModel(HornetModels.PROP));
-            add(prop,burst,new Quaternionf(burst.rotation()).rotateZ(burst.rotor()),rng);
+            var prop=models.getModel(HornetModels.PROP);
+            shatter(new HornetSection(prop.getParticleIcon()),HornetSkin.original(prop),burst,
+                    new Quaternionf(burst.rotation()).rotateZ(burst.rotor()),scatter,rng,size,4);
         }
     }
 
-    private static void split(List<Face> faces,Vec3 axis,double offset,List<Face> a,List<Face> b) {
-        for (var face:faces) face.split(axis,offset,a,b);
+    private record Bounds(Vec3 center, Vector3f extent) {
+        static Bounds of(List<Face> faces) {
+            var min=new Vector3f(Float.POSITIVE_INFINITY);
+            var max=new Vector3f(Float.NEGATIVE_INFINITY);
+            var point=new Vector3f();
+            for (var f:faces) for (var v:f.points()) {
+                var p=v.pos();
+                point.set((float)p.x,(float)p.y,(float)p.z);
+                min.min(point);
+                max.max(point);
+            }
+            return new Bounds(new Vec3(new Vector3f(min).add(max).mul(.5f)),max.sub(min));
+        }
     }
 
-    private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,RandomSource rng) {
+    private static void shatter(HornetSection section,List<Face> faces,HornetBurst burst,Quaternionf rotation,
+                                Scatter scatter,RandomSource rng,double size,int depth) {
         if (faces.isEmpty()) return;
-        if (pieces.size()>=LIMIT) pieces.removeFirst();
-        pieces.addLast(new Piece(faces,burst,rotation,rng));
+        var bounds=Bounds.of(faces);
+        // Bias lengthwise cuts so the narrow nose cannot stay in one piece.
+        var span=new Vector3f(bounds.extent).mul(1,1,1.28f);
+        int longest=span.maxComponent();
+        if (depth==0 || span.get(longest)<=size+jitter(rng,.018)) {
+            add(faces,burst,rotation,scatter,bounds);
+            return;
+        }
+        var axis=new Vec3(longest==0 ? 1 : jitter(rng,.15),longest==1 ? 1 : jitter(rng,.15),
+                longest==2 ? 1 : jitter(rng,.15));
+        double offset=axis.dot(bounds.center)+jitter(rng,.09)*bounds.extent.get(longest);
+        var low=new ArrayList<Face>();
+        var high=new ArrayList<Face>();
+        split(section,faces,axis,offset,low,high);
+        shatter(section,low,burst,rotation,scatter,rng,size,depth-1);
+        shatter(section,high,burst,rotation,scatter,rng,size,depth-1);
+    }
+
+    private static double jitter(RandomSource rng,double amount) {
+        return (2*rng.nextDouble()-1)*amount;
+    }
+
+    private static final class Scatter {
+        final RandomSource rng;
+        double heading;
+
+        Scatter(long seed) {
+            rng=RandomSource.create(~seed);
+            heading=rng.nextDouble()*Math.PI*2;
+        }
+
+        Vec3 toss(Vec3 offset) {
+            // Stagger consecutive panels around the impact, like a fanned deck.
+            heading+=2.39996323+jitter(rng,.39);
+            double speed=.16+rng.nextDouble()*.46;
+            return new Vec3(Math.cos(heading)*speed,.22+jitter(rng,.32),Math.sin(heading)*speed)
+                    .add(offset.normalize().scale(.12+rng.nextDouble()*.23));
+        }
+    }
+
+    private static void split(HornetSection section,List<Face> faces,Vec3 axis,double offset,List<Face> a,List<Face> b) {
+        for (var face:faces) face.split(axis,offset,a,b);
+        var thickness=Math.abs(axis.y)>.7 ? new Vec3(1,0,0) : new Vec3(0,1,0);
+        section.seal(a,axis,offset,thickness,a,b,145);
+    }
+
+    private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter) {
+        if (faces.isEmpty()) return;
+        add(faces,burst,rotation,scatter,Bounds.of(faces));
+    }
+
+    private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
+        if (pieces.size()>=LIMIT) {
+            var oldest=pieces.stream().filter(p->p.settledAt!=0).findFirst().orElse(pieces.getFirst());
+            pieces.remove(oldest);
+        }
+        pieces.addLast(new Piece(faces,burst,rotation,scatter,bounds));
     }
 
     private static final class Piece {
         final List<Face> faces;
         final Vec3 pivot;
         final Quaternionf rotation;
-        final float spin,tilt;
+        final Vector3f thinAxis;
+        final boolean panel;
+        boolean hitGround;
+        Quaternionf groundRotation;
+        final float spin,tilt,yaw,flutter;
         Vec3 previous,pos,velocity;
-        int age;
+        int age, airborne;
+        int expires=Integer.MAX_VALUE;
+        double ground;
         int settledAt;
 
-        Piece(List<Face> faces,HornetBurst burst,Quaternionf rotation,RandomSource random) {
+        Piece(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
             this.faces=faces;
             this.rotation=rotation;
-            Vec3 sum=Vec3.ZERO;
-            int count=0;
-            for (var f:faces) for(var v:f.points()) { sum=sum.add(v.pos()); count++; }
-            pivot=sum.scale(1.0/count);
+            pivot=bounds.center;
+            var extent=bounds.extent;
+            panel=extent.x>.23 && extent.y<.12;
+            thinAxis=new Vector3f().setComponent(extent.minComponent(),1);
             Vec3 offset=new Vec3(rotation.transform(pivot.toVector3f()));
             pos=previous=burst.center().add(offset);
-            velocity=burst.velocity().scale(.43).add(offset.normalize().scale(.24+.35*random.nextDouble()))
-                    .offsetRandom(random,.72f).add(0,.24,0);
+            var random=scatter.rng;
+            velocity=burst.velocity().scale(.32+.21*random.nextDouble()).add(scatter.toss(offset));
             spin=(random.nextFloat()-.5f)*.72f;
             tilt=(random.nextFloat()-.5f)*.49f;
+            yaw=(random.nextFloat()-.5f)*.66f;
+            flutter=extent.y<.10f ? .20f+random.nextFloat()*.21f : 0;
+        }
+
+        Quaternionf orientation(float t) {
+            if (settledAt!=0 && t>=settledAt+5) return groundRotation;
+            float spinTime=settledAt==0 ? t : Math.min(t,settledAt);
+            var q=new Quaternionf(rotation).rotateY(yaw*spinTime).rotateX(spin*spinTime)
+                    .rotateZ(tilt*spinTime+flutter*Mth.sin(spinTime*.38f));
+            if (settledAt!=0) q.slerp(groundRotation,Mth.clamp((t-settledAt)/5,0,1));
+            return q;
+        }
+
+        private Vec3 land(Vec3 contact) {
+            // Rest on the broad side, with the lowest vertex just above the block.
+            var q=orientation(age);
+            var normal=q.transform(new Vector3f(thinAxis));
+            var up=new Vector3f(0,1,0);
+            if (normal.y<0) normal.negate();
+            groundRotation=new Quaternionf().rotationTo(normal,up).mul(q);
+            Vec3 localUp=new Vec3(groundRotation.transformInverse(up));
+            double bottom=Double.POSITIVE_INFINITY;
+            for (var face:faces) for (var v:face.points()) bottom=Math.min(bottom,v.pos().dot(localUp));
+            ground=contact.y;
+            settledAt=age;
+            if (expires==Integer.MAX_VALUE) expires=age+GROUND_LIFE;
+            velocity=Vec3.ZERO;
+            return contact.add(0,pivot.dot(localUp)-bottom+.003,0);
+        }
+
+        // Only the strongest audible first contact in a short interval gets a voice.
+        private void impactSound(Minecraft mc,Vec3 contact) {
+            if (hitGround) return;
+            hitGround=true;
+            if (impactCooldown>0 || velocity.y>-.16) return;
+            var sound=panel ? KvnMod.HORNET_PANEL : KvnMod.HORNET_CHIP;
+            var point=contact.add(0,.035,0);
+            double range=mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
+            if (range>=sound.radius()) return;
+            float gain=(panel?.48f:.32f)*Math.min(1,(float)-velocity.y*1.8f);
+            double score=gain*(1-range/sound.radius());
+            if (impact==null || score>impact.score)
+                impact=new Impact(sound,point,gain,1+spin*.52f,score);
         }
 
         boolean tick(Minecraft mc) {
-            if (++age>=LIFE) return true;
+            if (++age>=expires) return true;
             previous=pos;
-            if (settledAt!=0) return false;
+            if (settledAt!=0) {
+                if ((age-settledAt)%20!=0 || !mc.level.hasChunkAt(BlockPos.containing(pos))) return false;
+                var foot=new Vec3(pos.x,ground,pos.z);
+                var support=mc.level.clip(new ClipContext(foot.add(0,.025,0),foot.add(0,-.025,0),
+                        ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mc.player));
+                if (support.getType()==HitResult.Type.BLOCK) return false;
+                settledAt=0;
+            }
+            if (++airborne>AIR_LIMIT) return true;
             velocity=velocity.scale(.974).add(0,-.043,0);
+            if (flutter>0 && velocity.y<-.11)
+                velocity=velocity.multiply(.982,.96,.982).add(flutter*.036*Mth.sin(age*.33f),0,flutter*.029*Mth.cos(age*.27f));
             var next=pos.add(velocity);
             if (mc.level.hasChunkAt(BlockPos.containing(next))) {
                 var hit=mc.level.clip(new ClipContext(pos,next,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mc.player));
                 if (hit.getType()==HitResult.Type.BLOCK) {
                     Vec3 normal=Vec3.atLowerCornerOf(hit.getDirection().getNormal());
+                    if (normal.y>0) impactSound(mc,hit.getLocation());
                     next=hit.getLocation().add(normal.scale(.075));
                     velocity=velocity.subtract(normal.scale(1.55*velocity.dot(normal))).scale(.52);
-                    if (normal.y>0 && velocity.lengthSqr()<.012) settledAt=age;
+                    if (normal.y>0 && velocity.lengthSqr()<.012) next=land(hit.getLocation());
                 }
             }
             pos=next;
@@ -152,7 +299,13 @@ public final class HornetDebris {
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var mc=Minecraft.getInstance();
         if (mc.isPaused() || mc.level==null || mc.player==null) return;
+        if (impactCooldown>0) impactCooldown--;
         pieces.removeIf(p->p.tick(mc));
+        if (impact!=null) {
+            DroneAudio.playAt(mc,impact.sound,impact.point,SoundSource.BLOCKS,impact.gain,impact.pitch);
+            impact=null;
+            impactCooldown=3;
+        }
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
@@ -164,17 +317,15 @@ public final class HornetDebris {
         var out=buffers.getBuffer(HornetSkin.TYPE);
         float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         for (var piece:pieces) {
+            if (piece.settledAt!=0 && piece.pos.distanceToSqr(event.getCamera().getPosition())>56*56) continue;
             Vec3 world=piece.previous.lerp(piece.pos,partial);
             if (!event.getFrustum().isVisible(AABB.ofSize(world,2,2,2))) continue;
             Vec3 at=world.subtract(event.getCamera().getPosition());
             pose.pushPose();
             pose.translate(at.x,at.y,at.z);
-            pose.mulPose(piece.rotation);
             float time=piece.age-1+partial;
-            float spinTime=piece.settledAt==0 ? time : Math.min(time,piece.settledAt);
-            pose.mulPose(Axis.XP.rotation(piece.spin*spinTime));
-            pose.mulPose(Axis.ZP.rotation(piece.tilt*spinTime));
-            float scale=Mth.clamp((LIFE-time)/14,0,1);
+            pose.mulPose(piece.orientation(time));
+            float scale=Mth.clamp((piece.expires-time)/14,0,1);
             pose.scale(scale,scale,scale);
             pose.translate(-piece.pivot.x,-piece.pivot.y,-piece.pivot.z);
             HornetSkin.draw(piece.faces,pose,out,LevelRenderer.getLightColor(mc.level,BlockPos.containing(world)));

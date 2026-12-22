@@ -3,6 +3,7 @@ package dev.kvn.client;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.kvn.KvnMod;
@@ -17,6 +18,8 @@ import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -35,6 +38,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -62,6 +66,18 @@ public final class SkyParticles {
     // cutting holes in one another when multiple rounds overlap in projection.
     private static final ParticleRenderType LIGHT = new Sheet(true);
     static final ParticleRenderType GAS = new Sheet(false);
+    private static ShaderInstance smokeShader;
+    public static final ParticleRenderType SMOKE = (tess,textures) -> {
+        var builder=GAS.begin(tess,textures);
+        if (smokeShader!=null) RenderSystem.setShader(()->smokeShader);
+        return builder;
+    };
+
+    @SubscribeEvent public static void shaders(RegisterShadersEvent event) throws java.io.IOException {
+        event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"smoke"),DefaultVertexFormat.PARTICLE),
+                shader->smokeShader=shader);
+    }
 
     @SubscribeEvent public static void stitchFire(net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent event) {
         FireFront.stitch(event.getAtlas());
@@ -91,7 +107,7 @@ public final class SkyParticles {
         event.registerSpriteSet(PANTSIR_SMOKE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new PantsirSmoke(level,x,y,z,dx,dy,dz,frames));
         event.registerSpriteSet(SKY_HIT.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
-                new SkyBlast(level,x,y,z,frames,GAS));
+                new SkyBlast(level,x,y,z,frames,SMOKE));
         event.registerSpriteSet(SKY_KINDLE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new Kindling(level,x,y,z,dx,dy,dz,frames));
         for (var entry : List.of(SKY_MUZZLE,SKY_GLOW,SKY_TRACER,SKY_PUFF,
@@ -353,12 +369,12 @@ public final class SkyParticles {
         Vec3 camera=mc.gameRenderer.getMainCamera().getPosition();
         double distance=camera.distanceToSqr(p);
         float range=(float)Math.sqrt(distance);
-        SkyAudio.play(mc,burst,range);
         // The aircraft sends its own breakup snapshot. Only retire the projectile here.
         if (burst.kind()==HORNET_MISSILE) {
             PantsirMissileRenderer.finish(-(int)burst.round(),p);
             return;
         }
+        SkyAudio.play(mc,burst,range);
         if (burst.kind()==HORNET_HIT) return;
         boolean crew=mc.player!=null && mc.player.getVehicle() instanceof SkyRanger s && s.getId()==burst.vehicleId();
         if (range>SkyBurst.VIEW_RANGE && !crew) return;
@@ -392,9 +408,10 @@ public final class SkyParticles {
         }
         if (burst.kind()==SHOT || burst.kind()==SALVO) {
             SkyRanger vehicle=mc.level.getEntity(burst.vehicleId()) instanceof SkyRanger s ? s : null;
+            boolean pair=burst.kind()==SALVO;
+            float partial=mc.getTimer().getGameTimeDeltaPartialTick(false);
             if (vehicle!=null) {
-                if (burst.kind()==SHOT || (burst.round()&3)==0)
-                    vehicle.beginRecoil(mc.getTimer().getGameTimeDeltaPartialTick(false));
+                if (!pair || (burst.round()&3)==0) vehicle.beginRecoil(partial);
                 SkyCases.eject(vehicle,burst.round());
             }
             boolean optic = crew && SkyOptics.active() && vehicle!=null && vehicle.seat(mc.player)==SkyRanger.GUNNER;
@@ -402,20 +419,29 @@ public final class SkyParticles {
             if (tracer!=null) {
                 tracer.round = burst;
                 tracer.origin=p.subtract(n.scale(SkyBallistics.MUZZLE));
+                if (!pair) tracer.barrel=vehicle;
                 tracer.advance();
                 tracers.put(burst.round(),tracer);
+            }
+            // Only the visual effects use the interpolated pose. The packet's
+            // velocity includes hull motion and is not the direction of the bore.
+            if (!pair && vehicle!=null) {
+                p=vehicle.muzzle(partial);
+                n=vehicle.barrelDirection(partial);
             }
             // A short hot core followed by expanding gas. The sight looks
             // straight down the barrel, so attenuate the flare in that view.
             // Stagger the cores so both adjacent bores remain legible from the side.
-            boolean pair=burst.kind()==SALVO;
-            Vec3 front = p.add(n.scale(pair ? 0.10+0.22*(burst.round()&1) : 0.26));
+            Vec3 front = pair ? p.add(n.scale(0.10+0.22*(burst.round()&1))) : p;
             boolean distant=range>128 || SkyEffectView.depthScale(range)<1;
             var flash=emit(SKY_MUZZLE,front,n.scale(0.12),pair && !distant ? 0.13f : 0.48f+rand.nextFloat()*0.11f,1,0xffedcf,
                     optic ? 0.14f : distant ? 0.84f : 1);
-            if (flash!=null) flash.distantMuzzle=distant;
+            if (flash!=null) {
+                flash.distantMuzzle=distant;
+                if (!pair) flash.barrel=vehicle;
+            }
             if (detailBudget<=0) return;
-            if (burst.kind()==SALVO) {
+            if (pair) {
                 int count=step==1 && !optic ? 3 : 1;
                 for (int i=0;i<count && detailBudget>0;i++) {
                     detailBudget--;
@@ -424,7 +450,13 @@ public final class SkyParticles {
                 }
                 return;
             }
-            if (step==1 && !optic) emit(SKY_FRAGMENTS,p.add(n.scale(0.52)),n.scale(0.19),0.54f,2,0xfff5cc,0.7f);
+            if (step==1 && !optic) {
+                var core=emit(SKY_FRAGMENTS,p.add(n.scale(0.52)),n.scale(0.19),0.54f,2,0xfff5cc,0.7f);
+                if (core!=null) {
+                    core.barrel=vehicle;
+                    core.boreOffset=0.52f;
+                }
+            }
             boolean linger=needsPowder(burst.vehicleId(),step==1 ? 10 : 16);
             int count=step==1 && !optic ? 2 : 1;
             for (int i=0;i<count && detailBudget>0;i++) {
@@ -434,7 +466,7 @@ public final class SkyParticles {
                         .add(0,0.055,0) : Vec3.ZERO.offsetRandom(rand,0.21f).add(n.scale(0.28+0.31*rand.nextDouble()));
                 // Keep powder smoke visible through the sight while clearing the reticle.
                 if (optic) drift=drift.add(0,0.065,0);
-                var smoke=emit(SKY_PUFF,vehicle==null ? p : vehicle.muzzle(1),drift,1.31f+rand.nextFloat()*0.55f,
+                var smoke=emit(SKY_PUFF,p,drift,1.31f+rand.nextFloat()*0.55f,
                         longPuff ? 94+rand.nextInt(7) : distant ? 9 : 14+rand.nextInt(4),
                         0xd4cdc5,optic ? 0.31f : step==1 ? 0.355f : 0.41f);
                 if (smoke!=null) {
@@ -447,8 +479,11 @@ public final class SkyParticles {
                         powder.addLast(smoke);
                     }
                 }
-                if (step==1 && !optic) emit(SKY_TRACER,front,Vec3.ZERO.offsetRandom(rand,0.28f).add(n.scale(0.41)),
-                        0.043f+rand.nextFloat()*0.04f,2+rand.nextInt(2),0xffefc8,1);
+                if (step==1 && !optic) {
+                    var spark=emit(SKY_TRACER,front,Vec3.ZERO.offsetRandom(rand,0.28f).add(n.scale(0.41)),
+                            0.043f+rand.nextFloat()*0.04f,2+rand.nextInt(2),0xffefc8,1);
+                    if (spark!=null) spark.barrel=vehicle;
+                }
             }
             return;
         }
@@ -456,7 +491,7 @@ public final class SkyParticles {
         impact(mc,burst,range,step,1);
     }
 
-    // Swift already plays its explosion sound and has no cannon tracer to retire.
+    // KVN and Swift use a compact aircraft plume, without shell tracers or hot sparks.
     static void playImpact(SkyBurst burst,float scale) {
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
@@ -465,7 +500,12 @@ public final class SkyParticles {
         int step=setting==ParticleStatus.MINIMAL || range>72 ? 4 :
                 setting==ParticleStatus.DECREASED || range>32 ? 2 : 1;
         budget(mc.level);
-        impact(mc,burst,range,step,scale);
+        if (blastBudget<=0) return;
+        int detail=blastBudget--<=3 ? 4 : step;
+        Vec3 normal=burst.vector().normalize();
+        Vec3 center=burst.point().add(normal.scale(burst.kind()==AIRBURST ? 0 : .16));
+        var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),center.x,center.y,center.z,0,0,0);
+        if (cloud instanceof SkyBlast volume) volume.igniteFpv(burst.round(),normal,burst.kind(),detail,scale);
     }
 
     private static void impact(Minecraft mc,SkyBurst burst,float range,int step,float scale) {
@@ -590,13 +630,32 @@ public final class SkyParticles {
         @Override public ParticleRenderType getRenderType() { return GAS; }
     }
 
+    // Capture once on the first draw, which can be most of a tick after the
+    // packet. Never steer an airborne tracer with subsequent turret motion.
+    record Launch(Vec3 tip, Vec3 axis, Vec3 motion, float start) {
+        Vec3 head(Vec3 predicted, float time, Vec3 hit) {
+            if (time>=2) return predicted;
+            double elapsed=Math.max(0,time-start);
+            double travel=0.16+SkyBallistics.SPEED*elapsed;
+            Vec3 local=tip.add(axis.scale(travel)).add(motion.scale(elapsed));
+            if (hit!=null) {
+                // A nearby wall can end the flight before the transition finishes.
+                double distance=tip.distanceTo(hit);
+                if (time<1) return travel>=distance ? hit : tip.lerp(hit,travel/distance);
+                if (tip.distanceToSqr(local)>=distance*distance) local=hit;
+            }
+            return local.lerp(predicted,Mth.smoothstep(elapsed/(2-start)));
+        }
+    }
+
     private static final class Sprite extends TextureSheetParticle {
         private final boolean lit,smoke,chip;
         private float size,opacity;
         private SkyBurst round;
         private Vec3 origin;
+        private Launch launch;
         private SkyRanger emitter,barrel;
-        private float ventX;
+        private float ventX,boreOffset;
         private int source;
         private boolean stopped,muzzleGas,barrelSmoke,distantMuzzle,foam,lingering;
         private int powderAmbient=-1;
@@ -635,9 +694,17 @@ public final class SkyParticles {
 
         @Override public void tick() {
             if (round!=null) {
+                barrel=null; // Don't replay the launch if the first tick was off screen.
+                if (age>=1) launch=null;
                 if (++age>=lifetime || stopped) remove();
                 else advance();
                 return;
+            }
+            if (!smoke && barrel!=null) {
+                // Particle.move uses the bounding box, so detach it at the last
+                // rendered position too, or the sparks jump back to packet time.
+                setPos(x,y,z);
+                barrel=null;
             }
             super.tick();
             if (barrel!=null) {
@@ -669,11 +736,11 @@ public final class SkyParticles {
             } else if (lingering) {
                 quadSize=size*(0.52f+0.64f*age/(age+7f)+0.22f*t);
                 alpha=opacity*powderFade(t);
-                if (alpha<0.1f) remove();
+                if (alpha<1/255f) remove();
             } else if (smoke) {
                 quadSize = size*(0.52f+1.35f*t);
                 alpha = opacity*(1-t);
-                if (alpha<0.1f) remove();
+                if (alpha<1/255f) remove();
             } else if (chip) {
                 oRoll=roll;
                 roll+=0.42f;
@@ -713,7 +780,7 @@ public final class SkyParticles {
 
         @Override public ParticleRenderType getRenderType() {
             if (round!=null || distantMuzzle) return GAS;
-            return lit ? LIGHT : smoke ? GAS : ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
+            return lit ? LIGHT : smoke ? SMOKE : ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
         }
 
         private Vec3 interpolated(float partial) {
@@ -721,6 +788,8 @@ public final class SkyParticles {
         }
 
         @Override public AABB getRenderBoundingBox(float partial) {
+            if (barrel!=null && !barrel.isRemoved()) return SkyEffectView.bounds(barrel.getPosition(partial),8);
+            if (launch!=null) return SkyEffectView.bounds(interpolated(partial),4+2*SkyBallistics.SPEED);
             if (round!=null || distantMuzzle) return SkyEffectView.bounds(interpolated(partial),4);
             return super.getRenderBoundingBox(partial);
         }
@@ -770,10 +839,16 @@ public final class SkyParticles {
                 renderFoam(out,camera,partial);
                 return;
             }
+            if (barrel!=null && barrel.isRemoved()) barrel=null;
+            if (barrel!=null && round!=null) {
+                launch=new Launch(barrel.muzzle(partial),barrel.barrelDirection(partial),
+                        barrel.getPosition(1).subtract(barrel.getPosition(0)),partial);
+                barrel=null;
+            }
             if (barrel!=null) {
-                // Follow the visible bore including traverse, suspension and
-                // recoil until the puff separates from the muzzle.
+                // The flash and attached gas follow the recoiling barrel.
                 var tip=barrel.muzzle(partial);
+                if (boreOffset!=0) tip=tip.add(barrel.barrelDirection(partial).scale(boreOffset));
                 xo=x=tip.x; yo=y=tip.y; zo=z=tip.z;
             }
             if (emitter!=null) {
@@ -782,16 +857,21 @@ public final class SkyParticles {
                 var p=emitter.exhaust(ventX,age+partial,partial);
                 xo=x=p.x; yo=y=p.y; zo=z=p.z;
             }
-            if (smoke && (alpha<0.1f || camera.getPosition().distanceToSqr(x,y,z)<0.49)) return;
+            if (smoke && alpha<1/255f) return;
             if (round!=null) {
                 Vec3 head = interpolated(partial);
+                Vec3 start=round.point();
+                if (launch!=null) {
+                    head=launch.head(head,age+partial,stopped ? new Vec3(x,y,z) : null);
+                    start=launch.tip();
+                }
                 Vec3 eye = head.subtract(camera.getPosition());
                 double distance=eye.length();
                 float scale=SkyEffectView.depthScale(distance);
                 if (scale<1 && blocked(camera,head,distance,scale)) return;
-                Vec3 dir = new Vec3(x-xo,y-yo,z-zo).normalize();
+                Vec3 dir = launch!=null ? head.subtract(start).normalize() : new Vec3(x-xo,y-yo,z-zo).normalize();
                 Vec3 width = dir.cross(eye).normalize();
-                double length = Math.min(Math.min(2.55,distance*0.052),head.distanceTo(round.point()));
+                double length = Math.min(Math.min(2.55,distance*0.052),head.distanceTo(start));
                 eye=eye.scale(scale);
                 Vec3 tail = eye.subtract(dir.scale(length*scale));
                 // Only the small, alpha-blended core persists to the range limit.

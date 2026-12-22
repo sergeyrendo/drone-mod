@@ -180,6 +180,7 @@ public final class SkyRangerClient {
     @SubscribeEvent public static void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             SkyEngine.clear();
+            SkyAudio.clear();
             SkyParticles.clear();
             SkyCases.clear();
             SkyRadarScreen.range=SkyRadar.RANGE;
@@ -211,6 +212,7 @@ public final class SkyRangerClient {
             updateView(mc,sky);
             SkyOptics.tick(sky);
             SkyEngine.tick(mc);
+            SkyAudio.tick(mc);
             SkyCases.tick(mc);
         }
         boolean reload = false, radar = false, lock = false;

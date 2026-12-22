@@ -97,9 +97,10 @@ final class HornetSkin {
         this.model=model;
         this.cuts=cuts;
         var surface=old == null ? original(model) : old.faces;
+        var section=new HornetSection(model.getParticleIcon());
         for (int i=old == null ? 0 : old.cuts.length;i+3<cuts.length;i+=4) {
             var p=new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
-            surface=cut(surface,p,.044+.027*cuts[i+3],i+cuts[i]*31L+cuts[i+2]);
+            surface=cut(surface,p,.044+.027*cuts[i+3],i+cuts[i]*31L+cuts[i+2],section);
         }
         faces=surface;
     }
@@ -128,7 +129,7 @@ final class HornetSkin {
 
     // Clip out a ragged aperture and two rings of discoloured paint. Both
     // sides of thin wings are cut by the same prism, through every skin layer.
-    static List<Face> cut(List<Face> surface, Vec3 p, double radius, long seed) {
+    private static List<Face> cut(List<Face> surface, Vec3 p, double radius, long seed, HornetSection section) {
         var x=new Vec3(1,0,0);
         var y=new Vec3(0,1,0);
         var z=new Vec3(0,0,1);
@@ -158,6 +159,9 @@ final class HornetSkin {
             }
             for (var face:ring) out.add(layer==0 ? face : face.color(layer==1 ? 71 : 31));
         }
+        // Line the inside of the aperture, leaving the actual opening clear.
+        for (var plane:planes)
+            section.seal(near,plane.normal,plane.normal.dot(p)+plane.dist,y,null,out,87);
         return out;
     }
 

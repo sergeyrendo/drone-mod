@@ -26,6 +26,7 @@ import java.util.List;
 
 final class SkySight {
     private static final float SHELL_POWER = 0.3f * 4.0f; // 30% of vanilla TNT
+    private static final float PANTSIR_SHELL_POWER = 0.5f * 4.0f;
     private static final int WAVE_RADIUS = 5;
     private static final Direction[] FACES=Direction.values();
     record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied, Vec3 modelPoint) {
@@ -248,13 +249,14 @@ final class SkySight {
         // and entities are not shielded by the impact block itself.
         Vec3 p=hit.block()==null ? hit.point() : hit.point().relative(hit.block().getDirection(),0.015);
         var block=hit.block();
+        float power=sky instanceof Pantsir ? PANTSIR_SHELL_POWER : SHELL_POWER;
         boolean fuel=block!=null && flammable(level,block.getBlockPos());
         // AFS also listens for vanilla TNT. Give the shell exactly one fire
         // path, with the real pre-blast material and surviving contact face.
         FireSystemApi.withoutVanillaExplosionFire(()->{
             Explosion blast;
             if (block!=null) {
-                var shell=new ShellBlast(level,sky,gunner,p,SHELL_POWER,block.getBlockPos());
+                var shell=new ShellBlast(level,sky,gunner,p,power,block.getBlockPos());
                 if (shell.detonate(level,block,flight) && fuel) ignite(level,block);
                 blast=shell;
             } else {
@@ -262,7 +264,7 @@ final class SkySight {
                         ? new PantsirDamage(sky,gunner,hit.entity()) : null;
                 blast=level.explode(sky,direct==null ? level.damageSources().explosion(sky,gunner) : direct,
                     direct==null ? null : direct.calculator(),
-                    p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
+                    p.x,p.y,p.z,power,false,Level.ExplosionInteraction.TNT,false,
                     ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
             }
             blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);

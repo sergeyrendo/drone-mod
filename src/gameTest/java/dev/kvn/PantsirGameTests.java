@@ -10,10 +10,47 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
+import java.util.function.Consumer;
 
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public final class PantsirGameTests {
+    @GameTest(template="steps",timeoutTicks=20,skyAccess=true)
+    public static void pantsirShellWave(GameTestHelper test) {
+        var level=test.getLevel();
+        var truck=KvnMod.PANTSIR_ENTITY.get().create(level);
+        var crew=KvnGameTests.crewMember(test);
+        var wall=test.absolutePos(new BlockPos(5,9,10));
+        var face=Vec3.atCenterOf(wall).add(0,0,-0.5);
+        var ear=face.add(0,0,-5);
+        var normal=new Vec3(0,0,-1);
+        var burst=new SkyBurst(SkyBurst.pantsirRound(truck,0),SkyBurst.Kind.STONE,face,normal);
+        level.setBlockAndUpdate(wall,Blocks.STONE.defaultBlockState());
+        test.assertTrue(!burst.behindCover(level,ear,crew),"Exposed hit face muffled");
+        test.assertTrue(burst.behindCover(level,face.add(0,0,4),crew),"Wall did not obstruct sound");
+        level.setBlockAndUpdate(wall.north(2),Blocks.STONE.defaultBlockState());
+        test.assertTrue(burst.behindCover(level,ear,crew),"Intervening wall ignored");
+        var air=face.add(0,6,0);
+        var above=new SkyBurst(burst.round()+1,SkyBurst.Kind.AIRBURST,air,normal);
+        test.assertTrue(!above.behindCover(level,ear,crew),"Clear path over wall muffled");
+        var radii=new java.util.ArrayList<Float>();
+        Consumer<ExplosionEvent.Start> listener=event->{
+            if (event.getExplosion().getDirectSourceEntity()==truck) radii.add(event.getExplosion().radius());
+        };
+        NeoForge.EVENT_BUS.addListener(ExplosionEvent.Start.class,listener);
+        try {
+            var block=new net.minecraft.world.phys.BlockHitResult(face,net.minecraft.core.Direction.NORTH,wall,false);
+            SkySight.impact(level,truck,crew,burst.round(),new SkySight.Hit(face,null,block),normal.reverse());
+            SkySight.impact(level,truck,crew,above.round(),new SkySight.Hit(air,null,null),normal.reverse());
+        } finally {
+            NeoForge.EVENT_BUS.unregister(listener);
+        }
+        test.assertTrue(radii.equals(java.util.List.of(2f,2f)),"Expected 0.5 TNT on surface and in air, got "+radii);
+        test.succeed();
+    }
+
     @GameTest(template="steps",timeoutTicks=150,skyAccess=true)
     public static void pantsirPit(GameTestHelper test) {
         var base=test.absolutePos(new BlockPos(5,2,7));
@@ -277,6 +314,7 @@ public final class PantsirGameTests {
             var shots=level.getEntitiesOfClass(PantsirMissile.class,new AABB(base).inflate(6));
             test.assertTrue(shots.size()==1,"Incorrect missile count");
             var shot=shots.getFirst();
+            test.assertTrue(shot.launchTick()==level.getGameTime(),"Incorrect trail start time");
             var socket=truck.tube(0,1);
             test.assertTrue(shot.position().distanceTo(socket.mouth())<0.08,"Wrong missile socket");
             test.assertTrue(shot.getDeltaMovement().normalize().dot(socket.axis())>0.999,"Launch axis");

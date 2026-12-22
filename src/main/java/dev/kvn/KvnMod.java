@@ -26,6 +26,29 @@ public final class KvnMod {
     private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(Registries.ITEM, ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, ID);
+    public record FlightSound(Supplier<SoundEvent> near, Supplier<SoundEvent> far, int radius) {
+        private FlightSound(String name,int radius) {
+            this(rangedSound("flight_"+name,radius),rangedSound("flight_"+name+"_far",radius),radius);
+        }
+    }
+    public record Motor(FlightSound start, FlightSound flight, FlightSound stop,
+                        int maxRpm, int radius) {
+        private Motor(String name, int maxRpm, int radius) {
+            this(new FlightSound(name+"_start",radius), new FlightSound(name+"_fly",radius),
+                    new FlightSound(name+"_stop",radius), maxRpm, radius);
+        }
+    }
+    public static final Motor KVN_MOTOR = new Motor("kvn",11600,64);
+    public static final Motor FPV_MOTOR = new Motor("fpv",17300,54);
+    public static final Motor HORNET_MOTOR = new Motor("hornet",8200,90);
+    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,44);
+    public static final FlightSound LOCATOR = new FlightSound("locator",48);
+    public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);
+    public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",512);
+    public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",512);
+    public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",SkyBurst.VIEW_RANGE);
+    public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);
+    public static final FlightSound HORNET_CHIP = new FlightSound("hornet_chip",18);
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
     public static final Supplier<SoundEvent> IGLA_LOCKED = sound("igla_locked");
     public static final Supplier<SoundEvent> IGLA_FIRE = sound("igla_fire");
@@ -178,6 +201,11 @@ public final class KvnMod {
     public static final Supplier<EntityType<IglaMissile>> FLYING_MISSILE = ENTITIES.register("igla_missile",
             () -> EntityType.Builder.<IglaMissile>of(IglaMissile::new, MobCategory.MISC)
                     .sized(0.13f, 0.13f).clientTrackingRange(10).updateInterval(1).noSave().build("kvn:igla_missile"));
+
+    // Server delivery must cover the attenuation radius in sounds.json.
+    private static Supplier<SoundEvent> rangedSound(String name, float radius) {
+        return SOUNDS.register(name, () -> SoundEvent.createFixedRangeEvent(ResourceLocation.fromNamespaceAndPath(ID,name),radius));
+    }
 
     private static Supplier<SoundEvent> sound(String name) {
         return SOUNDS.register(name, () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(ID, name)));

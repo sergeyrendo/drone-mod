@@ -22,6 +22,8 @@ public final class PantsirMissile extends Projectile {
     private static final int EXIT_TICKS=5;
     private static final EntityDataAccessor<Long> RAIL=
             SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Long> LAUNCH_TICK=
+            SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
     private int tube;
     private Pantsir launcher;
     private Entity target;
@@ -31,10 +33,16 @@ public final class PantsirMissile extends Projectile {
 
     public PantsirMissile(EntityType<? extends PantsirMissile> type,Level level) { super(type,level); }
 
-    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(RAIL,0L); }
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(RAIL,0L);
+        builder.define(LAUNCH_TICK,0L);
+    }
+
+    public long launchTick() { return entityData.get(LAUNCH_TICK); }
 
     void launch(Pantsir vehicle,ServerPlayer gunner,int slot,Pantsir.Tube socket,Entity contact) {
         launcher=vehicle;
+        entityData.set(LAUNCH_TICK,level().getGameTime());
         tube=slot;
         target=contact;
         course=socket.axis();
@@ -166,13 +174,15 @@ public final class PantsirMissile extends Projectile {
         if (gunner==null || gunner.level()!=level || !level.mayInteract(gunner,BlockPos.containing(hit.point()))
                 || hit.block()!=null && !level.mayInteract(gunner,hit.block().getBlockPos())) return;
         setPos(p);
+        boolean hornetHit=hit.entity() instanceof Hornet h && !h.isInvulnerable();
         FlightControl.broadcast(level,launcher,new SkyBurst(SkyBurst.key(launcher,-getId()),
-                hit.entity() instanceof Hornet h && !h.isInvulnerable()
-                        ? SkyBurst.Kind.HORNET_MISSILE : SkyBurst.Kind.MISSILE_BLAST,p,course.reverse()));
+                hornetHit ? SkyBurst.Kind.HORNET_MISSILE : SkyBurst.Kind.MISSILE_BLAST,p,course.reverse()));
         var damage=new PantsirDamage(this,gunner,hit.entity());
         var blast=level.explode(this,damage,damage.calculator(),p.x,p.y,p.z,
                 POWER,false,Level.ExplosionInteraction.TNT,false,ParticleTypes.EXPLOSION,
-                ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
+                ParticleTypes.EXPLOSION_EMITTER,hornetHit ?
+                net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.EMPTY)
+                : SoundEvents.GENERIC_EXPLODE);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         if (hit.entity() instanceof Hornet hornet && !hornet.isInvulnerable()) {
             hornet.shatter();

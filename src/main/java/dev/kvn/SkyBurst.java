@@ -5,6 +5,10 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.phys.Vec3;
 
@@ -31,6 +35,13 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
         return key(truck,0x40000000 | ((truck.tickCount*4+barrel)&0x3fffffff));
     }
     public boolean pantsirShell() { return ((int)round>>>30)==1; }
+
+    /** Start just off the struck face so that an exposed wall doesn't muffle its own impact. */
+    public boolean behindCover(BlockGetter level,Vec3 listener,Entity camera) {
+        Vec3 source=point.add(vector.scale(0.08));
+        return level.clip(new ClipContext(listener,source,ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE,camera)).getType()!=HitResult.Type.MISS;
+    }
 
     static SkyBurst impact(ServerLevel level,long round,SkySight.Hit hit,Vec3 flight) {
         var e = hit.entity();

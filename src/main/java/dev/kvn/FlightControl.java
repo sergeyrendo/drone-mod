@@ -250,8 +250,13 @@ public final class FlightControl {
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
+        int radius=switch (burst.origin()) {
+            case GRENADE -> 96;
+            case KVN -> KvnMod.KVN_BLAST.radius();
+            case FPV -> KvnMod.FPV_BLAST.radius();
+        };
         for (var player : level.players()) {
-            if (player.distanceToSqr(pos) <= 96 * 96 || DroneView.sees(player, pos)) {
+            if (player.distanceToSqr(pos) <= radius * radius || DroneView.sees(player, pos)) {
                 PacketDistributor.sendToPlayer(player, burst);
             }
         }
@@ -347,7 +352,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("25");
+        var registrar = event.registrar("27");
         registrar.playToClient(HORNET_BURST, StreamCodec.ofMember(HornetBurst::write, HornetBurst::read),
                 (burst, ctx) -> dev.kvn.client.HornetDebris.play(burst));
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
