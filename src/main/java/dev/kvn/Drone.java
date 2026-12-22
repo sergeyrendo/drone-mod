@@ -61,6 +61,7 @@ public class Drone extends Entity {
     public static final int JAM_DEGREES = 720;
     private float cableYaw, cablePitch, cableRoll;
     private int lastShotId, lastShotTick = -1;
+    private int locatorTicks = -1;
     protected int lastInput;
     private Vec3 target;
     private float lastYaw, lastPitch;
@@ -114,6 +115,7 @@ public class Drone extends Entity {
     }
 
     void connect(ServerPlayer player) {
+        locatorTicks = -1;
         boolean resume = getType() == KvnMod.FLYING_DRONE.get() && !lostControl()
                 && (holdingThrottle || pilot == player);
         holdingThrottle = false;
@@ -217,6 +219,7 @@ public class Drone extends Entity {
         if (pilot != null) {
             FlightControl.stop(VideoDevice.controls(pilot), level());
             pilot.displayClientMessage(Component.translatable("kvn.fiber.empty"), true);
+            armLocator();
             pilot = null;
             disconnect();
         }
@@ -313,14 +316,16 @@ public class Drone extends Entity {
             if (hit == null) return false;
         } else return false;
 
+        if (this instanceof Hornet hornet && hornet.impact(hit, source, amount)) return true;
         var part = hit.box();
         if (part.part == OrientedBox.Part.POD) {
             detonate(server, part.index, hit.point(), source.getEntity());
         } else if (part.part == OrientedBox.Part.BLADE) {
             breakRotor(part.index);
             Vec3 p = hit.point();
-            server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
-            server.playSound(null, p.x, p.y, p.z, SoundEvents.ITEM_BREAK, SoundSource.NEUTRAL, 1, 0.8f);
+            if (!(this instanceof Hornet))
+                server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
+            server.playSound(null, p.x, p.y, p.z, KvnMod.AIRFRAME_HIT.near().get(), SoundSource.NEUTRAL, .64f, 1.34f);
         }
         return true;
     }
@@ -357,6 +362,25 @@ public class Drone extends Entity {
         entityData.set(POWER, 0);
     }
 
+    // The onboard locator needs battery power, not a working radio or fibre link.
+    // Only arm it after an actual pilot has disconnected.
+    private void armLocator() {
+        if (getType() == KvnMod.FLYING_DRONE.get() || this instanceof Swift) locatorTicks = 40;
+    }
+
+    boolean locating() { return locatorTicks >= 0; }
+
+    private void tickLocator() {
+        if (!locating()) return;
+        if (pilot != null || flight.battery <= 0 || this instanceof Swift swift && swift.battery().isEmpty()) {
+            locatorTicks = -1;
+        } else if (--locatorTicks <= 0) {
+            locatorTicks = 60;
+            if (!isSilent()) level().playSound(null, getX(), getY(.5), getZ(), KvnMod.LOCATOR.near().get(),
+                    SoundSource.NEUTRAL, .77f, 1f);
+        }
+    }
+
     private void updatePilot() {
         if (pilot == null) {
             if (holdingThrottle && (damaged() || !ownerAvailable() || !signal())) disconnect();
@@ -375,6 +399,7 @@ public class Drone extends Entity {
         // Closing or putting away the TX12 releases the sticks, not the motors.
         // Actual link failure, cable loss and other aircraft keep their own failsafes.
         holdingThrottle = valid && !pilot.isSpectator() && !damaged() && getType() == KvnMod.FLYING_DRONE.get();
+        armLocator();
         pilot = null;
         resetInput();
         if (!holdingThrottle) disconnect();
@@ -413,9 +438,11 @@ public class Drone extends Entity {
 
     private void updateClient() {
         long packed = entityData.get(ROTOR);
+        float totalRpm = 0;
         for (int i = 0; i < 4; i++) {
             float end = ((packed >>> (i * 16)) & 255) * Mth.TWO_PI / 256;
             float rpm = ((packed >>> (i * 16 + 8)) & 255) * 80;
+            totalRpm += rpm;
             float start = phase[i] + rotorStep[i];
             phase[i] = start % Mth.TWO_PI;
             float estimate = rpm * Mth.TWO_PI / 1200;
@@ -434,6 +461,7 @@ public class Drone extends Entity {
         } else if (steps > 0) {
             setPos(position().lerp(target, 1f / steps--));
         }
+        dev.kvn.client.DroneAudio.update(this, this instanceof Hornet ? totalRpm : totalRpm * .25f);
     }
 
     @Override public void tick() {
@@ -446,6 +474,7 @@ public class Drone extends Entity {
         if (anchor != null && level().hasChunkAt(anchor) && port() == null) clearFiber();
         updatePilot();
         if (isRemoved()) return;
+        tickLocator();
         Vec3 velocity = getDeltaMovement();
         if (!Double.isFinite(velocity.lengthSqr()) || velocity.lengthSqr() > 100) {
             com.mojang.logging.LogUtils.getLogger().warn("Discarding invalid external velocity {} on {}", velocity, getUUID());
@@ -559,9 +588,16 @@ public class Drone extends Entity {
 
     protected void detonate(ServerLevel server, int slot, Vec3 point, Entity attacker) {
         FlightControl.crashed(server, this);
-        FlightControl.broadcast(server, new GrenadeBurst(point, Grenade.Kind.OFSP_25, java.util.List.of()));
+        FlightControl.broadcast(server, GrenadeBurst.droneImpact(server, this, point, Grenade.Kind.OFSP_25));
         discard();
-        server.explode(this, getX(), getY(0.5), getZ(), 2.0f, Level.ExplosionInteraction.BLOCK);
+        crashExplosion(server);
+    }
+
+    protected void crashExplosion(ServerLevel server) {
+        // Both the sound and the volumetric flash come from the same client burst.
+        server.explode(this,null,null,getX(),getY(.5),getZ(),2.0f,false,Level.ExplosionInteraction.BLOCK,
+                false, ParticleTypes.SMOKE, ParticleTypes.LARGE_SMOKE,
+                net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.EMPTY));
     }
 
     // Rotation-only packets reuse the current interpolation target in 1.21.1.
@@ -672,11 +708,15 @@ public class Drone extends Entity {
             entityData.set(WINDING, Mth.clamp(tag.getInt("FiberAngle"), -JAM_DEGREES, JAM_DEGREES));
         }
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
+        locatorTicks = -1;
+        if (tag.getBoolean("Locator")) armLocator();
     }
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         if (netted()) tag.putBoolean("Netted", true);
+        if (locating() || pilot != null && (this instanceof Swift || getType() == KvnMod.FLYING_DRONE.get()))
+            tag.putBoolean("Locator", true);
         tag.putDouble("Charge", flight.battery);
         Quaternionf q = entityData.get(ROTATION);
         tag.putFloat("NetQx", q.x);

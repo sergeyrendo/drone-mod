@@ -89,6 +89,36 @@ public class SwiftGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void swiftLocatorNeedsPriorLinkAndBattery(GameTestHelper test) {
+        var player = pilot(test);
+        var craft = place(test, player);
+        player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_BATTERY.get()));
+        craft.interact(player, HAND);
+        test.assertTrue(craft.signal() && !craft.locating(), "Unflown frame started beeping");
+        var radio = new ItemStack(KvnMod.CONTROLLER.get());
+        StackData.update(radio, tag -> tag.putUUID("Drone", craft.getUUID()));
+        player.setItemInHand(HAND, radio);
+        FlightControl.activate(player, radio, craft);
+        FlightControl.stop(radio, test.getLevel());
+        craft.tick();
+        test.assertTrue(craft.locating(), "TX12 release did not arm the locator");
+        var saved=craft.saveWithoutId(new CompoundTag());
+        craft.readAdditionalSaveData(saved);
+        test.assertTrue(craft.locating(), "Locator lost after load");
+        FlightControl.activate(player, radio, craft);
+        test.assertTrue(!craft.locating(), "Reconnected craft kept beeping");
+        FlightControl.stop(radio, test.getLevel());
+        craft.tick();
+        player.setItemInHand(HAND, ItemStack.EMPTY);
+        player.setShiftKeyDown(true);
+        aim(player, craft);
+        craft.interact(player, HAND);
+        craft.tick();
+        test.assertTrue(craft.battery().isEmpty() && !craft.locating(), "Removed X4 still beeps");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void chuykaOnlyReceivesPoweredSwift(GameTestHelper test) {
         var player = pilot(test);
         var craft = place(test, player);
@@ -237,11 +267,13 @@ public class SwiftGameTests {
             test.assertTrue(kind.particleSize() > size, "Particle scale for " + kind);
             size = kind.particleSize();
             var impact = new SkyBurst(13, SkyBurst.Kind.SOIL, Vec3.ZERO, new Vec3(0, 1, 0));
-            var burst = new GrenadeBurst(impact.point(), kind, List.of(), impact);
             var buf = new FriendlyByteBuf(Unpooled.buffer());
             try {
-                burst.write(buf);
-                test.assertTrue(burst.equals(GrenadeBurst.read(buf)) && !buf.isReadable(), "Burst packet for " + kind);
+                for (var origin : List.of(GrenadeBurst.Origin.KVN, GrenadeBurst.Origin.FPV)) {
+                    var burst = new GrenadeBurst(impact.point(), kind, List.of(), impact, origin);
+                    burst.write(buf);
+                    test.assertTrue(burst.equals(GrenadeBurst.read(buf)) && !buf.isReadable(), "Burst packet for " + origin + " " + kind);
+                }
                 var grenade = new GrenadeBurst(Vec3.ZERO, Grenade.Kind.VOG, List.of(new Vec3(0, 0, 2)));
                 grenade.write(buf);
                 test.assertTrue(grenade.equals(GrenadeBurst.read(buf)) && !buf.isReadable(), "Grenade packet");

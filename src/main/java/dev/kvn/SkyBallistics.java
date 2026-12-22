@@ -17,7 +17,7 @@ import java.util.ArrayList;
 /** SkyRanger's in-game round. Distances in blocks, time in Minecraft ticks. */
 public final class SkyBallistics {
     public static final double MUZZLE = 4.33;
-    static final double SPEED = 10;
+    public static final double SPEED = 10;
     static final double GRAVITY = 0.024;
     public static final int RANGE = SkyRadar.RANGE;
     // A steep shot takes longer than a horizontal one. Distance, not

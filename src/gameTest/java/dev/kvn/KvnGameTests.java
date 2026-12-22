@@ -500,6 +500,8 @@ public class KvnGameTests {
                 base.getX()+6,base.getY()-0.035,base.getZ()+26-start);
         for (int i=1;i<=135;i++) test.runAtTickTime(i,()->{
             var up=sky.armor().hullUp();
+            if (sky.tickCount%10==0) System.out.printf("Ledge fall=%d tick=%d y=%.5f up=%.5f speed=%.5f on=%b%n",
+                    fall,sky.tickCount,sky.getY()-base.getY(),up.y,sky.getDeltaMovement().length()*20,sky.onGround());
             lowest[0]=Math.min(lowest[0],up.y);
             test.assertTrue(sky.getY()>=base.getY()-0.5 && !sky.armor().overlaps(underground),"Fell through ground at "+sky.position());
         });
@@ -508,11 +510,39 @@ public class KvnGameTests {
             var up=sky.armor().hullUp();
             test.assertTrue(lowest[0]<(fall>0 ? -0.3 : 0.25) && up.y<0.4,
                     "No rollover: "+lowest[0]+" up="+up+" xyz="+sky.position().subtract(Vec3.atBottomCenterOf(base)));
-            test.assertTrue(sky.onGround() && rest[0].distanceTo(sky.position())<0.001,"Still moving after rollover");
+            test.assertTrue(sky.onGround() && rest[0].distanceTo(sky.position())<0.001,"Still moving after rollover "+sky.position().subtract(Vec3.atBottomCenterOf(base))+" up="+up+" v="+sky.getDeltaMovement());
             var data=new CompoundTag();
             sky.addAdditionalSaveData(data);
             sky.readAdditionalSaveData(data);
             test.assertTrue(sky.armor().hullUp().distanceTo(up)<0.002,"Lost rollover on reload");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=195,skyAccess=true)
+    public static void roofLanding(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,12));
+        for (int x=-5;x<=5;x++) for (int z=-10;z<=10;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,12);
+        sky.setYRot(0);
+        sky.setPos(Vec3.atBottomCenterOf(base).add(0,6,0));
+        var data=new CompoundTag();
+        sky.addAdditionalSaveData(data);
+        data.putDouble("Roll",Math.PI);
+        sky.readAdditionalSaveData(data);
+        var rest=new Vec3[1];
+        var first=new int[]{-1};
+        for (int t=1;t<180;t++) test.runAtTickTime(t,()->{
+            if (sky.onGround() && first[0]<0) first[0]=sky.tickCount;
+            test.assertTrue(sky.armor().bounds().minY>=base.getY()-.04,"Roof through ground");
+        });
+        test.runAtTickTime(154,()->rest[0]=sky.position());
+        test.runAtTickTime(180,()->{
+            var up=sky.armor().hullUp();
+            System.out.println("Roof first contact tick="+first[0]+" up="+up+" drift="+sky.position().distanceTo(rest[0]));
+            test.assertTrue(first[0]>0 && sky.onGround() && up.y<-.35
+                    && rest[0].distanceTo(sky.position())<.001,"Unstable roof "+up+" at "+sky.position());
             test.succeed();
         });
     }
@@ -550,7 +580,7 @@ public class KvnGameTests {
         for (int i=1;i<=165;i++) test.runAtTickTime(i,()->{
             if (sky.getY()>base.getY()+3) sky.controls(driver,forward);
             double y=sky.getY()-base.getY();
-            test.assertTrue(y>-2.35 && sky.armor().hullUp().y>0.58,"Sank at "+y+", "+(sky.getZ()-base.getZ()));
+            test.assertTrue(y>-2.35 && sky.armor().hullUp().y>0.58,"Sank at "+y+", "+(sky.getZ()-base.getZ())+" up="+sky.armor().hullUp());
         });
         test.runAtTickTime(166,()->{
             double y=sky.getY()-base.getY();
@@ -616,6 +646,78 @@ public class KvnGameTests {
                 test.succeed();
             }
         });
+    }
+
+    @GameTest(template="steps",timeoutTicks=145,skyAccess=true)
+    public static void skyParkingBrake(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=18;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(0);
+        var driver=crewMember(test);
+        var gunner=crewMember(test);
+        driver.setPos(sky.position());
+        gunner.setPos(sky.position());
+        test.assertTrue(driver.startRiding(sky,true) && gunner.startRiding(sky,true),"Parking crew");
+        var toggle=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,false,false,true);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        var pivot=new FlightControl.Crew(0,1,1,false,false,false,false,false,0,false,false);
+        Vec3[] stopped=new Vec3[1];
+        for (int i=1;i<32;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(32,()->{
+            test.assertTrue(sky.speedKmh()>8,"Failed to accelerate");
+            sky.controls(gunner,toggle);
+            test.assertTrue(!sky.parkingBrake(),"Gunner toggled brake");
+            sky.controls(driver,toggle);
+            test.assertTrue(sky.parkingBrake(),"Driver brake not latched");
+        });
+        for (int i=33;i<88;i++) test.runAtTickTime(i,()->sky.controls(driver,pivot));
+        test.runAtTickTime(70,()->{
+            test.assertTrue(sky.speedKmh()==0 && sky.parkingBrake(),"Brake did not stop");
+            stopped[0]=sky.position();
+        });
+        test.runAtTickTime(88,()->{
+            test.assertTrue(sky.position().distanceTo(stopped[0])<.03 && Math.abs(sky.getYRot())<1,"Moved while parked");
+            var tag=new CompoundTag();
+            sky.addAdditionalSaveData(tag);
+            sky.controls(driver,toggle);
+            test.assertTrue(!sky.parkingBrake(),"Brake release");
+            sky.readAdditionalSaveData(tag);
+            test.assertTrue(sky.parkingBrake(),"Lost parking brake on reload");
+            sky.controls(driver,toggle);
+        });
+        for (int i=89;i<118;i++) test.runAtTickTime(i,()->sky.controls(driver,forward));
+        test.runAtTickTime(118,()->{
+            test.assertTrue(!sky.parkingBrake() && sky.getZ()>stopped[0].z+1,"Brake stuck after release");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=155,skyAccess=true)
+    public static void skyGlancingWall(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,6));
+        for (int x=-4;x<=4;x++) for (int z=-5;z<=19;z++) {
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+            if (x==3) for (int y=0;y<4;y++)
+                test.getLevel().setBlock(base.offset(x,y,z),Blocks.STONE.defaultBlockState(),2);
+        }
+        var sky=test.spawn(KvnMod.SKYRANGER_ENTITY.get(),5,2,6);
+        sky.setPos(Vec3.atBottomCenterOf(base));
+        sky.setYRot(-6);
+        var driver=crewMember(test);
+        driver.setPos(sky.position());
+        driver.startRiding(sky,true);
+        var wall=new AABB(base.getX()+3.005,base.getY()+1,base.getZ()-5,
+                base.getX()+4,base.getY()+4,base.getZ()+20);
+        var forward=new FlightControl.Crew(0,1,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<140;i++) test.runAtTickTime(i,()->{
+            sky.controls(driver,forward);
+            test.assertTrue(!sky.armor().overlaps(wall),"Corner entered wall");
+            if (sky.getZ()-base.getZ()>12) test.succeed();
+        });
+        test.runAtTickTime(140,()->test.fail("Stuck on wall "+sky.position().subtract(Vec3.atBottomCenterOf(base))));
     }
 
     @GameTest(template="steps",timeoutTicks=100)
@@ -928,6 +1030,10 @@ public class KvnGameTests {
                 test.assertTrue(drone.cableAnchor().isEmpty(), "broken modem still connected");
                 drone.tick();
                 test.assertTrue(!FlightControl.powered(radio) && drone.power() == 0, "TX12 stayed powered after break");
+                test.assertTrue(drone.locating(), "KVN locator needs to work with broken fibre");
+                drone.flight.battery = 0;
+                drone.tick();
+                test.assertTrue(!drone.locating(), "KVN locator ran with an empty battery");
             }
         }
         test.succeed();

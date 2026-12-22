@@ -88,7 +88,8 @@ public final class SkyRadarScreen extends Screen {
         if (firingAt!=sky.lockId() || !minecraft.isWindowActive()) firingAt=0;
     }
 
-    void consume() { power=acquire=reload=false; request=0; }
+    boolean missile;
+    void consume() { power=acquire=reload=missile=false; request=0; }
     boolean firing() { return firingAt>0 && sky.lockId()==firingAt && sky.sightState()==SkyRanger.READY && sky.canFire(); }
 
     @Override public boolean isPauseScreen() { return false; }
@@ -127,6 +128,7 @@ public final class SkyRadarScreen extends Screen {
         else if (RADAR.matches(key,scan)) power=true;
         else if (LOCK.matches(key,scan)) lock(selected);
         else if (RELOAD.matches(key,scan)) reload=true;
+        else if (MISSILE.matches(key,scan) && sky instanceof dev.kvn.Pantsir) missile=true;
         else return super.keyPressed(key,scan,modifiers);
         return true;
     }
@@ -382,7 +384,12 @@ public final class SkyRadarScreen extends Screen {
             areas.add(new Area(x+wide-45,y,45,HEADER,()->reload=true));
         }
         String fire=tr(gunner?"fire":"observer");
+        if (gunner && sky instanceof dev.kvn.Pantsir truck && truck.overheated())
+            fire=net.minecraft.network.chat.Component.translatable("kvn.sky.optic.overheat").getString();
         button(g,fire,x+split+71,y+20,wide-split-74,gunner && ready,firing(),()->firingAt=sky.lockId());
         button(g,key(CONSOLE)+"  "+tr("close"),w-92,bottom+6,85,true,false,this::onClose);
+        if (gunner && sky instanceof dev.kvn.Pantsir truck)
+            button(g,key(MISSILE)+"  "+truck.missiles()+"/12",w-92,bottom+28,85,
+                    truck.launchReady(),false,()->missile=true);
     }
 }

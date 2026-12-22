@@ -26,10 +26,37 @@ public final class KvnMod {
     private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(Registries.ITEM, ID);
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, ID);
+    public record FlightSound(Supplier<SoundEvent> near, Supplier<SoundEvent> far, int radius) {
+        private FlightSound(String name,int radius) {
+            this(rangedSound("flight_"+name,radius),rangedSound("flight_"+name+"_far",radius),radius);
+        }
+    }
+    public record Motor(FlightSound start, FlightSound flight, FlightSound stop,
+                        int maxRpm, int radius) {
+        private Motor(String name, int maxRpm, int radius) {
+            this(new FlightSound(name+"_start",radius), new FlightSound(name+"_fly",radius),
+                    new FlightSound(name+"_stop",radius), maxRpm, radius);
+        }
+    }
+    public static final Motor KVN_MOTOR = new Motor("kvn",11600,64);
+    public static final Motor FPV_MOTOR = new Motor("fpv",17300,54);
+    public static final Motor HORNET_MOTOR = new Motor("hornet",8200,90);
+    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,44);
+    public static final FlightSound LOCATOR = new FlightSound("locator",48);
+    public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);
+    public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",512);
+    public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",512);
+    public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",SkyBurst.VIEW_RANGE);
+    public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);
+    public static final FlightSound HORNET_CHIP = new FlightSound("hornet_chip",18);
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
     public static final Supplier<SoundEvent> IGLA_LOCKED = sound("igla_locked");
     public static final Supplier<SoundEvent> IGLA_FIRE = sound("igla_fire");
     public static final Supplier<SoundEvent> SKY_GUN = sound("sky_gun");
+    public static final Supplier<SoundEvent> FIRE_BURN = sound("fire_burn");
+    public static final Supplier<SoundEvent> FIRE_LOGS = sound("fire_logs");
+    public static final Supplier<SoundEvent> FIRE_SIZZLE = sound("fire_sizzle");
+    public static final Supplier<SoundEvent> FIRE_SPLIT = sound("fire_split");
     public static final Supplier<SoundEvent> SKY_GUN_FAR = sound("sky_gun_far");
     public static final Supplier<SoundEvent> SKY_BLAST = sound("sky_blast");
     public static final Supplier<SoundEvent> SKY_BLAST_FAR = sound("sky_blast_far");
@@ -39,6 +66,21 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> SKY_IDLE = sound("sky_idle");
     public static final Supplier<SoundEvent> SKY_LOAD = sound("sky_load");
     public static final Supplier<SoundEvent> SKY_TRACKS = sound("sky_tracks");
+    public static final Supplier<SoundEvent> PANTSIR_START = sound("pantsir_start");
+    public static final Supplier<SoundEvent> PANTSIR_DOOR = sound("pantsir_door");
+    public static final Supplier<SoundEvent> PANTSIR_DOOR_OPEN = sound("pantsir_door_open");
+    public static final Supplier<SoundEvent> PANTSIR_SHELL = sound("pantsir_shell");
+    public static final Supplier<SoundEvent> PANTSIR_SHELL_FAR = sound("pantsir_shell_far");
+    public static final Supplier<SoundEvent> PANTSIR_PARKING = sound("pantsir_parking");
+    public static final Supplier<SoundEvent> PANTSIR_SHIFT = sound("pantsir_shift");
+    public static final Supplier<SoundEvent> PANTSIR_IDLE = sound("pantsir_idle");
+    public static final Supplier<SoundEvent> PANTSIR_LOAD = sound("pantsir_load");
+    public static final Supplier<SoundEvent> PANTSIR_TIRES = sound("pantsir_tires");
+    public static final Supplier<SoundEvent> PANTSIR_GUN = sound("pantsir_gun");
+    public static final Supplier<SoundEvent> PANTSIR_GUN_FAR = sound("pantsir_gun_far");
+    public static final Supplier<SoundEvent> PANTSIR_LAUNCH = sound("pantsir_launch");
+    public static final Supplier<SoundEvent> PANTSIR_BLAST = sound("pantsir_blast");
+    public static final Supplier<SoundEvent> PANTSIR_BLAST_FAR = sound("pantsir_blast_far");
     private static final DeferredRegister<ParticleType<?>> PARTICLES = DeferredRegister.create(Registries.PARTICLE_TYPE, ID);
     public static final Supplier<SimpleParticleType> FLASH = PARTICLES.register("blast_flash", () -> new SimpleParticleType(true));
     public static final Supplier<SimpleParticleType> FLAME = PARTICLES.register("blast_flame", () -> new SimpleParticleType(false));
@@ -50,6 +92,7 @@ public final class KvnMod {
     public static final Supplier<SimpleParticleType> SKY_TRACER = skyParticle("sky_tracer");
     public static final Supplier<SimpleParticleType> SKY_PUFF = skyParticle("sky_puff");
     public static final Supplier<SimpleParticleType> SKY_HIT = skyParticle("sky_hit");
+    public static final Supplier<SimpleParticleType> PANTSIR_SMOKE = skyParticle("pantsir_smoke");
     public static final Supplier<SimpleParticleType> SKY_KINDLE = skyParticle("sky_kindle");
     public static final Supplier<SimpleParticleType> SKY_FRAGMENTS = skyParticle("sky_fragments");
     public static final Supplier<SimpleParticleType> SKY_CHIP = skyParticle("sky_chip");
@@ -68,7 +111,14 @@ public final class KvnMod {
     public static final Supplier<EntityType<SkyRanger>> SKYRANGER_ENTITY = ENTITIES.register("skyranger_35",
             () -> EntityType.Builder.<SkyRanger>of(SkyRanger::new, MobCategory.MISC)
                     .sized(3.5f, 3.4f).clientTrackingRange(14).updateInterval(1).build("kvn:skyranger_35"));
-    public static final Supplier<Item> SKYRANGER = ITEMS.register("skyranger_35", SkyRanger.Deploy::new);
+    public static final Supplier<Item> SKYRANGER = ITEMS.register("skyranger_35", () -> new SkyRanger.Deploy(SKYRANGER_ENTITY));
+    public static final Supplier<EntityType<Pantsir>> PANTSIR_ENTITY = ENTITIES.register("pantsir_s1",
+            () -> EntityType.Builder.<Pantsir>of(Pantsir::new, MobCategory.MISC)
+                    .sized(3.2f, 5.4f).clientTrackingRange(16).updateInterval(1).build("kvn:pantsir_s1"));
+    public static final Supplier<Item> PANTSIR = ITEMS.register("pantsir_s1", () -> new SkyRanger.Deploy(PANTSIR_ENTITY));
+    public static final Supplier<EntityType<PantsirMissile>> PANTSIR_MISSILE = ENTITIES.register("pantsir_missile",
+            () -> EntityType.Builder.<PantsirMissile>of(PantsirMissile::new, MobCategory.MISC)
+                    .sized(0.18f,0.18f).clientTrackingRange(32).updateInterval(1).noSummon().noSave().build("kvn:pantsir_missile"));
     public static final Supplier<Item> WRENCH = ITEMS.register("wrench", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final Supplier<EntityType<Drone>> FLYING_DRONE = ENTITIES.register("drone",
             () -> EntityType.Builder.<Drone>of(Drone::new, MobCategory.MISC)
@@ -152,6 +202,11 @@ public final class KvnMod {
             () -> EntityType.Builder.<IglaMissile>of(IglaMissile::new, MobCategory.MISC)
                     .sized(0.13f, 0.13f).clientTrackingRange(10).updateInterval(1).noSave().build("kvn:igla_missile"));
 
+    // Server delivery must cover the attenuation radius in sounds.json.
+    private static Supplier<SoundEvent> rangedSound(String name, float radius) {
+        return SOUNDS.register(name, () -> SoundEvent.createFixedRangeEvent(ResourceLocation.fromNamespaceAndPath(ID,name),radius));
+    }
+
     private static Supplier<SoundEvent> sound(String name) {
         return SOUNDS.register(name, () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(ID, name)));
     }
@@ -198,6 +253,7 @@ public final class KvnMod {
                     output.accept(CHIPA.get());
                     output.accept(NET.get());
                     output.accept(SKYRANGER.get());
+                    output.accept(PANTSIR.get());
                     output.accept(WRENCH.get());
                 }).build());
         TABS.register(bus);

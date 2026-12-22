@@ -29,15 +29,34 @@ sourceSets {
     }
 }
 
+// NeoForge loads classes lazily. Gradle can remove previous javac outputs while
+// a game is running, so expose a copy owned by a separate task to FML.
+def runTasks = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
+def launchingClient = 'runClient' in runTasks
+def gameRun = runTasks.find { it in ['runClient', 'runGameTestServer', 'runServer'] }
+if (gameRun) {
+    def bench = launchingClient && (project.hasProperty('pantsirBench') || project.hasProperty('flightBench'))
+    def instance = bench ? 'Bench' : gameRun.substring(3)
+    def snapshot = tasks.register("stage${instance}Mod", Sync) {
+        from sourceSets.main.output, sourceSets.gameTest.output
+        into layout.buildDirectory.dir("stagedMods/${instance}")
+    }
+    sourceSets.create('gameSnapshot') {
+        output.dir(snapshot)
+    }
+    tasks.matching { it.name == gameRun }.configureEach { dependsOn snapshot }
+}
+
 neoForge {
     version = project.neo_version
     runs {
         client {
             client()
-            if (project.hasProperty('flightBench')) {
-                gameDirectory = file('build/flightClient')
-                systemProperty 'kvn.flight.benchmark', 'true'
-                systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
+            if (project.hasProperty('flightBench') || project.hasProperty('pantsirBench')) {
+                def pantsir = project.hasProperty('pantsirBench')
+                gameDirectory = file(pantsir ? 'build/pantsirClient' : 'build/flightClient')
+                systemProperty(pantsir ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
+                if (!pantsir) systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                 programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
             }
         }
@@ -62,20 +81,24 @@ neoForge {
     }
     mods {
         "${mod_id}" {
-            sourceSet sourceSets.main
-            sourceSet sourceSets.gameTest
+            if (gameRun) {
+                sourceSet sourceSets.gameSnapshot
+            } else {
+                sourceSet sourceSets.main
+                sourceSet sourceSets.gameTest
+            }
         }
     }
 }
 
-if (project.hasProperty('flightBench')) {
+if (project.hasProperty('flightBench') || project.hasProperty('pantsirBench')) {
     // Use only the level metadata from GameTest. All terrain, player data and
     // settings belong to a separate disposable development instance.
     def setupFlightBench = tasks.register('setupFlightBench') {
         doLast {
             def source = file('build/gameTestServer/world/level.dat')
             if (!source.exists()) throw new GradleException('Run runGameTestServer first')
-            def dir = file('build/flightClient')
+            def dir = file(project.hasProperty('pantsirBench') ? 'build/pantsirClient' : 'build/flightClient')
             def save = new File(dir, 'saves/FlightBench')
             save.mkdirs()
             if (!new File(save, 'level.dat').exists()) copy { from source; into save }
@@ -114,8 +137,9 @@ dependencies {
     fireSystem "curse.maven:advanced-fire-system-1859550:${firesystem_file}"
     implementation "maven.modrinth:1bokaNcj:${xaero_version}"
     runtimeOnly "maven.modrinth:3w6lq0GG:${snassets_version}"
+    if (project.hasProperty('voxelTrauma')) runtimeOnly files(project.property('voxelTrauma'))
     // TaCZ is only used for local client testing.
-    if (!project.hasProperty('withoutTacz') && gradle.startParameter.taskNames.any { it.tokenize(':').last() == 'runClient' }) {
+    if (!project.hasProperty('withoutTacz') && launchingClient) {
         runtimeOnly "maven.modrinth:SzzJttH8:${tacz_version}"
     }
 }
@@ -130,6 +154,10 @@ def installFire = { String taskName, destination ->
 }
 def prepareFireSystem = installFire('prepareFireSystem', file('run/mods'))
 neoForge.ideSyncTask prepareFireSystem
+if (project.hasProperty('pantsirBench')) {
+    def benchFire = installFire('preparePantsirFireSystem', file('build/pantsirClient/mods'))
+    tasks.named('runClient') { dependsOn benchFire }
+}
 neoForge.runs.each { run ->
     // Game tests and data generation have isolated game directories.
     run.taskBefore((run.name == 'server' || (run.name == 'client' && !project.hasProperty('flightBench'))) ? prepareFireSystem :
@@ -210,7 +238,7 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-['SkySuspension', 'SkyArmor', 'ChuykaScan', 'FlightPhysics', 'NativeCommon', 'client.NativeClient'].each { suite ->
+['SkySuspension', 'SkyArmor', 'PantsirPhysics', 'PantsirArmor', 'ChuykaScan', 'FlightPhysics', 'NativeCommon', 'client.NativeClient'].each { suite ->
     def runTest = tasks.register("test${suite.tokenize('.').last()}", JavaExec) {
         dependsOn testClasses, jar
         workingDir layout.buildDirectory

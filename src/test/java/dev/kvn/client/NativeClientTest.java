@@ -6,6 +6,8 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.client.ParticleStatus;
 import net.minecraft.world.phys.Vec3;
 import dev.kvn.SkyBurst.Kind;
+import dev.kvn.SkyBurst;
+import dev.kvn.SkyBallistics;
 import dev.kvn.MavicCamera;
 
 import java.io.DataInputStream;
@@ -26,9 +28,56 @@ public final class NativeClientTest {
         fiber();
         controlsAndRadar();
         soundAndTerrain();
+        flightAudio();
+        shellAudio();
         blastSmoke();
         dustAndPowder();
+        movingMuzzle();
         fires();
+    }
+
+    private static void flightAudio() {
+        for (int radius:new int[]{18,26,44,48,54,64,90,512,SkyBurst.VIEW_RANGE}) {
+            float previous=0;
+            assert DroneAudio.farMix(5,radius,0)==0;
+            for (int range=0;range<=radius;range++) {
+                float blend=DroneAudio.farMix(range,radius,0);
+                assert blend>=previous && blend<=1;
+                assert DroneAudio.farMix(range,radius,1)>=blend;
+                previous=blend;
+            }
+            assert previous==1;
+        }
+        assert DroneAudio.delay(4)==0 && DroneAudio.delay(86)==5;
+        assert DroneAudio.delay(205)==12 && DroneAudio.farMix(205,SkyBurst.VIEW_RANGE,0)==1;
+        assert DroneAudio.doppler(-1)>1 && DroneAudio.doppler(1)<1;
+        assert DroneAudio.doppler(0)==1 && DroneAudio.doppler(-12)==1;
+    }
+
+    private static void movingMuzzle() {
+        var tip=new Vec3(12,76,-3);
+        var bore=new Vec3(0,0.14,-1).normalize();
+        var motion=new Vec3(0.81,-0.12,0.15);
+        var serverTip=tip.add(2.1,0.24,0.46);
+        var velocity=bore.yRot(0.07f).scale(SkyBallistics.SPEED).add(motion);
+        for (float start:new float[]{0,0.5f,0.94f}) {
+            var launch=new SkyParticles.Launch(tip,bore,motion,start);
+            var first=launch.head(serverTip.add(velocity.scale(start)),start,null);
+            assert first.distanceTo(tip.add(bore.scale(0.16)))<1e-6;
+            double previous=0;
+            for (int i=0;i<=100;i++) {
+                float time=start+(2-start)*i/100;
+                var predicted=serverTip.add(velocity.scale(time));
+                var head=launch.head(predicted,time,null);
+                double along=head.subtract(tip).dot(bore);
+                assert along>previous;
+                previous=along;
+                if (i==100) assert head.distanceTo(predicted)<1e-6;
+            }
+            var hit=tip.add(bore.scale(0.09));
+            assert launch.head(serverTip,start,hit).equals(hit);
+            assert launch.head(serverTip,start,tip).equals(tip);
+        }
     }
 
     private static void fires() throws IOException {
@@ -55,10 +104,24 @@ public final class NativeClientTest {
                 last = fade;
             }
         }
-        assert FireDetail.tongues(7, 0) == 2;
-        assert FireDetail.tongues(7, 32*32) == 1;
-        assert FireDetail.tongues(7, 24*24-1) == 2;
-        assert FireDetail.tongues(7, 24*24) == 1;
+        assert FireDetail.layers(0,7)==8 && FireDetail.layers(0,0)==1;
+        assert FireDetail.layers(16*16,7)==4 && FireDetail.layers(32*32,7)==2;
+        assert FireDetail.layers(48*48,7)==1;
+        assert FireDetail.soundGain(0)==0 && FireDetail.soundGain(1)<FireDetail.soundGain(8);
+        assert FireDetail.soundGain(3000)<1;
+        try(var stream=NativeClientTest.class.getResourceAsStream("/assets/kvn/textures/particle/burn/volume.png")) {
+            var volume=javax.imageio.ImageIO.read(stream);
+            assert volume.getWidth()==576 && volume.getHeight()==576;
+            for(int y=0;y<576;y+=24) for(int x=0;x<576;x+=192) {
+                int layers=0;
+                for(int k=0;k<8;k++) {
+                    int sum=0;
+                    for(int i=0;i<576;i++) sum+=volume.getRGB(x+k*24+i%24,y+i/24)>>>24;
+                    if(sum>500) layers++;
+                }
+                assert layers>=4 : "Flat fire volume";
+            }
+        }
         assert FireDetail.flameHeight(4, 1) == 2.75f;
         assert FireDetail.flameHeight(1, 0.2f) < FireDetail.flameHeight(1, 1);
         assert FireDetail.keepShadowGrid(-8, 0, 8);
@@ -91,8 +154,6 @@ public final class NativeClientTest {
                 assert white>5 && orange>15 && clear>240 : "Flame palette "+frame+" "+white+" "+orange+" "+clear;
             }
         }
-        assert FireDetail.tongues(7, 80*80) == 1;
-        assert FireDetail.tongues(1, 0) == 1;
         assert FireDetail.budget(ParticleStatus.ALL, 240) == 240;
         assert FireDetail.budget(ParticleStatus.DECREASED, 240) == 120;
         assert FireDetail.budget(ParticleStatus.MINIMAL, 240) == 60;
@@ -126,7 +187,7 @@ public final class NativeClientTest {
     }
 
     private static void dustAndPowder() {
-        assert SkyDust.DURATION==20*10;
+        assert SkyDust.DURATION==20*18;
         assert SkyDust.tint(Kind.STONE)>SkyDust.tint(Kind.SOIL);
         assert SkyDust.tint(Kind.SOIL)>SkyDust.tint(Kind.WOOD);
         assert SkyDust.tint(Kind.WOOD)>SkyDust.tint(Kind.METAL);
@@ -137,12 +198,21 @@ public final class NativeClientTest {
         assert !SkyDust.sameSurface(Vec3.ZERO,normal,normal.reverse());
         assert SkyDust.detail(1024,ParticleStatus.ALL)==2;
         assert SkyDust.detail(1,ParticleStatus.MINIMAL)==2;
-        assert SkyDust.detail(1,ParticleStatus.ALL)==6;
+        assert SkyDust.detail(1,ParticleStatus.ALL)==8;
+        assert SkyDust.density(100)>0.50f;
+        int prior=15;
+        for (int t=0;t<110;t++) {
+            int light=SkyParticles.powderLight(0,t,true)>>4 & 15;
+            assert light<=prior && light>=9;
+            prior=light;
+        }
+        assert SkyParticles.powderLight(0,0,false)==SkyParticles.powderLight(0,40,true);
+        assert SkyParticles.powderLight(0xf000f0,50,true)==0xf000f0;
         float previous=1;
         for (int remaining=SkyDust.DURATION;remaining>=0;remaining--) {
             float alpha=SkyDust.density(remaining);
             assert alpha<=previous;
-            if (remaining>=10) assert alpha>0.1f;
+            if (remaining>=24) assert alpha>0.1f;
             previous=alpha;
         }
         assert previous==0;
@@ -154,18 +224,35 @@ public final class NativeClientTest {
     }
 
     private static void blastSmoke() {
+        assert PantsirSmoke.TRAIL_TICKS==300;
+        assert PantsirSmoke.trailOpacity(150,0)==0.5f;
+        assert PantsirSmoke.trailOpacity(200,0)==0;
+        assert PantsirSmoke.trailOpacity(200,0.5f)==0.5f;
+        assert PantsirSmoke.trailOpacity(200,1)==1;
+        for (float along : new float[]{0,0.25f,0.5f,0.75f,1}) {
+            assert PantsirSmoke.trailOpacity(100,along)==1;
+            assert PantsirSmoke.trailOpacity(300,along)==0;
+            for (int tick=1;tick<=300;tick++)
+                assert PantsirSmoke.trailOpacity(tick,along)<=PantsirSmoke.trailOpacity(tick-1,along);
+        }
         var rng=RandomSource.create(35L);
         var look=new Vector3f(0,0,1);
         var right=new Vector3f(1,0,0);
         var up=new Vector3f(0,1,0);
         for (int sample=0;sample<48;sample++) {
+            var cloud=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng,true);
+            assert cloud.life==400;
+            cloud.advance(370,1,look,right,up,0);
+            assert cloud.opacity>0.1f && cloud.y>0;
+            cloud.advance(400,1,look,right,up,0);
+            assert cloud.opacity==0;
             var fire=new SkyBlast.Cell(Vec3.ZERO,0.63f,true,rng);
             fire.advance(8,1,look,right,up,0);
             assert fire.opacity==0 : "The flash must stay short";
             var smoke=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng);
-            assert smoke.life>=84 && smoke.life<=100;
+            assert smoke.life>=130 && smoke.life<=150;
             float previous=1;
-            for (int tick=8;tick<=100;tick++) {
+            for (int tick=8;tick<=150;tick++) {
                 smoke.advance(tick,1,look,right,up,0);
                 assert smoke.opacity<=previous : "Smoke became opaque again";
                 if (tick==60) assert smoke.opacity>0.2f && smoke.y>1 && Math.abs(smoke.depth)<smoke.r;
@@ -173,6 +260,29 @@ public final class NativeClientTest {
             }
             assert smoke.opacity==0;
         }
+    }
+
+    private static void shellAudio() {
+        int[] ranges={0,100,400,1024};
+        int[] delays={0,6,23,60};
+        float[] expected={1,0.725f,0.358f,0.119f};
+        float[] cue=new float[4];
+        for (int i=0;i<ranges.length;i++) {
+            int d=ranges[i];
+            NativeClient.cue(d,false,true,cue);
+            assert cue[0]==delays[i];
+            float open=SkyAudio.shellGain(d,true,false);
+            float ground=SkyAudio.shellGain(d,false,false);
+            assert Math.abs(open*(1-d/2048f)-expected[i])<0.002f;
+            assert open>ground && SkyAudio.shellGain(d,false,true)<0.30f*ground;
+            assert SkyAudio.farMix(d,true)>=SkyAudio.farMix(d,false);
+        }
+        assert SkyAudio.farMix(0,false)==0 && SkyAudio.farMix(400,false)==1;
+        assert SkyAudio.newImpact(new SkyBurst(0x40000000L,Kind.STONE,Vec3.ZERO,Vec3.ZERO));
+        assert !SkyAudio.newImpact(new SkyBurst(0x40000002L,Kind.STONE,new Vec3(1,1,1),Vec3.ZERO));
+        assert SkyAudio.newImpact(new SkyBurst(0x40000003L,Kind.STONE,new Vec3(5,0,0),Vec3.ZERO));
+        assert SkyAudio.newImpact(new SkyBurst(0x40000004L,Kind.STONE,Vec3.ZERO,Vec3.ZERO));
+        SkyAudio.clear();
     }
 
     private static void fiber() {

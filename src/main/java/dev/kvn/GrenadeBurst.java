@@ -25,9 +25,15 @@ import java.util.HashSet;
 import java.util.List;
 
 // One server result per explosion. Clients draw the same short paths without spawning extra entities.
-public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, SkyBurst impact) implements CustomPacketPayload {
+public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, SkyBurst impact, Origin origin) implements CustomPacketPayload {
+    public enum Origin { GRENADE, FPV, KVN }
+
     public GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths) {
-        this(center, kind, paths, null);
+        this(center, kind, paths, null, Origin.GRENADE);
+    }
+
+    public GrenadeBurst {
+        if ((origin==Origin.GRENADE)!=(impact==null)) throw new IllegalArgumentException("Invalid burst origin");
     }
 
     @Override public Type<GrenadeBurst> type() { return FlightControl.GRENADE_BURST; }
@@ -47,27 +53,27 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
         blast.explode();
         // Resolve cover and surface material before removing any blocks.
         var paths = fragments(level, source, owner, center, kind);
-        var burst = source instanceof Swift swift ? swiftImpact(level, swift, center, kind)
+        var burst = source instanceof Swift swift ? droneImpact(level, swift, center, kind)
                 : new GrenadeBurst(center, kind, paths);
         blast.finalizeExplosion(false);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
-        level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),
+        if (!(source instanceof Swift)) level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),
                 SoundSource.BLOCKS, 4, 1.1f - 0.1f * kind.strength);
         FlightControl.broadcast(level, burst);
     }
 
-    private static GrenadeBurst swiftImpact(ServerLevel level, Swift swift, Vec3 point, Grenade.Kind kind) {
+    static GrenadeBurst droneImpact(ServerLevel level, Drone drone, Vec3 point, Grenade.Kind kind) {
         // A crash reports the frame position, so find the closest face within the frame's reach.
         BlockHitResult face = null;
         for (var side : Direction.values()) {
             Vec3 end = point.relative(side, 0.85);
-            var hit = level.clip(new ClipContext(point, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, swift));
+            var hit = level.clip(new ClipContext(point, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, drone));
             if (hit.getType() == HitResult.Type.BLOCK && (face == null
                     || hit.getLocation().distanceToSqr(point) < face.getLocation().distanceToSqr(point))) face = hit;
         }
         var hit = new SkySight.Hit(point, null, face);
-        var impact = SkyBurst.impact(level, swift.getId(), hit, new Vec3(0, -1, 0));
-        return new GrenadeBurst(point, kind, List.of(), impact);
+        var impact = SkyBurst.impact(level, drone.getId(), hit, new Vec3(0, -1, 0));
+        return new GrenadeBurst(point, kind, List.of(), impact, drone instanceof Swift ? Origin.FPV : Origin.KVN);
     }
 
     private static final class DirectionalDamage extends EntityBasedExplosionDamageCalculator {
@@ -123,7 +129,7 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
     }
 
     void write(FriendlyByteBuf buf) {
-        buf.writeBoolean(impact != null);
+        buf.writeEnum(origin);
         if (impact != null) {
             buf.writeEnum(kind);
             impact.write(buf);
@@ -136,10 +142,11 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
     }
 
     static GrenadeBurst read(FriendlyByteBuf buf) {
-        if (buf.readBoolean()) {
+        var origin=buf.readEnum(Origin.class);
+        if (origin!=Origin.GRENADE) {
             var charge = buf.readEnum(Grenade.Kind.class);
             var impact = SkyBurst.read(buf);
-            return new GrenadeBurst(impact.point(), charge, List.of(), impact);
+            return new GrenadeBurst(impact.point(), charge, List.of(), impact, origin);
         }
         Vec3 center = new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
         var kind = buf.readEnum(Grenade.Kind.class);

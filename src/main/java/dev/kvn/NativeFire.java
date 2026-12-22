@@ -7,8 +7,6 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
@@ -40,7 +38,7 @@ public final class NativeFire {
     private static final Direction[] FACES = Direction.values();
     // ABI v3. 20 floats per cell including eight indices, 8 floats per shared material.
     private static final int BATCH = 128, CELL = 20, MAT = 8, BASE = BATCH * CELL, TARGETS = BATCH * 8;
-    private static final int BURN_OUT = 1, EXTINGUISH = 2, CONTACT = 4, SMOKE = 8, CRACKLE = 16;
+    private static final int BURN_OUT = 1, EXTINGUISH = 2, CONTACT = 4, SMOKE = 8;
     private final ByteBuffer buffer = ByteBuffer.allocateDirect((BASE + TARGETS * MAT) * Float.BYTES)
             .order(ByteOrder.nativeOrder());
     private final FloatBuffer rows = buffer.asFloatBuffer();
@@ -51,7 +49,7 @@ public final class NativeFire {
     private final FireCellAccess[] batch = new FireCellAccess[BATCH];
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private long[] keys = new long[BATCH];
-    private int contactBudget, smokeBudget, soundBudget;
+    private int contactBudget, smokeBudget;
 
     public NativeFire() { indices.defaultReturnValue(-1); }
 
@@ -79,7 +77,6 @@ public final class NativeFire {
         cells.keySet().toLongArray(keys);
         contactBudget = time % 20 == 0 ? 160 : 0;
         smokeBudget = time % 20 == 0 ? 48 : 0;
-        soundBudget = time % 100 == 0 ? 12 : 0;
         float spread = allowSpread ? (float)FireConfig.spread() : 0;
         int count = 0;
         // Snapshot keys, never a live iterator across callbacks into Minecraft.
@@ -232,11 +229,6 @@ public final class NativeFire {
                     for (var entity : level.getEntitiesOfClass(LivingEntity.class,new AABB(pos).inflate(6,3,6)))
                         if (entity.getEyeY() >= pos.getY()+0.6 && !level.canSeeSky(BlockPos.containing(entity.getEyePosition())))
                             entity.hurt(world.kvn$smoke(level),0.3f+cell.kvn$power()*0.4f);
-                }
-                if ((action & CRACKLE) != 0 && soundBudget > 0) {
-                    soundBudget--;
-                    level.playSound(null,pos,SoundEvents.FIRE_AMBIENT,SoundSource.BLOCKS,
-                            0.6f+cell.kvn$power(),0.8f+level.random.nextFloat()*0.3f);
                 }
             }
             for (int i=0; i<size; i++) {

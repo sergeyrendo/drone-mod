@@ -32,11 +32,12 @@ public final class HornetModels {
         return ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "hornet/" + name));
     }
 
-    private static final ModelResourceLocation BODY = model("airframe"), PROP = model("propeller");
+    static final ModelResourceLocation BODY = model("airframe"), PROP = model("propeller");
     private static final ModelResourceLocation BASE = model("keyboard"), LID = model("lid");
     private static final ModelResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
 
     @SubscribeEvent public static void parts(ModelEvent.RegisterAdditional event) {
+        Minecraft.getInstance().execute(HornetSkin::clear);
         event.register(BODY);
         event.register(PROP);
         event.register(BASE);
@@ -72,7 +73,9 @@ public final class HornetModels {
             pose.pushPose();
             pose.translate(0,Hornet.PIVOT,0);
             pose.mulPose(entity.orientation(partial));
-            part(model, BODY, pose, buffers, light);
+            if (entity.damagePoints()==0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition())>96*96
+                    && !SkyRangerClient.observing(entity.getId())) part(model, BODY, pose, buffers, light);
+            else HornetSkin.render(entity,pose,buffers,light);
             if (entity.netted()) ChipaModel.wrap(pose, buffers, light, 1.53f, 0.41f, 1.47f);
             if (!entity.brokenRotor(0)) {
                 pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(0, partial)));

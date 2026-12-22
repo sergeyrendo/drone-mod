@@ -13,6 +13,14 @@ import net.minecraft.world.phys.Vec3;
 final class SkyRoute {
     private static final TicketType<Integer> PATH = TicketType.create("kvn_sky_path",Integer::compare,48);
     private static final TicketType<Integer> CONTACT = TicketType.create("kvn_sky_contact",Integer::compare,20);
+    private static final TicketType<Integer> MISSILE = TicketType.create("kvn_pantsir_flight",Integer::compare,12);
+
+    static void follow(ServerLevel level,PantsirMissile missile,Vec3 next) {
+        // A terrain-only ticket is insufficient for a ticking entity.
+        var chunk=new ChunkPos(BlockPos.containing(next));
+        if (missile.tickCount%4==0 || !chunk.equals(missile.chunkPosition()))
+            level.getChunkSource().addRegionTicket(MISSILE,chunk,2,missile.getId());
+    }
     private final Long2LongOpenHashMap refresh = new Long2LongOpenHashMap();
     private long tick = Long.MIN_VALUE;
     private int budget, renewals;

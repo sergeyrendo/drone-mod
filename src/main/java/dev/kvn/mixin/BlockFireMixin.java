@@ -2,6 +2,7 @@ package dev.kvn.mixin;
 
 import dev.kvn.client.Display;
 import dev.kvn.client.FireDetail;
+import dev.kvn.client.FireAudio;
 import dev.kvn.client.FireFront;
 import dev.kvn.client.FireOrder;
 import dev.kvn.client.FireScorch;
@@ -31,6 +32,7 @@ import java.util.function.Supplier;
 abstract class BlockFireMixin {
     @Unique private static final FireOrder kvn$order = new FireOrder();
     @Unique private static int kvn$flames;
+    @Unique private static int kvn$depth;
     @Unique private static int kvn$embers;
     @Unique private static double kvn$radius;
     @Unique private static Vec3 kvn$eye;
@@ -56,8 +58,10 @@ abstract class BlockFireMixin {
     private static void kvn$begin(CallbackInfo ci) {
         kvn$order.begin();
         Minecraft mc = Minecraft.getInstance();
+        FireAudio.begin(mc);
         kvn$quality = mc.options.particles().get();
-        kvn$flames = FireDetail.budget(kvn$quality, 288);
+        kvn$flames = FireDetail.budget(kvn$quality, 192);
+        kvn$depth = FireDetail.budget(kvn$quality, 192);
         kvn$embers = FireDetail.budget(kvn$quality, 4);
         kvn$eye = Display.fireEye(mc);
         kvn$radius = Math.min(144, mc.options.getEffectiveRenderDistance() * 16);
@@ -68,6 +72,7 @@ abstract class BlockFireMixin {
     @Redirect(method = "tick0", at = @At(value = "INVOKE", ordinal = 0,
             target = "Lnet/minecraft/core/BlockPos;distToCenterSqr(Lnet/minecraft/core/Position;)D"))
     private static double kvn$distance(net.minecraft.core.BlockPos pos, net.minecraft.core.Position camera) {
+        FireAudio.visit(pos);
         double d = pos.distToCenterSqr(camera);
         if (d < kvn$radius*kvn$radius) kvn$order.record(d);
         return d;
@@ -78,6 +83,12 @@ abstract class BlockFireMixin {
     private static void kvn$nearest(java.util.ArrayList<Object> cells, java.util.Comparator<Object> byDistance) {
         kvn$order.nearest(cells,byDistance,FireDetail.budget(kvn$quality,240));
     }
+
+    @Inject(method = "tick0", at = @At("RETURN"))
+    private static void kvn$audio(CallbackInfo ci) { FireAudio.end(); }
+
+    @Inject(method = "crackle", at = @At("HEAD"), cancellable = true)
+    private static void kvn$replaceCrackle(CallbackInfo ci) { ci.cancel(); }
 
     @ModifyConstant(method = "tick0", constant = @Constant(doubleValue = 102400.0))
     private static double kvn$cellRadius(double original) {
@@ -126,8 +137,9 @@ abstract class BlockFireMixin {
         double distance = base.distanceToSqr(kvn$eye);
         float fade = FireDetail.fade(distance, kvn$radius);
         if (fade <= 0.01f) return;
-        int emit = Math.min(kvn$flames, FireDetail.tongues(count, distance));
-        kvn$flames -= emit;
+        int emit = FireDetail.layers(distance,kvn$depth);
+        kvn$flames--;
+        kvn$depth-=emit-1;
         FireFront.attach(key, base, footprint, axis, bend, height * fade, heat * fade, emit, blaze);
     }
 }

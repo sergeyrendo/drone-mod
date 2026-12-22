@@ -1,0 +1,197 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.kvn.Hornet;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.IdentityHashMap;
+
+/** Cut the actual textured triangles once per damage change, in airframe space. */
+final class HornetSkin {
+    static final RenderType TYPE = RenderType.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS);
+    private static final Map<Hornet, HornetSkin> cache = new WeakHashMap<>();
+    private static final Map<BakedModel,List<Face>> originals = new IdentityHashMap<>();
+    private final BakedModel model;
+    private final int[] cuts;
+    final List<Face> faces;
+
+    static void clear() { cache.clear(); originals.clear(); }
+
+    static void render(Hornet plane, PoseStack pose, MultiBufferSource buffers, int light) {
+        var model = Minecraft.getInstance().getModelManager().getModel(HornetModels.BODY);
+        draw(surface(model, plane, plane.holes()), pose, buffers.getBuffer(TYPE), light);
+    }
+
+    // Reuse completed cuts both for the next impact and for the final breakup.
+    // A client out of tracking range can still reconstruct the model from the packet.
+    static List<Face> surface(BakedModel model, Hornet plane, int[] holes) {
+        var old = plane == null ? null : cache.get(plane);
+        if (old != null && old.model == model && old.cuts.length <= holes.length
+                && Arrays.equals(old.cuts, 0, old.cuts.length, holes, 0, old.cuts.length)) {
+            if (old.cuts.length == holes.length) return old.faces;
+        } else {
+            old = null;
+        }
+        var skin = new HornetSkin(model, holes, old);
+        if (plane != null) cache.put(plane, skin);
+        return skin.faces;
+    }
+
+    record Vertex(Vec3 pos, float u, float v) {
+        Vertex between(Vertex b, double t) {
+            return new Vertex(pos.lerp(b.pos,t), (float)(u+(b.u-u)*t), (float)(v+(b.v-v)*t));
+        }
+    }
+
+    record Face(List<Vertex> points, Vec3 normal, int tint) {
+        Face color(int shade) { return new Face(points,normal,shade); }
+
+        // Convex polygon split. Interpolate UVs on each new edge, including seams.
+        void split(Vec3 n, double d, List<Face> low, List<Face> high) {
+            double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY;
+            for (Vertex v : points) {
+                double s=v.pos.dot(n)-d;
+                min=Math.min(min,s);
+                max=Math.max(max,s);
+            }
+            if (max<=1e-8) { low.add(this); return; }
+            if (min>=-1e-8) { high.add(this); return; }
+            List<Vertex> a=new ArrayList<>(), b=new ArrayList<>();
+            Vertex prev=points.getLast();
+            double before=prev.pos.dot(n)-d;
+            for (Vertex v : points) {
+                double now=v.pos.dot(n)-d;
+                if ((now>0 && before<0) || (now<0 && before>0)) {
+                    var middle=prev.between(v,before/(before-now));
+                    a.add(middle);
+                    b.add(middle);
+                }
+                if (now<=0) a.add(v);
+                if (now>=0) b.add(v);
+                prev=v;
+                before=now;
+            }
+            if (a.size()>=3) low.add(new Face(a,normal,tint));
+            if (b.size()>=3) high.add(new Face(b,normal,tint));
+        }
+    }
+
+    static List<Face> original(BakedModel model) {
+        return originals.computeIfAbsent(model,HornetSkin::decode);
+    }
+
+    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old) {
+        this.model=model;
+        this.cuts=cuts;
+        var surface=old == null ? original(model) : old.faces;
+        var section=new HornetSection(model.getParticleIcon());
+        for (int i=old == null ? 0 : old.cuts.length;i+3<cuts.length;i+=4) {
+            var p=new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
+            surface=cut(surface,p,.044+.027*cuts[i+3],i+cuts[i]*31L+cuts[i+2],section);
+        }
+        faces=surface;
+    }
+
+    private static List<Face> decode(BakedModel model) {
+        List<Face> surface=new ArrayList<>();
+        for (var quad:model.getQuads(null,null,RandomSource.create(0))) {
+            int[] raw=quad.getVertices();
+            Vertex[] vertex=new Vertex[4];
+            for (int i=0;i<4;i++) {
+                int k=i*raw.length/4;
+                var pos=new Vec3(Float.intBitsToFloat(raw[k])-.5,Float.intBitsToFloat(raw[k+1])-.5,
+                        Float.intBitsToFloat(raw[k+2])-.5);
+                vertex[i]=new Vertex(pos,Float.intBitsToFloat(raw[k+4]),Float.intBitsToFloat(raw[k+5]));
+            }
+            var origin=vertex[0].pos;
+            var normal=vertex[1].pos.subtract(origin).cross(vertex[2].pos.subtract(origin));
+            if (normal.lengthSqr()<1e-16) continue;
+            boolean triangle=vertex[3].pos.equals(vertex[2].pos) || vertex[3].pos.equals(origin);
+            surface.add(new Face(triangle ? List.of(vertex[0],vertex[1],vertex[2]) : List.of(vertex),normal.normalize(),255));
+        }
+        return surface;
+    }
+
+    private record Plane(Vec3 normal, double dist) {}
+
+    // Clip out a ragged aperture and two rings of discoloured paint. Both
+    // sides of thin wings are cut by the same prism, through every skin layer.
+    private static List<Face> cut(List<Face> surface, Vec3 p, double radius, long seed, HornetSection section) {
+        var x=new Vec3(1,0,0);
+        var y=new Vec3(0,1,0);
+        var z=new Vec3(0,0,1);
+        boolean wing=Math.abs(p.x)>.135;
+        boolean side=!wing && (p.y>.19 || Math.abs(p.x)>Math.abs(p.y));
+        if (Math.abs(p.z)>1.22 && !wing) { y=z; z=new Vec3(0,1,0); }
+        else if (side) { y=x; x=new Vec3(0,1,0); }
+        var rng=RandomSource.create(seed);
+        List<Plane> planes=new ArrayList<>();
+        for (int k=0;k<12;k++) {
+            double a=(k+rng.nextDouble()*.34)*Math.PI/6;
+            planes.add(new Plane(x.scale(Math.cos(a)).add(z.scale(Math.sin(a)*1.13)),radius*(.78+.31*rng.nextDouble())));
+        }
+        List<Face> out=new ArrayList<>(surface.size()), near=new ArrayList<>();
+        for (var f:surface) {
+            if (outside(f,p,y,.30) || outside(f,p,x,radius*1.8) || outside(f,p,z,radius*1.8)) out.add(f);
+            else near.add(f);
+        }
+        for (int layer=0;layer<3;layer++) {
+            double scale=layer==0 ? 1.49 : layer==1 ? 1.23 : 1;
+            List<Face> ring=new ArrayList<>();
+            for (var plane:planes) {
+                List<Face> inside=new ArrayList<>();
+                double d=plane.normal.dot(p)+scale*plane.dist;
+                for (var face:near) face.split(plane.normal,d,inside,ring);
+                near=inside;
+            }
+            for (var face:ring) out.add(layer==0 ? face : face.color(layer==1 ? 71 : 31));
+        }
+        // Line the inside of the aperture, leaving the actual opening clear.
+        for (var plane:planes)
+            section.seal(near,plane.normal,plane.normal.dot(p)+plane.dist,y,null,out,87);
+        return out;
+    }
+
+    private static boolean outside(Face face,Vec3 p,Vec3 axis,double extent) {
+        boolean above=true,below=true;
+        for (var v:face.points) {
+            double delta=v.pos.dot(axis)-p.dot(axis);
+            above &= delta>extent;
+            below &= delta< -extent;
+        }
+        return above||below;
+    }
+
+    static void draw(List<Face> faces, PoseStack pose, VertexConsumer out, int light) {
+        var matrix=pose.last();
+        for (var face:faces) {
+            var points=face.points;
+            for (int j=1;j+1<points.size();j+=2) {
+                put(points.getFirst(),face,matrix,out,light);
+                put(points.get(j),face,matrix,out,light);
+                put(points.get(j+1),face,matrix,out,light);
+                put(points.get(Math.min(j+2,points.size()-1)),face,matrix,out,light);
+            }
+        }
+    }
+
+    private static void put(Vertex v,Face f,PoseStack.Pose pose,VertexConsumer out,int light) {
+        out.addVertex(pose.pose(),(float)v.pos.x,(float)v.pos.y,(float)v.pos.z)
+                .setColor(f.tint,f.tint,f.tint,255).setUv(v.u,v.v)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
+                .setNormal(pose,(float)f.normal.x,(float)f.normal.y,(float)f.normal.z);
+    }
+}

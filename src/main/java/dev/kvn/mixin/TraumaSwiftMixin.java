@@ -17,5 +17,8 @@ abstract class TraumaSwiftMixin {
             at = @At("HEAD"), cancellable = true, require = 0)
     private void kvn$preserveDirectionalDamage(LivingIncomingDamageEvent event, CallbackInfo ci) {
         if (event.getSource().getDirectEntity() instanceof Swift swift && swift.directionalPayload()) ci.cancel();
+        // Keep the shell's fixed direct hit while retaining the normal injury
+        // and visual handlers and the radial damage floor for nearby mobs.
+        if (event.getSource() instanceof dev.kvn.PantsirDamage hit && hit.direct(event.getEntity())) ci.cancel();
     }
 }

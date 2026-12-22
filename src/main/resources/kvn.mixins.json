@@ -18,6 +18,8 @@
     "BlockFireMixin",
     "FireLightingMixin",
     "FireSmokeMixin",
+    "SmokeSortMixin",
+    "SmokeLayerMixin",
     "FireScorchMixin",
     "TerrainScorchMixin",
     "SodiumScorchMixin",

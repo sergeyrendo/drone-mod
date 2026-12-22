@@ -1,0 +1,47 @@
+Звуки «Панциря-С1»
+
+В файлах использованы части звукозаписей Министерства обороны Российской
+Федерации (© Mil.ru), опубликованных по лицензии CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+
+• launch.ogg
+  «Панцирь-С1 — 3-й этап международного конкурса „Ключи от неба“»,
+  Mil.ru, 3 августа 2016 г.
+  https://commons.wikimedia.org/wiki/File:Панцирь-С1_-_3-й_этап_международного_конкурса_«Ключи_от_неба».ogv
+
+• live/near0.ogg–near11.ogg, live/far0.ogg–far5.ogg, idle.ogg, load.ogg,
+  start.ogg, launch.ogg
+  «Зенитчики Балтийского флота выполнили стрельбы из комплексов
+  „Панцирь-С1“ в рамках тактического учения соединения ПВО»,
+  Mil.ru, 15 марта 2017 г.
+  https://commons.wikimedia.org/wiki/File:Зенитчики_Балтийского_флота_выполнили_стрельбы_из_комплексов_«Панцирь-С1»_в_рамках_тактического_учения_соединения_ПВО.ogv
+
+Для 12 ближних и 6 дальних вариантов пушечного залпа взяты фрагменты
+записи от 15 марта 2017 г. с 34-й по 46-ю секунду. Фрагменты обрезаны,
+отфильтрованы, изменены по высоте и сведены в моно.
+
+Дополнительные записи с Freesound предоставлены на условиях CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+• DAVESTALKER — Diesel Start-Idle-Revs MZ000004.wav (start)
+  https://freesound.org/people/DAVESTALKER/sounds/443319/
+• kyles — engine big truck diesel combine steady or idle.flac (idle, load, start)
+  https://freesound.org/people/kyles/sounds/637514/
+• qubodup — Rocket Launch.flac (launch)
+  https://freesound.org/people/qubodup/sounds/182794/
+• qubodup — Cannon Shot (blast, blast_far)
+  https://freesound.org/people/qubodup/sounds/187767/
+• SamsterBirdies (shell0, shell1, shell_far)
+  https://freesound.org/people/SamsterBirdies/sounds/587445/
+  https://freesound.org/people/SamsterBirdies/sounds/580040/
+• qubodup (shell0, shell_far)
+  https://freesound.org/people/qubodup/sounds/162363/
+• kyles и PostProdDog (door, door_open)
+  https://freesound.org/people/kyles/sounds/450225/
+  https://freesound.org/people/PostProdDog/sounds/537844/
+
+Для игры отдельные фрагменты обрезаны, отфильтрованы, изменены по высоте
+и длительности, сведены с синтезированными слоями и отражениями в моно.
+Петли двигателя собраны с плавным переходом. Шум шин (tires.ogg), щелчки
+переключения передач (shift.ogg) и звук пневматического стояночного
+тормоза (parking.ogg) синтезированы специально для мода.

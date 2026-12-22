@@ -31,17 +31,20 @@ import org.joml.Vector3f;
 import java.util.List;
 import java.util.Optional;
 
-public final class SkyRanger extends Entity {
+public class SkyRanger extends Entity {
     public static final int DRIVER = 1, GUNNER = 2, COMMANDER = 3;
     public static final int CAPACITY = 256, RELOAD_TICKS = 60;
     public static final float MIN_ELEVATION = -10, MAX_ELEVATION = 89;
     private static final List<EntityDataAccessor<Integer>> SEATS = List.of(integer(), integer(), integer());
     private static final EntityDataAccessor<Integer> AMMO = integer(), RELOAD = integer(), MARK_ENTITY = integer();
     // Three byte-sized animation cursors, followed by three target-open bits.
-    private static final EntityDataAccessor<Integer> HATCHES = integer(), BELTS = integer();
+    static final EntityDataAccessor<Integer> HATCHES = integer();
+    private static final EntityDataAccessor<Integer> BELTS = integer();
     // 0 = off, -1 = search, positive = server-selected contact.
     private static final EntityDataAccessor<Integer> RADAR = integer();
     private static final EntityDataAccessor<Integer> SIGHT = integer();
+    // SkyCabin uses the lower four bits. Keep the latch independent of pedals.
+    private static final byte PARKED=16;
     private static final EntityDataAccessor<Byte> DRIVER_INPUT =
             SynchedEntityData.defineId(SkyRanger.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> SPEED_KMH =
@@ -61,7 +64,8 @@ public final class SkyRanger extends Entity {
     private int nextRadarInput;
     private float scanRate;
     private final SkyWhip[] whips = {new SkyWhip(),new SkyWhip()};
-    private int currentLids, lastLids, boardingSeat, armorLids;
+    int currentLids, lastLids;
+    private int boardingSeat, armorLids;
     private static final EntityDataAccessor<Optional<BlockPos>> MARK =
             SynchedEntityData.defineId(SkyRanger.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
     // Pitch, roll, heading (radians), and turret traverse/elevation/scanner (degrees).
@@ -74,9 +78,16 @@ public final class SkyRanger extends Entity {
             SynchedEntityData.defineId(SkyRanger.class, EntityDataSerializers.LONG));
 
     private final SkySuspension suspension = new SkySuspension();
-    private SkyTumble tumble;
+    private static final List<EntityDataAccessor<Long>> LOADS=List.of(
+            SynchedEntityData.defineId(SkyRanger.class,EntityDataSerializers.LONG),
+            SynchedEntityData.defineId(SkyRanger.class,EntityDataSerializers.LONG));
+    private static final EntityDataAccessor<Vector3f> LINKS=
+            SynchedEntityData.defineId(SkyRanger.class,EntityDataSerializers.VECTOR3);
+    private final SkyChassis body=new SkyChassis();
+    private final SkyGround ground=new SkyGround();
+    private boolean initialized;
+    private int rest;
     private final SkyDrive drive = new SkyDrive();
-    private Vec3 pushVelocity=Vec3.ZERO;
     private final SkyCabin cabin = new SkyCabin();
     private int throttle, steer, driveUntil, fireUntil, nextShot, markedUntil;
     private int shotTick=-200;
@@ -104,9 +115,11 @@ public final class SkyRanger extends Entity {
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         for (var seat : SEATS) builder.define(seat, -1);
         for (var side : WHEELS) builder.define(side, 0L);
+        for (var side:LOADS) builder.define(side,0L);
+        builder.define(LINKS,new Vector3f());
         builder.define(HULL, new Vector3f());
         builder.define(GUN, new Vector3f());
-        builder.define(AMMO, CAPACITY);
+        builder.define(AMMO, capacity());
         builder.define(RELOAD, 0);
         builder.define(HATCHES, 0);
         builder.define(BELTS, 0);
@@ -121,7 +134,12 @@ public final class SkyRanger extends Entity {
     }
 
     public static final class Deploy extends Item {
-        public Deploy() { super(new Properties().stacksTo(1)); }
+        private final java.util.function.Supplier<? extends EntityType<? extends SkyRanger>> type;
+
+        Deploy(java.util.function.Supplier<? extends EntityType<? extends SkyRanger>> type) {
+            super(new Properties().stacksTo(1));
+            this.type=type;
+        }
 
         @Override public InteractionResult useOn(UseOnContext context) {
             var player = context.getPlayer();
@@ -130,7 +148,7 @@ public final class SkyRanger extends Entity {
             if (player == null || context.getClickedFace() != Direction.UP || !level.mayInteract(player, pos)
                     || !player.mayUseItemAt(pos, Direction.UP, context.getItemInHand())) return InteractionResult.FAIL;
             if (level.isClientSide) return InteractionResult.SUCCESS;
-            var vehicle = KvnMod.SKYRANGER_ENTITY.get().create(level);
+            SkyRanger vehicle = type.get().create(level);
             if (vehicle == null) return InteractionResult.FAIL;
             vehicle.setYRot(player.getDirection().toYRot());
             vehicle.setPos(pos.getX() + 0.5, context.getClickLocation().y, pos.getZ() + 0.5);
@@ -140,8 +158,8 @@ public final class SkyRanger extends Entity {
             vehicle.setBoundingBox(vehicle.makeBoundingBox());
             var box = vehicle.getBoundingBox();
             if (box.maxY > level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(box)
-                    || vehicle.blocked(vehicle.armor(),null,false) || !level.getEntitiesOfClass(SkyRanger.class, box).isEmpty()) {
-                player.displayClientMessage(Component.translatable("kvn.sky.space"), true);
+                    || vehicle.blocked(vehicle.armor()) || !level.getEntitiesOfClass(SkyRanger.class, box).isEmpty()) {
+                player.displayClientMessage(Component.translatable(vehicle instanceof Pantsir ? "kvn.pantsir.space" : "kvn.sky.space"), true);
                 return InteractionResult.FAIL;
             }
             if (!level.addFreshEntity(vehicle)) return InteractionResult.FAIL;
@@ -194,13 +212,13 @@ public final class SkyRanger extends Entity {
     }
 
     private static int frame(int state, int role) { return (state >>> (8*(role-1))) & 255; }
-    private static int openFlag(int role) { return 1 << (23+role); }
+    static int openFlag(int role) { return 1 << (23+role); }
 
     public float hatchTime(int role, float partial) {
         return Mth.lerp(partial,frame(lastLids,role),frame(currentLids,role));
     }
 
-    private void hatches() {
+    void hatches() {
         lastLids = currentLids;
         int state = entityData.get(HATCHES);
         if (!level().isClientSide) {
@@ -226,7 +244,7 @@ public final class SkyRanger extends Entity {
 
     public boolean occupied(int role) { return entityData.get(SEATS.get(role-1)) >= 0; }
 
-    private void toggleHatch(int role) {
+    void toggleHatch(int role) {
         int cursor = frame(currentLids,role);
         int state = entityData.get(HATCHES);
         if (cursor != ((state & openFlag(role)) == 0 ? 0 : SkyArmor.duration(role))) return;
@@ -308,7 +326,8 @@ public final class SkyRanger extends Entity {
     @Override protected void positionRider(Entity e, MoveFunction move) {
         if (!hasPassenger(e)) return;
         int role = seat(e);
-        Vec3 offset = role == DRIVER ? new Vec3(8.55, 10, -21.48)
+        Vec3 offset = this instanceof Pantsir ? Pantsir.seatPoint(role).add(0,-5,0)
+                : role == DRIVER ? new Vec3(8.55, 10, -21.48)
                 : turretPoint(role == GUNNER ? -11.72 : 11.72, 24.62, 20.33, 1);
         Vec3 position = worldPoint(offset, 1);
         move.accept(e, position.x, position.y, position.z);
@@ -316,10 +335,11 @@ public final class SkyRanger extends Entity {
 
     @Override public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
         Vec3 side = Vec3.directionFromRotation(0, getYRot()+90);
-        var center=tumble==null ? position() : getBoundingBox().getCenter();
+        boolean upright=armor().hullUp().y>0.65;
+        var center=upright ? position() : getBoundingBox().getCenter();
         for (int sign : new int[]{1,-1}) {
-            Vec3 p = center.add(side.scale((tumble==null ? 2.5 : 3.35) * sign));
-            for (int i = 1; i >= (tumble==null ? -2 : -5); i--) {
+            Vec3 p = center.add(side.scale((upright ? 2.5 : 3.35) * sign));
+            for (int i = 1; i >= (upright ? -2 : -5); i--) {
                 Vec3 feet = new Vec3(p.x, Math.floor(p.y + 0.5) + i, p.z);
                 AABB box = passenger.getDimensions(passenger.getPose()).makeBoundingBox(feet);
                 if (!armor().overlaps(box) && level().noCollision(passenger, box)
@@ -331,6 +351,16 @@ public final class SkyRanger extends Entity {
 
     public boolean belted(int role) { return role>=DRIVER && role<=COMMANDER && (entityData.get(BELTS)&(1<<role))!=0; }
     public boolean braking() { return (entityData.get(DRIVER_INPUT)&8)!=0; }
+
+    public boolean parkingBrake() { return (entityData.get(DRIVER_INPUT)&PARKED)!=0; }
+
+    void toggleParking(ServerPlayer driver) {
+        entityData.set(DRIVER_INPUT,parkingBrake() ? (byte)0 : PARKED);
+        rest=0;
+        playSound(SoundEvents.LEVER_CLICK,0.55f,parkingBrake() ? 0.85f : 1.15f);
+        driver.displayClientMessage(Component.translatable(parkingBrake() ?
+                "kvn.sky.brake_on" : "kvn.sky.brake_off"),true);
+    }
 
     void controls(ServerPlayer sender, FlightControl.Crew input) {
         if (sender.getVehicle() != this || !sender.isAlive() || sender.isSpectator()) return;
@@ -356,7 +386,12 @@ public final class SkyRanger extends Entity {
             }
             return;
         }
-        if (input.hatch()) toggleHatch(role);
+        if (input.hatch()) {
+            if (this instanceof Pantsir truck && input.interior()) {
+                int door=truck.lookedAtDoor(sender);
+                if (door!=0) toggleHatch(door);
+            } else toggleHatch(role);
+        }
         if (role == GUNNER || role == COMMANDER) {
             if (input.radar()) {
                 entityData.set(RADAR,radarOn() ? 0 : -1);
@@ -384,16 +419,18 @@ public final class SkyRanger extends Entity {
             }
         }
         if (role == DRIVER) {
+            if (input.parking()) toggleParking(sender);
             throttle = Mth.clamp(input.throttle(), -1, 1);
             steer = Mth.clamp(input.steer(), -1, 1);
             driveUntil = tickCount + 5;
         } else if (role == GUNNER) {
             lookAroundUntil = input.interior() ? tickCount+5 : 0;
             fireUntil = input.action() && !input.interior() ? tickCount + 4 : 0;
-            if (input.reload() && reload() == 0 && ammo() < CAPACITY) {
+            if (input.reload() && reload() == 0 && needsReload()) {
                 entityData.set(RELOAD, RELOAD_TICKS);
                 playSound(SoundEvents.IRON_TRAPDOOR_OPEN, 1, 0.75f);
             }
+            if (input.missile() && !input.interior() && this instanceof Pantsir truck) truck.launch(sender);
         } else if (role == COMMANDER && input.action()) {
             var hit = SkySight.trace(this, camera(COMMANDER, 1), sender.getLookAngle());
             entityData.set(MARK, Optional.of(BlockPos.containing(hit.point())));
@@ -404,7 +441,11 @@ public final class SkyRanger extends Entity {
     }
 
     public int ammo() { return entityData.get(AMMO); }
+    public int capacity() { return CAPACITY; }
+    boolean needsReload() { return ammo()<capacity(); }
+    void reloaded() { entityData.set(AMMO,capacity()); }
     public boolean canFire() { return reload()==0 && ammo()>0; }
+    int shotCount() { return Math.min(ammo(),1); }
     public void beginRecoil(float partial) {
         shotTick=tickCount;
         shotPartial=partial;
@@ -478,7 +519,7 @@ public final class SkyRanger extends Entity {
         if (reload() > 0) {
             entityData.set(RELOAD, reload()-1);
             if (reload() == 0) {
-                entityData.set(AMMO, CAPACITY);
+                reloaded();
                 playSound(SoundEvents.IRON_TRAPDOOR_CLOSE, 1, 0.85f);
             }
         }
@@ -593,8 +634,10 @@ public final class SkyRanger extends Entity {
         }
         if (fireUntil <= tickCount || tickCount < nextShot || !canFire()) return;
         nextShot = tickCount + 2;
-        entityData.set(AMMO, ammo() - 1);
-        cannon.fire((ServerLevel) level(), this, gunner, camera(GUNNER,1), barrelDirection(1));
+        int count=shotCount();
+        entityData.set(AMMO, ammo() - count);
+        if (this instanceof Pantsir truck) truck.salvo((ServerLevel)level(),gunner,count,solution);
+        else cannon.fire((ServerLevel) level(), this, gunner, camera(GUNNER,1), barrelDirection(1));
         beginRecoil(1);
     }
 
@@ -606,7 +649,7 @@ public final class SkyRanger extends Entity {
 
     // The horizontal lever arm determines which way the turret is pushed.
     // At dead centre prefer the direction opposing the chassis rotation.
-    private void barrelImpact(AABB block) {
+    void barrelImpact(AABB block) {
         var side=orientation(1).rotateY(gun.x*Mth.DEG_TO_RAD).transform(new Vector3f(-1,0,0));
         var pivot=worldPoint(new Vec3(0,45.1,18.32),1);
         double offset=block.getCenter().subtract(pivot).dot(new Vec3(side));
@@ -682,11 +725,11 @@ public final class SkyRanger extends Entity {
                 .scale(SkyBallistics.MUZZLE-recoil(partial)/16.0));
     }
 
-    private Vec3 turretPoint(double x, double y, double z, float partial) {
+    Vec3 turretPoint(double x, double y, double z, float partial) {
         return new Vec3(x, y, z-18.32).yRot(traverse(partial)*Mth.DEG_TO_RAD).add(0,0,18.32);
     }
 
-    private Vec3 worldPoint(Vec3 model, float partial) {
+    Vec3 worldPoint(Vec3 model, float partial) {
         return getPosition(partial).add(new Vec3(orientation(partial).transform(model.scale(1/16.0).toVector3f())));
     }
 
@@ -711,14 +754,18 @@ public final class SkyRanger extends Entity {
         };
     }
 
+    public float seatHeading(int role,float partial) {
+        return heading(partial)-(role==DRIVER ? 0 : traverse(partial));
+    }
+
     public float heading(float partial) {
         return Mth.rotLerp(partial, oldHull.z*Mth.RAD_TO_DEG, hull.z*Mth.RAD_TO_DEG);
     }
 
     public Quaternionf orientation(float partial) {
-        return new Quaternionf().rotationYXZ((180-heading(partial))*Mth.DEG_TO_RAD,
-                Mth.lerp(partial, oldHull.x, hull.x),
-                oldHull.y+partial*(float)Math.IEEEremainder(hull.y-oldHull.y,Math.TAU));
+        var q=new Quaternionf().rotationYXZ((float)Math.PI-hull.z,hull.x,hull.y);
+        return partial==1 ? q : new Quaternionf().rotationYXZ((float)Math.PI-oldHull.z,oldHull.x,oldHull.y)
+                .slerp(q,partial);
     }
 
     public float traverse(float partial) { return Mth.rotLerp(partial, oldGun.x, gun.x); }
@@ -745,11 +792,23 @@ public final class SkyRanger extends Entity {
         return NativeCommon.beltLift(oldWheels[side], wheels[side], z, partial);
     }
 
+    public Vec3 massCenter() { return point(SkyChassis.P.com); }
+    public double load(int side,int wheel) {
+        return ((entityData.get(LOADS.get(side))>>>((wheel-1)*8))&255)*1000.;
+    }
+    public double beltSpeed(int side) { return (distance[side]-previous[side])*20; }
+
     private void syncHull() {
+        entityData.set(LINKS,new Vector3f((float)(body.travel[0]%256),(float)(body.travel[1]%256),0));
         hull = new Vector3f((float)suspension.pitch, (float)suspension.roll, getYRot()*Mth.DEG_TO_RAD);
         entityData.set(HULL, hull);
         for (int side=0; side<2; side++) {
-            long packed = NativeCommon.packWheels(suspension.compression, side);
+            long loads=0;
+            if (this instanceof Pantsir p) {
+                for (int i=1;i<=4;i++) loads|=Math.min(255L,Math.round(p.truck.load(side,i)/1000))<<((i-1)*8);
+            } else for (int i=1;i<=7;i++) loads|=Math.min(255L,Math.round(body.load[side*9+i]/1000))<<((i-1)*8);
+            entityData.set(LOADS.get(side),loads);
+            long packed = this instanceof Pantsir p ? p.truck.packed(side) : NativeCommon.packWheels(body.stroke, side);
             wheels[side] = packed;
             entityData.set(WHEELS.get(side), packed);
         }
@@ -782,21 +841,23 @@ public final class SkyRanger extends Entity {
             oldGun = gun;
         }
         cabin.turret(Mth.wrapDegrees(gun.x-oldGun.x),gun.y-oldGun.y);
-        float delta = Mth.wrapDegrees((hull.z-oldHull.z)*Mth.RAD_TO_DEG);
         Vec3 next = steps > 0 ? start.lerp(destination, 1.0 / steps--) : start;
-        double travel = next.subtract(start).dot(Vec3.directionFromRotation(0, hull.z*Mth.RAD_TO_DEG))
-                / Math.cos(hull.x);
+        float delta=Mth.wrapDegrees((hull.z-oldHull.z)*Mth.RAD_TO_DEG);
+        var links=entityData.get(LINKS);
         for (int side=0; side<2; side++) {
             oldWheels[side] = wheels[side];
             wheels[side] = entityData.get(WHEELS.get(side));
-            previous[side] = distance[side];
-            if (Math.abs(travel)<2 && Math.abs(hull.y)<=0.41)
-                distance[side]+=SkySuspension.travel(travel, delta*Mth.DEG_TO_RAD, side);
+            double phase=side==0 ? links.x : links.y;
+            previous[side]=distance[side];
+            distance[side]+=Math.IEEEremainder(phase-distance[side],256);
+            if (tickCount<=1) previous[side]=distance[side];
         }
         setPos(next);
         var frame = orientation(1).rotateY(traverse(1)*Mth.DEG_TO_RAD);
         for (int i=0;i<whips.length;i++) {
-            var root = worldPoint(turretPoint(i==0 ? -13.66 : 13.66,55.99,43.41,1),1);
+            var root = this instanceof Pantsir
+                    ? worldPoint(turretPoint(i==0 ? -8.47 : 8.47,67.46,44.77,1),1)
+                    : worldPoint(turretPoint(i==0 ? -13.66 : 13.66,55.99,43.41,1),1);
             whips[i].step(root,frame,i);
         }
         Player driver = occupant(DRIVER);
@@ -809,340 +870,198 @@ public final class SkyRanger extends Entity {
         localDriver = driving;
     }
 
+    private static Vec3 point(org.joml.Vector3d p) { return new Vec3(p.x,p.y,p.z); }
+
+    private void ready() {
+        if (!initialized || body.origin.distanceSquared(getX(),getY(),getZ())>1e-7) {
+            body.place(getX(),getY(),getZ(),Math.toRadians(getYRot()),suspension.pitch,suspension.roll);
+            initialized=true;
+        }
+    }
+
+    SkyChassis collisionBody() {
+        ready();
+        rest=0;
+        return body;
+    }
+
     private void drive() {
-        if (tumble!=null) {
-            tumbleStep();
+        if (this instanceof Pantsir p) {
+            if (tickCount >= driveUntil || occupant(DRIVER)==null) throttle=steer=0;
+            Vec3 next=p.truck.step(p,throttle,steer);
+            p.shift(throttle);
+            drive.speed=p.truck.speed;
+            drive.turn=p.truck.turn;
+            suspension.pitch=p.truck.pitch;
+            suspension.roll=p.truck.roll;
+            entityData.set(ENGINE_LOAD, NativeCommon.engineLoad(drive.speed,throttle,0));
+            entityData.set(DRIVER_INPUT,SkyCabin.input(steer,throttle,drive.speed));
+            setYRot(p.truck.yaw);
+            setDeltaMovement(next.subtract(position()));
+            entityData.set(SPEED_KMH,(byte)Math.round(Math.clamp(drive.speed*72,-127,127)));
+            syncHull();
+            setPos(next);
+            setOnGround(p.truck.grounded);
+            checkInsideBlocks();
             return;
         }
-        if (tickCount >= driveUntil || occupant(DRIVER) == null) throttle = steer = 0;
-        // Only replicate demand changes. Wheel travel alone cannot distinguish
-        // braking, coasting and a driver pushing against an obstacle.
-        entityData.set(ENGINE_LOAD, NativeCommon.engineLoad(drive.speed, throttle, steer));
-        entityData.set(DRIVER_INPUT,SkyCabin.input(steer,throttle,drive.speed));
-        double oldSpeed = drive.speed;
-        drive.step(throttle,steer,suspension.pitch,suspension.grounded,suspension.immersion());
-        if (!suspension.grounded && suspension.immersion()==0 && suspension.vertical < -0.32) {
-            drive.speed*=0.968;
-            drive.turn*=0.86;
-        }
-        float yaw = Mth.wrapDegrees(getYRot() + (float)drive.turn);
-        Vec3 push=pushVelocity;
-        Vec3 motion=Vec3.directionFromRotation(0,yaw).scale(drive.speed).add(push);
-        Vec3 next = position().add(motion);
-        if (pushVelocity!=Vec3.ZERO) {
-            double drag=suspension.grounded ? 0.90 : 0.97;
-            pushVelocity=pushVelocity.lengthSqr()<1e-6 ? Vec3.ZERO : pushVelocity.scale(drag);
-        }
-        if (!clearDrive(next, yaw, true)) {
-            var straight = position().add(Vec3.directionFromRotation(0,getYRot()).scale(drive.speed)).add(push);
-            pushVelocity=Vec3.ZERO;
-            var delta=next.subtract(position());
-            var slide=Math.abs(delta.x)>Math.abs(delta.z) ? position().add(delta.x,0,0)
-                    : position().add(0,0,delta.z);
-            if (yaw!=getYRot() && drive.speed!=0 && clearDrive(straight,getYRot())) {
-                // A blocked outside corner must not cancel a clear way out.
-                drive.turn = 0;
-                yaw = getYRot();
-                next = straight;
-            } else if (drive.speed!=0 && !slide.equals(next)
-                    && slide.distanceToSqr(position())>motion.lengthSqr()*0.66
-                    && clearDrive(slide,getYRot())) {
-                // A glancing contact loses the component pointing into the wall.
-                drive.turn=0;
-                yaw=getYRot();
-                next=slide;
-            } else {
-                drive.stop();
-                next = position();
-                if (!clearDrive(next,yaw)) {
-                    drive.turn = 0;
-                    yaw = getYRot();
-                }
-                // Stop at the contact, not one full tick of travel short of it.
-                if (straight.distanceToSqr(position())>0.0001 && yaw==getYRot()) {
-                    double lo=0,hi=1;
-                    for (int i=0;i<6;i++) {
-                        double mid=(lo+hi)/2;
-                        if (clearDrive(position().lerp(straight,mid),yaw)) lo=mid;
-                        else hi=mid;
-                    }
-                    // The outer lip also sweeps forward slightly at the
-                    // start of the deflection. Leave room for that first turn.
-                    if (barrelImpulse!=0) lo=Math.max(0,lo-0.004/position().distanceTo(straight));
-                    next=position().lerp(straight,lo);
-                }
-            }
-        }
-        if (yaw!=getYRot() || !next.equals(position())) {
-            // Use the untyped section lookup extended by SkySectionMixin.
-            // A hull overhang can touch us while its anchor is still in the
-            // next chunk. Target.inflate would retain the old narrow phase.
-            var path=armor().bounds().expandTowards(next.subtract(position())).inflate(0.18);
-            var nearby=level().getEntities(this,path,e->e instanceof SkyRanger && e.isAlive());
-            if (!nearby.isEmpty()) {
-                var shape=yaw==getYRot() ? armor() : turned(yaw);
-                if (yaw!=getYRot() && turnBlocked(shape,nearby)) {
-                    yaw=getYRot();
-                    drive.turn=0;
-                    next=position();
-                } else if (!next.equals(position())) next=pushVehicles(next,shape,nearby);
-            }
-        }
-        sample(next,yaw);
-        if (suspension.lostSupport(getY())) {
-            tumble=new SkyTumble(suspension,Vec3.directionFromRotation(0,getYRot()),next.subtract(position()));
-            drive.stop();
-            drive.turn=0;
-            pushVelocity=Vec3.ZERO;
-            tumbleStep();
+        ready();
+        body.parked=parkingBrake();
+        if (body.parked || tickCount>=driveUntil || occupant(DRIVER)==null) throttle=steer=0;
+        entityData.set(ENGINE_LOAD,NativeCommon.engineLoad(drive.speed,throttle,steer));
+        entityData.set(DRIVER_INPUT,body.parked ? PARKED : SkyCabin.input(steer,throttle,drive.speed));
+        if (rest>=12 && throttle==0 && steer==0 && tickCount%8!=0 && body.velocity.lengthSquared()<1e-8) {
+            setDeltaMovement(Vec3.ZERO);
             return;
         }
-        double acceleration = Mth.clamp(drive.speed-oldSpeed,-0.035,0.035);
-        double pitch=suspension.pitch, roll=suspension.roll;
-        double y = suspension.step(getY(),acceleration,drive.speed*Math.toRadians(drive.turn));
-        // The nose dips under braking *after* the translation was clipped.
-        // Limit only the new suspension stroke if that would drive the muzzle
-        // into a wall. The tracks can still back out along the surface.
-        if ((Math.abs(pitch-suspension.pitch)+Math.abs(roll-suspension.roll)+Math.abs(y-getY())>0.00001)
-                && !clearPose(new Vec3(next.x,y,next.z),yaw,suspension.pitch,suspension.roll,true)) {
-            double lo=0,hi=1;
-            for (int i=0;i<7;i++) {
-                double f=(lo+hi)*0.5;
-                var trial=new Vec3(next.x,Mth.lerp(f,getY(),y),next.z);
-                if (clearPose(trial,yaw,Mth.lerp(f,pitch,suspension.pitch),
-                        Mth.lerp(f,roll,suspension.roll),false)) lo=f;
-                else hi=f;
-            }
-            if (barrelImpulse!=0) lo=Math.max(0,lo-0.12);
-            suspension.pitch=Mth.lerp(lo,pitch,suspension.pitch);
-            suspension.roll=Mth.lerp(lo,roll,suspension.roll);
-            y=Mth.lerp(lo,getY(),y);
-            suspension.vertical=0;
+        boolean unchanged=ground.capture(this,body);
+        if (rest>=12 && throttle==0 && steer==0 && unchanged && body.velocity.lengthSquared()<1e-8
+                && body.momentum.lengthSquared()<1e-8) {
+            setDeltaMovement(Vec3.ZERO);
+            return;
         }
-        finishMove(next,y,yaw);
-    }
-
-    private void tumbleStep() {
-        entityData.set(ENGINE_LOAD,(byte)0);
-        entityData.set(DRIVER_INPUT,(byte)0);
-        Vec3 next=tumble.step(this,suspension,pushVelocity);
-        pushVelocity=Vec3.ZERO;
-        if (tumble.recovered()) tumble=null;
-        finishMove(next,next.y,getYRot());
-    }
-
-    private void finishMove(Vec3 next,double y,float yaw) {
-        setYRot(yaw);
-        setDeltaMovement(next.x-getX(), y-getY(), next.z-getZ());
-        // A single signed byte only changes at whole km/h. Avoid using
-        // client position corrections to drive the tachometer and audio.
-        entityData.set(SPEED_KMH,tumble!=null ? (byte)0 :
-                (byte)Math.round(Math.copySign(getDeltaMovement().horizontalDistance()*72,drive.speed)));
+        if (!unchanged && rest>=12) rest=0;
+        var nearby=level().getEntities(this,armor().bounds().expandTowards(point(body.velocity).scale(.05)).inflate(.35),
+                e->e instanceof SkyRanger && e.isAlive());
+        var start=new org.joml.Vector3d();
+        var previousRotation=new org.joml.Quaterniond();
+        for (int i=0;i<SkyProfile.STEPS;i++) {
+            start.set(body.center);
+            previousRotation.set(body.rotation);
+            suspension.pitch=body.angles.x;
+            suspension.roll=body.angles.z;
+            suspension.vertical=body.velocity.y/20;
+            var forward=Vec3.directionFromRotation(0,(float)Math.toDegrees(Math.PI-body.angles.y));
+            var keel=point(body.center).add(0,-SkyChassis.P.com.y,0);
+            suspension.sampleWater(level(),keel,forward,body.groundSpeed/20);
+            ground.step(body,suspension,throttle,steer);
+            if (body.center.y<SkyChassis.P.com.y+suspension.entryLimit()) {
+                body.center.y=SkyChassis.P.com.y+suspension.entryLimit();
+                body.velocity.y=Math.max(-2.4,body.velocity.y);
+                body.axes();
+            }
+            ground.resolve(this,body,suspension,start,previousRotation);
+            if (!nearby.isEmpty()) vehicles(nearby,start,previousRotation);
+        }
+        if (body.grounded && throttle==0 && steer==0 && suspension.immersion()==0
+                && body.velocity.lengthSquared()+body.omega.lengthSquared()*3<0.0025) {
+            if (++rest>=12) {
+                body.velocity.zero();
+                body.momentum.zero();
+                body.axes();
+                java.util.Arrays.fill(body.belt,0);
+            }
+        } else rest=0;
+        drive.speed=body.groundSpeed/20;
+        drive.turn=Math.toDegrees(body.turn)/20;
+        suspension.pitch=body.angles.x;
+        suspension.roll=body.angles.z;
+        setYRot(Mth.wrapDegrees((float)Math.toDegrees(Math.PI-body.angles.y)));
+        setDeltaMovement(point(body.origin).subtract(position()));
+        entityData.set(SPEED_KMH,(byte)Math.round(Math.clamp(body.groundSpeed*3.6,-127,127)));
         syncHull();
-        setPos(next.x,y,next.z);
-        setOnGround(suspension.grounded);
+        setPos(point(body.origin));
+        setOnGround(body.grounded);
         checkInsideBlocks();
     }
 
-    private SkyArmor turned(float yaw) {
-        return new SkyArmor(this,1,position(),new Quaternionf().rotationYXZ((180-yaw)*Mth.DEG_TO_RAD,
-                (float)suspension.pitch,(float)suspension.roll));
-    }
-
-    private boolean turnBlocked(SkyArmor turned,List<Entity> nearby) {
-        for (var entity:nearby) {
-            var other=((SkyRanger)entity).armor();
-            if (turned.driveContact(other,Vec3.ZERO)<1 && armor().driveContact(other,Vec3.ZERO)==1) return true;
-        }
-        return false;
-    }
-
-    // Clip the moving hull this tick, then let the other chassis spend its
-    // impulse through its own wall tests, suspension and water drag. Never
-    // teleport a second vehicle or recursively advance another entity's tick.
-    private Vec3 pushVehicles(Vec3 next,SkyArmor shape,List<Entity> nearby) {
-        Vec3 motion=next.subtract(position());
-        double limit=1;
+    private void vehicles(List<Entity> nearby,org.joml.Vector3d start,org.joml.Quaterniond prior) {
+        var base=point(prior.transform(SkyChassis.P.com,new org.joml.Vector3d()).negate().add(start));
+        var shape=new SkyArmor(this,1,base,new Quaternionf(prior));
+        var motion=point(body.origin).subtract(base);
+        // Section iteration order is unrelated to the order of impacts.
         SkyRanger hit=null;
+        SkyArmor turned=null;
+        double first=1;
+        boolean turnBlocked=false;
+        var hitPoint=new org.joml.Vector3d();
+        var normal=new org.joml.Vector3d();
         for (var entity:nearby) {
             var other=(SkyRanger)entity;
-            if (other.position().subtract(position()).dot(motion)<=0) continue;
-            double t=shape.driveContact(other.armor(),motion);
-            if (t<limit) {
-                limit=t;
-                hit=other;
+            var target=other.armor();
+            var contact=new org.joml.Vector3d();
+            var surface=new org.joml.Vector3d();
+            double t=shape.driveContact(target,motion,contact,other instanceof Pantsir ? surface : null);
+            boolean rotate=t>=1;
+            if (rotate) {
+                if (Math.abs(prior.dot(body.rotation))>=1-1e-14) continue;
+                if (turned==null) turned=new SkyArmor(this,1,point(body.origin),new Quaternionf(body.rotation));
+                if (turned.driveContact(target,Vec3.ZERO)>=1 || shape.driveContact(target,Vec3.ZERO)<1) continue;
+                t=0;
             }
+            if (t>=first) continue;
+            var center=other.position().add(OrientedBox.rotate(other.orientation(1),other.massCenter()));
+            var otherCenter=new org.joml.Vector3d(center.x,center.y,center.z);
+            var n=other instanceof Pantsir && !rotate ? surface : start.sub(otherCenter,new org.joml.Vector3d()).normalize();
+            if (!n.isFinite()) continue;
+            if (Math.abs(n.y)<0.28) n.set(n.x,0,n.z).normalize();
+            if (motion.dot(point(n))>=0 && !rotate) continue;
+            if (rotate) start.lerp(otherCenter,0.5,contact);
+            hit=other;
+            hitPoint.set(contact);
+            normal.set(n);
+            first=t;
+            turnBlocked=rotate;
+            if (first==0) break;
         }
-        if (hit==null) return next;
-        var direction=motion.normalize();
-        var velocity=Vec3.directionFromRotation(0,hit.getYRot()).scale(hit.drive.speed).add(hit.pushVelocity);
-        // Equal masses, inelastic contact. Continued throttle supplies fresh
-        // torque, including when the other tank is parked across the road.
-        double impulse=Math.max(0,motion.length()-velocity.dot(direction))*0.5;
-        if (impulse>0) {
-            hit.pushVelocity=hit.pushVelocity.add(direction.scale(impulse));
-            double retain=Math.max(0,1-impulse/motion.length());
-            drive.speed*=retain;
-            pushVelocity=pushVelocity.scale(retain);
-        }
-        return position().lerp(next,Math.max(0,limit-0.0005/motion.length()));
-    }
-
-    // Probe collision shapes, including slabs and stairs. A single vanilla
-    // rectangular step would lift the entire hull when only one shoe is high.
-    private void sample(Vec3 center, float yaw) {
-        Vec3 forward = Vec3.directionFromRotation(0,yaw);
-        suspension.sampleWater(level(),center,forward,drive.speed);
-        // In open water a single empty test covers all 18 contact stations.
-        // As soon as the bed or either bank comes within reach, use the full
-        // per-wheel solver, including its lookahead for the leading sprockets.
-        if (suspension.immersion()>=0.95) {
-            double length=SkySuspension.forward(0), width=SkySuspension.lateral(0);
-            double fx=Math.abs(forward.x), fz=Math.abs(forward.z);
-            double vertical=length*Math.abs(Math.sin(suspension.pitch))+width*Math.abs(Math.sin(suspension.roll));
-            double extent=Math.hypot(SkySuspension.EDGE,0.23);
-            double dx=length*fx+width*fz+extent, dz=length*fz+width*fx+extent;
-            var area=new AABB(center.x-dx,center.y-vertical-0.55,center.z-dz,center.x+dx,
-                    suspension.stepCeiling(center.y+vertical+SkySuspension.EDGE),center.z+dz);
-            if (!level().getBlockCollisions(this,area).iterator().hasNext()) {
-                java.util.Arrays.fill(suspension.floor,Double.NEGATIVE_INFINITY);
-                return;
-            }
-        }
-        Vec3 right = new Vec3(-forward.z,0,forward.x);
-        for (int side=0; side<2; side++) {
-            Vec3 belt = center.add(right.scale(SkySuspension.lateral(side)));
-            for (int i=0; i<9; i++) {
-                Vec3 p = belt.add(forward.scale(SkySuspension.forward(i)*Math.cos(suspension.pitch)));
-                double rest = center.y + suspension.lift(side,i);
-                double floor = Double.NEGATIVE_INFINITY;
-                double edge = SkySuspension.EDGE;
-                double extent = Math.hypot(edge,0.23);
-                double ceiling = suspension.stepCeiling(Math.max(rest,center.y)+SkySuspension.EDGE);
-                boolean end=i==0 || i==SkySuspension.STATIONS-1;
-                AABB probe = new AABB(p.x-extent,rest-3.2,p.z-extent,p.x+extent,ceiling+(end?1:0),p.z+extent);
-                for (var shape : level().getBlockCollisions(this, probe)) {
-                    if (shape.max(Direction.Axis.Y)<=floor) continue;
-                    for (var box : shape.toAabbs()) {
-                        if (box.maxY<=floor) continue;
-                        double gap = SkySuspension.gap((box.minX+box.maxX)*0.5-p.x,(box.minZ+box.maxZ)*0.5-p.z,
-                                box.getXsize()*0.5,box.getZsize()*0.5,forward.x,forward.z);
-                        if (gap>edge || foliage(box)) continue;
-                        // Suspension probes extend ahead of the actual tread.
-                        // Only the physical collision profiles may stop travel.
-                        if (box.maxY<=ceiling || end && rampLip(box,center,forward,ceiling)) {
-                            // A buried block in a wall cannot support the belt.
-                            var above=BlockPos.containing(box.getCenter().x,box.maxY+1e-5,box.getCenter().z);
-                            if (Math.abs(box.maxY-above.getY())<1e-5
-                                    && level().getBlockState(above).isCollisionShapeFullBlock(level(),above)) continue;
-                            floor = Math.max(floor,SkySuspension.edgeHeight(box.maxY,gap));
-                        }
-                    }
-                }
-                suspension.floor[side*9+i] = floor;
-            }
-        }
-    }
-
-    // The upper lip can reach the sloping nose before the spring beneath the
-    // previous riser has extended. Only borrow height from an exposed step
-    // immediately behind this one, never from a block buried inside a wall.
-    private boolean rampLip(AABB lip,Vec3 center,Vec3 forward,double ceiling) {
-        if (lip.maxY>ceiling+1.001 || suspension.immersion()>0.15) return false;
-        var contact=lip.getCenter();
-        double along=contact.subtract(center).dot(forward);
-        if (Math.abs(along)<1.65) return false;
-        var p=contact.subtract(forward.scale(Math.copySign(0.94,along)));
-        var probe=new AABB(p.x-0.04,lip.maxY-1.02,p.z-0.04,p.x+0.04,lip.maxY+0.01,p.z+0.04);
-        double highest=Double.NEGATIVE_INFINITY;
-        for (var shape:level().getBlockCollisions(this,probe)) {
-            for (var box:shape.toAabbs()) if (box.intersects(probe) && !foliage(box))
-                highest=Math.max(highest,box.maxY);
-        }
-        return highest>=lip.maxY-1.001 && highest<=Math.min(ceiling,lip.maxY-0.125);
-    }
-
-    private boolean clearDrive(Vec3 center,float yaw) {
-        return clearDrive(center,yaw,false);
-    }
-
-    private boolean clearDrive(Vec3 center,float yaw,boolean impact) {
-        if (center.equals(position()) && yaw==getYRot()) return true;
-        return clearPose(center,yaw,suspension.pitch,suspension.roll,impact);
-    }
-
-    private boolean clearPose(Vec3 center,float yaw,double pitch,double roll,boolean impact) {
-        var rotation=new Quaternionf().rotationYXZ((180-yaw)*Mth.DEG_TO_RAD,(float)pitch,(float)roll);
-        SkyArmor candidate = new SkyArmor(this,1,center,rotation);
-        return level().getWorldBorder().isWithinBounds(candidate.bounds())
-                && !blocked(candidate,center,impact);
+        if (hit==null) return;
+        if (hit instanceof Pantsir p) p.truck.collide(p,body,point(hitPoint),point(normal).reverse());
+        else body.collide(hit.collisionBody(),hitPoint,normal);
+        body.center.lerp(start,1-Math.max(0,first-0.00001));
+        if (turnBlocked) body.rotation.set(prior);
+        body.axes();
     }
 
     boolean foliage(AABB box) {
         return level().getBlockState(BlockPos.containing(box.getCenter())).is(net.minecraft.tags.BlockTags.LEAVES);
     }
 
-    // Leaves bend out of the way. A solid trunk must intersect a rigid
-    // component, not just the vehicle's world-aligned search bounds.
-    private boolean blocked(SkyArmor candidate,Vec3 drivingAt,boolean impact) {
-        var before=drivingAt==null ? null : armor();
-        var area=before==null ? candidate.bounds() : before.bounds().minmax(candidate.bounds());
-        // The next riser reaches the nose long before the chassis centre.
-        // Measure step clearance from the pitched tread plane at the contact.
-        var up=candidate.hullUp();
-        var forward=OrientedBox.rotate(candidate.boxes().getFirst().rotation,new Vec3(0,0,-1)).multiply(1,0,1).normalize();
-        for (var shape : level().getBlockCollisions(this,area)) {
-            for (AABB block : shape.toAabbs()) {
-                if (drivingAt!=null) {
-                    double x=Mth.clamp(drivingAt.x,block.minX,block.maxX)-drivingAt.x;
-                    double z=Mth.clamp(drivingAt.z,block.minZ,block.maxZ)-drivingAt.z;
-                    double rise=-(x*up.x+z*up.z)/up.y;
-                    if (block.maxY<=suspension.stepCeiling(drivingAt.y+Math.max(0,rise)+SkySuspension.EDGE)) continue;
-                }
-                if (foliage(block)) continue;
-                if (before==null) {
-                    if (candidate.overlaps(block)) return true;
-                    continue;
-                }
-                var part=candidate.entering(block,before,false);
-                if (part==null) continue;
-                if (part.part==OrientedBox.Part.BODY || part.part==OrientedBox.Part.TRACK) {
-                    var d=block.getCenter().subtract(drivingAt);
-                    double rise=-(d.x*up.x+d.z*up.z)/up.y;
-                    if (rampLip(block,drivingAt,forward,drivingAt.y+Math.max(0,rise)+SkySuspension.EDGE)) continue;
-                }
-                if (impact && part.part==OrientedBox.Part.BARREL) barrelImpact(block);
-                return true;
-            }
-        }
+    private boolean blocked(SkyArmor candidate) {
+        for (var shape:level().getBlockCollisions(this,candidate.bounds()))
+            for (AABB box:shape.toAabbs()) if (!foliage(box) && candidate.overlaps(box)) return true;
         return false;
     }
 
-    private void writeWeapon(CompoundTag tag) {
+    private static void saveVector(CompoundTag tag,String key,org.joml.Vector3d v) {
+        tag.putDouble(key+"X",v.x);
+        tag.putDouble(key+"Y",v.y);
+        tag.putDouble(key+"Z",v.z);
+    }
+
+    private static void readVector(CompoundTag tag,String key,org.joml.Vector3d v) {
+        v.set(tag.getDouble(key+"X"),tag.getDouble(key+"Y"),tag.getDouble(key+"Z"));
+        if (!v.isFinite()) v.zero();
+    }
+
+    void writeWeapon(CompoundTag tag) {
         tag.putInt("Ammo", ammo());
-        tag.putInt("AmmoCapacity",CAPACITY);
+        tag.putInt("AmmoCapacity",capacity());
         tag.putInt("Reload", reload());
     }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putInt("Hatches",entityData.get(HATCHES));
+        tag.putBoolean("ParkingBrake",parkingBrake());
         writeWeapon(tag);
         tag.putFloat("Traverse", gun.x);
         tag.putFloat("Elevation", gun.y);
         tag.putFloat("Scanner",gun.z);
         tag.putDouble("Pitch", suspension.pitch);
         tag.putDouble("Roll", suspension.roll);
-        if (tumble!=null) tumble.save(tag,suspension);
+        saveVector(tag,"ChassisVelocity",body.velocity);
+        saveVector(tag,"ChassisMomentum",body.momentum);
     }
 
-    private void readWeapon(CompoundTag tag) {
+    void readWeapon(CompoundTag tag) {
         if (tag.contains("Ammo")) {
             int rounds=tag.getInt("Ammo");
             // Only the original 35-round feed lacks both format markers.
             // A nearly empty 256-round belt must stay empty across save/load.
-            if (!tag.contains("AmmoCapacity") && !tag.contains("BarrelHeat") && rounds>=0 && rounds<=35)
+            if (!(this instanceof Pantsir) && !tag.contains("AmmoCapacity") && !tag.contains("BarrelHeat") && rounds>=0 && rounds<=35)
                 rounds+=CAPACITY-35;
-            entityData.set(AMMO,Mth.clamp(rounds,0,CAPACITY));
+            // Upgrade full legacy belts once. Preserve partial and empty loads.
+            if (tag.getInt("AmmoCapacity")==CAPACITY && rounds==CAPACITY) rounds=capacity();
+            entityData.set(AMMO,Mth.clamp(rounds,0,capacity()));
         }
         entityData.set(RELOAD, Mth.clamp(tag.getInt("Reload"), 0, RELOAD_TICKS));
     }
@@ -1151,12 +1070,16 @@ public final class SkyRanger extends Entity {
         currentLids = lastLids = tag.getInt("Hatches");
         entityData.set(HATCHES,currentLids);
         readWeapon(tag);
+        if (!(this instanceof Pantsir)) entityData.set(DRIVER_INPUT,tag.getBoolean("ParkingBrake") ? PARKED : (byte)0);
         gun = new Vector3f(tag.getFloat("Traverse"),Mth.clamp(tag.getFloat("Elevation"),MIN_ELEVATION,MAX_ELEVATION),
                 tag.getFloat("Scanner"));
         entityData.set(GUN, gun);
         suspension.pitch = tag.getDouble("Pitch");
         suspension.roll = tag.getDouble("Roll");
-        tumble=tag.contains("Tumble") ? new SkyTumble(tag,suspension) : null;
+        readVector(tag,"ChassisVelocity",body.velocity);
+        readVector(tag,"ChassisMomentum",body.momentum);
+        initialized=false;
+        ready();
         syncHull();
         setBoundingBox(makeBoundingBox());
     }

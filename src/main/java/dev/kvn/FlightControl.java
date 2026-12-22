@@ -33,6 +33,7 @@ public final class FlightControl {
     static final Type<SkyRadar.Sweep> SWEEP = payload("sweep");
     static final Type<SkyBurst> SKY_BURST = payload("sky_burst");
     static final Type<GrenadeBurst> GRENADE_BURST = payload("grenade_burst");
+    static final Type<HornetBurst> HORNET_BURST = payload("hornet_burst");
 
     private static <T extends CustomPacketPayload> Type<T> payload(String name) {
         return new Type<>(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name));
@@ -249,8 +250,13 @@ public final class FlightControl {
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
+        int radius=switch (burst.origin()) {
+            case GRENADE -> 96;
+            case KVN -> KvnMod.KVN_BLAST.radius();
+            case FPV -> KvnMod.FPV_BLAST.radius();
+        };
         for (var player : level.players()) {
-            if (player.distanceToSqr(pos) <= 96 * 96 || DroneView.sees(player, pos)) {
+            if (player.distanceToSqr(pos) <= radius * radius || DroneView.sees(player, pos)) {
                 PacketDistributor.sendToPlayer(player, burst);
             }
         }
@@ -300,7 +306,13 @@ public final class FlightControl {
     public static void tune(Chuyka.Tuning action) { PacketDistributor.sendToServer(action); }
 
     public record Crew(int seat, int throttle, int steer, boolean action, boolean reload,
-                       boolean hatch, boolean radar, boolean lock, int selection, boolean interior, boolean belt) implements CustomPacketPayload {
+                       boolean hatch, boolean radar, boolean lock, int selection, boolean interior, boolean belt,
+                       boolean missile,boolean parking) implements CustomPacketPayload {
+        public Crew(int seat,int throttle,int steer,boolean action,boolean reload,boolean hatch,
+                    boolean radar,boolean lock,int selection,boolean interior,boolean belt) {
+            this(seat,throttle,steer,action,reload,hatch,radar,lock,selection,interior,belt,false,false);
+        }
+
         @Override public Type<Crew> type() { return CREW; }
 
         public void send() { PacketDistributor.sendToServer(this); }
@@ -340,7 +352,9 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("22");
+        var registrar = event.registrar("27");
+        registrar.playToClient(HORNET_BURST, StreamCodec.ofMember(HornetBurst::write, HornetBurst::read),
+                (burst, ctx) -> dev.kvn.client.HornetDebris.play(burst));
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {
             if (ctx.player().level().getEntity(packet.id()) instanceof Drone drone) drone.receive(packet.values());
         });
@@ -349,9 +363,11 @@ public final class FlightControl {
         registrar.playToServer(CREW, StreamCodec.of(
                 (buf, c) -> buf.writeByte(c.seat).writeByte(c.throttle).writeByte(c.steer)
                         .writeBoolean(c.action).writeBoolean(c.reload).writeBoolean(c.hatch)
-                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection).writeBoolean(c.interior).writeBoolean(c.belt),
+                        .writeBoolean(c.radar).writeBoolean(c.lock).writeInt(c.selection).writeBoolean(c.interior).writeBoolean(c.belt)
+                        .writeBoolean(c.missile).writeBoolean(c.parking),
                 buf -> new Crew(buf.readByte(), buf.readByte(), buf.readByte(), buf.readBoolean(), buf.readBoolean(),
-                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt(), buf.readBoolean(), buf.readBoolean())),
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readInt(), buf.readBoolean(), buf.readBoolean(),
+                        buf.readBoolean(),buf.readBoolean())),
                 (crew, ctx) -> crew.handle((ServerPlayer) ctx.player()));
         registrar.playToServer(DESIGNATION, StreamCodec.of(
                 (buf, d) -> buf.writeVarInt(d.id).writeDouble(d.point.x).writeDouble(d.point.y).writeDouble(d.point.z),

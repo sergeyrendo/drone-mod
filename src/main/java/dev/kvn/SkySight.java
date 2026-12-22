@@ -26,9 +26,11 @@ import java.util.List;
 
 final class SkySight {
     private static final float SHELL_POWER = 0.3f * 4.0f; // 30% of vanilla TNT
+    private static final float PANTSIR_SHELL_POWER = 0.5f * 4.0f;
     private static final int WAVE_RADIUS = 5;
     private static final Direction[] FACES=Direction.values();
-    record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied) {
+    record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied, Vec3 modelPoint) {
+        Hit(Vec3 point,Entity entity,BlockHitResult block,boolean denied) { this(point,entity,block,denied,point); }
         Hit(Vec3 point,Entity entity,BlockHitResult block) { this(point,entity,block,false); }
     }
     private final List<Round> rounds = new ArrayList<>();
@@ -54,11 +56,12 @@ final class SkySight {
     // First impact along this tick's segment, including an aircraft crossing
     // between ticks. Clip in its moving frame and convert the fraction back
     // to world space before comparing with the nearest block.
-    private static Hit segment(SkyRanger sky, Vec3 start, Vec3 end, boolean moving) {
+    static Hit segment(SkyRanger sky, Vec3 start, Vec3 end, boolean moving) {
         var level = sky.level();
         var block=level.clip(sky.cannon.clipContext(sky,start,end));
         Vec3 point = block.getLocation();
         Entity target = null;
+        Vec3 modelPoint = null;
         for (var entity : level.getEntities(sky, new AABB(start, point).inflate(moving ? 5 : 1.5),
                 e -> e.isPickable() && e.isAlive() && !e.isSpectator() && !e.isPassengerOfSameVehicle(sky))) {
             var step = moving ? entity.position().subtract(entity.getPosition(0)) : Vec3.ZERO;
@@ -70,11 +73,12 @@ final class SkySight {
             Vec3 impact = start.lerp(end,from.distanceTo(hit)/from.distanceTo(end));
             if (start.distanceToSqr(impact)<start.distanceToSqr(point)) {
                 target = entity;
+                modelPoint = hit;
                 point = impact;
             }
         }
         return target == null && block.getType()==HitResult.Type.MISS ? null :
-                new Hit(point,target,target==null ? block : null);
+                new Hit(point,target,target==null ? block : null,false,modelPoint==null ? point : modelPoint);
     }
 
     private static Hit shotSegment(ServerLevel level,SkyRanger sky,Player gunner,Vec3 start,Vec3 end,boolean moving) {
@@ -123,17 +127,20 @@ final class SkySight {
     }
 
     void fire(ServerLevel level, SkyRanger sky, Player gunner, Vec3 pivot, Vec3 direction) {
-        Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
+        fire(level,sky,gunner,pivot,pivot.add(direction.scale(SkyBallistics.MUZZLE)),direction,SkyBurst.key(sky,sky.tickCount));
+    }
+
+    void fire(ServerLevel level,SkyRanger sky,Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 direction,long id) {
         var obstruction = shotSegment(level,sky,gunner,pivot,muzzle,false);
         if (obstruction != null) muzzle = obstruction.point();
         var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
-        long id = SkyBurst.key(sky,sky.tickCount);
-        FlightControl.broadcast(level,sky,new SkyBurst(id,SkyBurst.Kind.SHOT,muzzle,velocity));
+        var kind=sky instanceof Pantsir ? SkyBurst.Kind.SALVO : SkyBurst.Kind.SHOT;
+        FlightControl.broadcast(level,sky,new SkyBurst(id,kind,muzzle,velocity));
         if (obstruction != null) {
             impact(level,sky,gunner,id,obstruction,velocity);
             return;
         }
-        rounds.add(new Round(gunner,pivot,muzzle,velocity,sky.tickCount));
+        rounds.add(new Round(gunner,pivot,muzzle,velocity,sky.tickCount,id));
     }
 
     void tick(ServerLevel level, SkyRanger sky) {
@@ -146,10 +153,12 @@ final class SkySight {
         private final Player gunner;
         private final Vec3 pivot,muzzle,velocity;
         private final int launch;
+        private final long id;
         private Vec3 from;
         private int age;
 
-        Round(Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 velocity,int launch) {
+        Round(Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 velocity,int launch,long id) {
+            this.id=id;
             this.gunner=gunner;
             this.pivot=pivot;
             this.from=this.muzzle=muzzle;
@@ -183,7 +192,7 @@ final class SkySight {
                     hit=new Hit(to,null,null);
                 }
                 if (hit!=null) {
-                    impact(level,sky,gunner,SkyBurst.key(sky,launch),hit,to.subtract(from));
+                    impact(level,sky,gunner,id,hit,to.subtract(from));
                     return true;
                 }
                 from=to;
@@ -240,23 +249,31 @@ final class SkySight {
         // and entities are not shielded by the impact block itself.
         Vec3 p=hit.block()==null ? hit.point() : hit.point().relative(hit.block().getDirection(),0.015);
         var block=hit.block();
+        float power=sky instanceof Pantsir ? PANTSIR_SHELL_POWER : SHELL_POWER;
         boolean fuel=block!=null && flammable(level,block.getBlockPos());
         // AFS also listens for vanilla TNT. Give the shell exactly one fire
         // path, with the real pre-blast material and surviving contact face.
         FireSystemApi.withoutVanillaExplosionFire(()->{
             Explosion blast;
             if (block!=null) {
-                var shell=new ShellBlast(level,sky,gunner,p,SHELL_POWER,block.getBlockPos());
+                var shell=new ShellBlast(level,sky,gunner,p,power,block.getBlockPos());
                 if (shell.detonate(level,block,flight) && fuel) ignite(level,block);
                 blast=shell;
-            } else blast=level.explode(sky,level.damageSources().explosion(sky,gunner),null,
-                    p.x,p.y,p.z,SHELL_POWER,false,Level.ExplosionInteraction.TNT,false,
+            } else {
+                var direct=sky instanceof Pantsir && hit.entity() instanceof net.minecraft.world.entity.LivingEntity
+                        ? new PantsirDamage(sky,gunner,hit.entity()) : null;
+                blast=level.explode(sky,direct==null ? level.damageSources().explosion(sky,gunner) : direct,
+                    direct==null ? null : direct.calculator(),
+                    p.x,p.y,p.z,power,false,Level.ExplosionInteraction.TNT,false,
                     ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
+            }
             blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         });
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
         // without triggering the drone's own secondary warhead.
-        if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
+        if (hit.entity() instanceof Hornet hornet) {
+            hornet.puncture(hit.modelPoint(), 2);
+        } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();
         }

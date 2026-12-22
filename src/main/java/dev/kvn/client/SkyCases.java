@@ -24,6 +24,9 @@ import java.util.ArrayDeque;
 final class SkyCases {
     private static final ArrayDeque<SkyCases> casings = new ArrayDeque<>();
     private static final int LIFE = 140;
+    private static final net.minecraft.resources.ResourceLocation BRASS=
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(dev.kvn.KvnMod.ID,"textures/entity/pantsir_case.png");
+    private final boolean pantsir;
     private Vec3 pos,prev,velocity;
     private float pitch,oldPitch,yaw,oldYaw,spin,twist;
     private int age;
@@ -34,14 +37,17 @@ final class SkyCases {
     static void eject(SkyRanger sky,long id) {
         var eye = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         if (sky.distanceToSqr(eye)>48*48) return;
-        if (casings.size()>=80) casings.removeFirst();
-        casings.addLast(new SkyCases(sky,RandomSource.create(id*0x9e3779b97f4a7c15L)));
+        if (casings.size()>=160) casings.removeFirst();
+        casings.addLast(new SkyCases(sky,(int)id&3,RandomSource.create(id*0x9e3779b97f4a7c15L)));
     }
 
-    private SkyCases(SkyRanger sky,RandomSource random) {
+    private SkyCases(SkyRanger sky,int barrel,RandomSource random) {
         var orientation = sky.orientation(1).rotateY(sky.traverse(1)*Mth.DEG_TO_RAD);
-        pos=prev=sky.casePort(1);
-        velocity = new Vec3(orientation.transform(new Vector3f(0.19f+0.12f*random.nextFloat(),
+        pantsir=sky instanceof dev.kvn.Pantsir;
+        pos=prev=sky instanceof dev.kvn.Pantsir truck ? truck.casePortAt(barrel,1) : sky.casePort(1);
+        float sign=pantsir && barrel<2 ? -1 : 1;
+        clink=pantsir && (barrel&1)!=0;
+        velocity = new Vec3(orientation.transform(new Vector3f(sign*(0.19f+0.12f*random.nextFloat()),
                 0.13f+0.11f*random.nextFloat(),0.02f+0.09f*random.nextFloat())))
                 .add(sky.getPosition(1).subtract(sky.getPosition(0)));
         pitch=oldPitch=(sky.elevation(1)-90)*Mth.DEG_TO_RAD;
@@ -92,13 +98,19 @@ final class SkyCases {
     static void render(RenderLevelStageEvent event) {
         var mc=Minecraft.getInstance();
         if (casings.isEmpty() || mc.level==null) return;
+        renderBatch(event,mc,false);
+        renderBatch(event,mc,true);
+    }
+
+    private static void renderBatch(RenderLevelStageEvent event,Minecraft mc,boolean pantsir) {
         var pose=event.getPoseStack();
         var buffers=mc.renderBuffers().bufferSource();
-        var type=RenderType.entityCutoutNoCull(SkyRangerModel.CASE_TEXTURE);
+        var type=RenderType.entityCutoutNoCull(pantsir ? BRASS : SkyRangerModel.CASE_TEXTURE);
         var out=buffers.getBuffer(type);
         float t=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var eye=event.getCamera().getPosition();
         for (var c:casings) {
+            if (c.pantsir!=pantsir) continue;
             double distance=c.pos.distanceToSqr(eye);
             if (distance>48*48) continue;
             var world=c.prev.lerp(c.pos,t);
@@ -108,9 +120,11 @@ final class SkyCases {
             pose.translate(p.x,p.y,p.z);
             pose.mulPose(Axis.YP.rotation(Mth.lerp(t,c.oldYaw,c.yaw)));
             pose.mulPose(Axis.XP.rotation(Mth.lerp(t,c.oldPitch,c.pitch)));
-            float scale=0.028f*Math.min(1,(LIFE+1-c.age-t)/9);
+            float scale=(pantsir ? 0.021f : 0.028f)*Math.min(1,(LIFE+1-c.age-t)/9);
             pose.scale(scale,scale,scale);
-            SkyRangerModel.drawCase(pose,out,LevelRenderer.getLightColor(mc.level,BlockPos.containing(c.pos)),distance<16);
+            int light=LevelRenderer.getLightColor(mc.level,BlockPos.containing(c.pos));
+            if (pantsir) PantsirModel.ammo("case",pose,out,light);
+            else SkyRangerModel.drawCase(pose,out,light,distance<16);
             pose.popPose();
         }
         buffers.endBatch(type);
