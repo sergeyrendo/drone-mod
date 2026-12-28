@@ -1,6 +1,9 @@
 package dev.kvn.client;
 
 import dev.kvn.Drone;
+import dev.kvn.FlightNoise;
+import dev.kvn.Grenade;
+import dev.kvn.GrenadeBurst;
 import dev.kvn.IglaMissile;
 import dev.kvn.KvnMod;
 import dev.kvn.WingVariant;
@@ -45,10 +48,13 @@ public final class FlightSoundCheck {
         if (!ENABLED || event.getSound()==null) return;
         var key=event.getSound().getLocation();
         if (!key.getNamespace().equals(KvnMod.ID)) return;
+        if (key.getPath().startsWith("flight_") && event.getSound().getSource()!=SoundSource.BLOCKS)
+            throw new AssertionError("Wrong mixer category for "+key);
         // A real player may also fly a KVN in this test world. Only measure the
         // scripted sources, plus the one sound scheduled via playDelayed.
         if (driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
-                || (key.getPath().equals("flight_kvn_blast_far") && clock>=581 && clock<=590)) {
+                || (key.getPath().equals("flight_kvn_blast_far") && clock>=581 && clock<=590)
+                || (clock>=1580 && key.getPath().startsWith("flight_"))) {
             starts.merge(key.getPath(),1,Integer::sum);
             System.out.println("SOUND_START "+clock+" "+key.getPath());
         } else System.out.println("SOUND_EXTERNAL "+clock+" "+key.getPath());
@@ -114,6 +120,9 @@ public final class FlightSoundCheck {
 
     private static void scenario(Minecraft mc) {
         if (clock==0) {
+            if (mc.options.getSoundSourceVolume(SoundSource.BLOCKS)!=1
+                    || mc.options.getSoundSourceVolume(SoundSource.NEUTRAL)!=0)
+                throw new AssertionError("Sound test must mute neutral mobs and enable blocks");
             decode(mc);
             fleet=new Drone[]{KvnMod.FLYING_DRONE.get().create(mc.level),KvnMod.SWIFT_ENTITY.get().create(mc.level),
                     WingVariant.LANCET.aircraftType().create(mc.level),WingVariant.BULAVA.aircraftType().create(mc.level),
@@ -169,25 +178,42 @@ public final class FlightSoundCheck {
             DroneAudio.missile(missile);
         } else if (t==480) {
             remove(missile);
-            DroneAudio.explosion(mc,KvnMod.DROP_BLAST,p,1,true);
+            var burst=new GrenadeBurst(p,Grenade.Kind.OFSP_25,java.util.List.of());
+            if (!burst.iglaImpact() || new GrenadeBurst(p,Grenade.Kind.VOG_17,java.util.List.of()).iglaImpact()
+                    || new GrenadeBurst(p,Grenade.Kind.OFSP_25,java.util.List.of(Vec3.ZERO)).iglaImpact())
+                throw new AssertionError("Igla and payload effects conflated");
+            GrenadeParticles.play(burst);
         } else if (t==520 || t==580) {
             DroneAudio.explosion(mc,KvnMod.KVN_BLAST,p.add(t==520 ? 0 : 100,0,0),1,false);
         } else if (t==1300) {
             remove(fleet[1]);
         } else if (t>=1320 && t<1560) {
-            // A solo pass beyond both ends of the audible range.
+            // Solo pass, now audible over the entire 384-block trajectory.
             update(fleet[0],p.add((t-1440)*1.6,0,0),1.6,8100);
         } else if (t==1560) {
             remove(fleet[0]);
-        } else if (t==1580) {
+        } else if (t>=1580 && t<1660 && t%5==0) {
+            // No entity, only the same few packets per second as a distant player receives.
+            DroneAudio.receive(new FlightNoise.Engine(-100,FlightNoise.Source.KVN,p.add(550,0,0),8200));
+        } else if (t>=1680 && t<1760 && t%5==0) {
+            DroneAudio.receive(new FlightNoise.Engine(-101,FlightNoise.Source.HORNET,p.add(-900,0,0),7900));
+        } else if (t==1770 || t==1820) {
+            var which=t==1770 ? FlightNoise.Blast.SWIFT : FlightNoise.Blast.WING;
+            DroneAudio.receive(new FlightNoise.Report(p.add(t==1770 ? 1024 : -2048,0,0),which,1));
+        } else if (t==2060) {
             System.out.println("SOUND_EVENTS "+starts);
             if (starts.keySet().stream().anyMatch(k->k.endsWith("_frame")))
                 throw new AssertionError("Unexpected sound from drone camera");
             for (String id:new String[]{"flight_hornet_flyby","flight_bulava_flyby","flight_lancet_flyby",
                     "igla_search","igla_locked","flight_kvn_flyby",
-                    "igla_motor","igla_pass","igla_fire","flight_air_blast","flight_kvn_blast","flight_kvn_blast_far"}) {
+                    "igla_motor","igla_pass","igla_fire","flight_air_blast","flight_kvn_blast","flight_kvn_blast_far",
+                    "flight_fpv_blast_far","flight_hornet_blast_far"}) {
                 if (starts.getOrDefault(id,0)!=1) throw new AssertionError(id);
             }
+            if (starts.getOrDefault("flight_kvn_low",0)!=2 || starts.getOrDefault("flight_fpv_low",0)!=2)
+                throw new AssertionError("Unwanted restart during steady hover");
+            if (starts.getOrDefault("flight_kvn_fly_far",0)<3 || starts.getOrDefault("flight_hornet_fly_far",0)<3)
+                throw new AssertionError("Missing distant engine");
             System.out.println("SOUND_BENCH_OK "+clock);
             mc.stop();
         }

@@ -140,6 +140,8 @@ renderDistance:3
 simulationDistance:5
 pauseOnLostFocus:false
 soundCategory_master:0.6
+soundCategory_neutral:0.0
+soundCategory_block:1.0
 soundCategory_music:0.0
 soundCategory_records:0.0
 soundCategory_weather:0.0

@@ -522,6 +522,7 @@ public class Drone extends Entity {
         for (int i = 0; i < 4; i++) if (((int) state[51] & (1 << i)) != 0) breakRotor(i);
         if (pilot != null) FlightControl.instruments(pilot, this);
         afterMove(hull, travel, velocity);
+        FlightNoise.engines(this);
     }
 
     protected double flightMass() { return 1.65; }

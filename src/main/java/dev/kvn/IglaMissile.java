@@ -78,6 +78,7 @@ public final class IglaMissile extends Projectile {
         }
         setDeltaMovement(next.subtract(position()));
         setPos(next);
+        FlightNoise.engines(this);
     }
 
     private void trail() {
@@ -92,6 +93,7 @@ public final class IglaMissile extends Projectile {
     private void burst(ServerLevel level, Vec3 point) {
         if (!(target instanceof Hornet && target.isRemoved()))
             FlightControl.broadcast(level, new GrenadeBurst(point, Grenade.Kind.OFSP_25, List.of()));
+        else FlightControl.iglaFlash(level,point);
         discard();
     }
 

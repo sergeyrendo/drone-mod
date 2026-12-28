@@ -48,12 +48,19 @@ final class FlightMix {
         mid=(float)Math.sqrt(Math.max(0,1-side*side));
     }
 
-    // Soft near field, geometric spreading, then a smooth fade before tracking ends.
+    // Fade to silence over the last quarter, including the slope at both ends.
+    private static double edge(double blocks,int radius) {
+        double t=Math.clamp((blocks/radius-.75)*4,0,1);
+        return 1-t*t*(3-2*t);
+    }
+
     static float gain(double blocks, int radius) {
-        double x=Math.max(0,blocks)/radius;
-        if (x>=1) return 0;
-        double edge=Math.clamp((x-.62)/.38,0,1);
-        double distance=blocks/(radius*.074);
-        return (float)((1-edge*edge*(3-2*edge))/Math.pow(1+distance*distance,.43));
+        double distance=blocks/(12+radius*.016);
+        return (float)(edge(blocks,radius)/Math.pow(1+distance*distance,.36));
+    }
+
+    static float blastGain(double blocks,int radius) {
+        double distance=blocks/230;
+        return (float)(edge(blocks,radius)/Math.pow(1+distance*distance,.4));
     }
 }

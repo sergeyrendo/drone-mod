@@ -35,14 +35,17 @@ public final class GrenadeParticles {
         if (burst.impact() != null) {
             var sound=burst.origin()==GrenadeBurst.Origin.KVN ? KvnMod.KVN_BLAST : KvnMod.FPV_BLAST;
             var point=burst.center().add(burst.impact().vector().scale(.08));
-            boolean air=burst.impact().kind()==dev.kvn.SkyBurst.Kind.AIRBURST;
-            DroneAudio.explosion(mc,sound,point,scale,air);
-            SkyParticles.aircraftBlast(burst.center(),burst.impact().round(),scale,burst.impact());
+            DroneAudio.explosion(mc,sound,point,1,false);
+            SkyParticles.aircraftBlast(burst.center(),burst.impact().round(),SkyParticles.AIRFRAME_BLAST_SCALE,burst.impact());
             return;
         }
         Vec3 p = burst.center();
         // The existing missile impact shares this packet with Mavic drops.
         DroneAudio.explosion(mc,KvnMod.DROP_BLAST,p,scale,!DroneAudio.surface(mc,p,.45));
+        if (burst.iglaImpact()) {
+            iglaFlash(p);
+            return;
+        }
         // Mavic releases use the ordinary grenade packet, including the
         // authoritative fragment paths. Use the same volume as the other drones.
         SkyParticles.aircraftBlast(p,mc.level.getGameTime(),scale,null);
@@ -54,6 +57,32 @@ public final class GrenadeParticles {
             if (path.lengthSqr() < 0.04) continue;
             var spark = engine.createParticle(KvnMod.SPARK.get(), p.x, p.y, p.z, path.x, path.y, path.z);
             if (spark != null && burst.kind() == Grenade.Kind.OFSP_25) spark.scale(2.2f);
+        }
+    }
+
+    // Original short Igla flash, embers and rising smoke. No second drone plume.
+    public static void iglaFlash(Vec3 p) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null) return;
+        float size=Grenade.Kind.OFSP_25.particleSize();
+        FireHeat.flash(p.add(0,.36,0),3,11,6);
+        var engine=mc.particleEngine;
+        var random=mc.level.random;
+        var flash=engine.createParticle(KvnMod.FLASH.get(),p.x,p.y+size*.26,p.z,size,0,0);
+        if (flash!=null) {
+            flash.setLifetime(5);
+            flash.setColor(1,.87f,.55f);
+        }
+        var setting=mc.options.particles().get();
+        int step=setting==ParticleStatus.MINIMAL ? 4 : setting==ParticleStatus.DECREASED ? 2 : 1;
+        for (int i=0;i<size*15;i+=step) {
+            double a=random.nextDouble()*Mth.TWO_PI;
+            double radius=size*(.03+random.nextDouble()*.12);
+            double dx=Math.cos(a)*radius, dz=Math.sin(a)*radius;
+            if (i<size*8) engine.createParticle(KvnMod.SPARK.get(),p.x,p.y+.08,p.z,
+                    dx*8,.35+random.nextDouble()*size,dz*8);
+            if ((i/step)%4==0) engine.createParticle(KvnMod.SMOKE.get(),p.x+dx,p.y+.08,p.z+dz,
+                    dx*.58,.055+random.nextDouble()*.11,dz*.58);
         }
     }
 

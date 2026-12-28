@@ -37,6 +37,12 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
 
     @Override public Type<GrenadeBurst> type() { return FlightControl.GRENADE_BURST; }
 
+    // Protocol 28 reserves the pathless OFSP packet for Igla. A real OFSP drop
+    // always carries its 48 server-computed fragments, even on a direct hit.
+    public boolean iglaImpact() {
+        return origin==Origin.GRENADE && kind==Grenade.Kind.OFSP_25 && paths.isEmpty();
+    }
+
     static void detonate(ServerLevel level, Entity source, Entity owner, Vec3 center, Grenade.Kind kind) {
         var blocks = Explosion.BlockInteraction.KEEP;
         Vec3 forward = Vec3.ZERO;

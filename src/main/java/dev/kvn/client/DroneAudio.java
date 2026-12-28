@@ -1,14 +1,14 @@
 package dev.kvn.client;
 
 import dev.kvn.Drone;
-import dev.kvn.Hornet;
+import dev.kvn.FlightNoise;
 import dev.kvn.IglaMissile;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.core.Direction;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import dev.kvn.KvnMod;
-import dev.kvn.Mavic;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -29,41 +29,110 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.PriorityQueue;
+import java.util.Comparator;
 
 /** Mix positional recordings at the listener. Motor RPM comes from the existing rotor packets. */
 @EventBusSubscriber(modid=KvnMod.ID, value=Dist.CLIENT)
 public final class DroneAudio {
-    private static final Map<Drone,DroneAudio> voices = new IdentityHashMap<>();
-    private final KvnMod.Motor motor;
-    private static final Map<IglaMissile,MissileVoice> missiles=new IdentityHashMap<>();
+    // One voice per server entity id, including the handoff across the chunk boundary.
+    private static final Map<Integer,DroneAudio> voices = new HashMap<>();
     private static final Map<KvnMod.FlightSound,Integer> takes=new IdentityHashMap<>();
     private static final RandomSource random=RandomSource.create();
+    // Server world time is periodically corrected and may jump between client ticks.
+    private static long clock;
+    private static final int HISTORY=64, MASK=HISTORY-1;
+    private static final int TIMEOUT=FlightNoise.INTERVAL*3;
+    private static final SoundSource CHANNEL=SoundSource.BLOCKS;
     private final FlightMix mix=new FlightMix();
     private Voice near, far, low, high, wind, transition, accent;
-    private final float[] history=new float[16];
-    private final Vec3[] positions=new Vec3[16];
-    private final float[] velocities=new float[16];
-    private Vec3 source;
+    private final float[] history=new float[HISTORY];
+    private final Vec3[] positions=new Vec3[HISTORY];
+    private final float[] velocities=new float[HISTORY];
+    private final FlightNoise.Source kind;
+    private final int id;
     private final float tuning;
-    private int cursor;
+    private int cursor,ticks,started;
     private float cover;
-    private boolean running, observed, obstructed;
-    private int started;
+    private boolean running,observed,obstructed;
+    private Vec3 source,remote,goal;
+    private float remoteRpm;
+    private long sampled=-TIMEOUT,tracked=-TIMEOUT;
 
-    private DroneAudio(Drone drone) {
-        tuning=1+((drone.getId()*31 & 63)-31.5f)*.00048f;
-        motor = drone instanceof Hornet wing ? switch (wing.variant()) {
-                    case HORNET -> KvnMod.HORNET_MOTOR;
-                    case LANCET -> KvnMod.LANCET_MOTOR;
-                    case BULAVA -> KvnMod.BULAVA_MOTOR;
-                }
-                : drone instanceof Mavic ? KvnMod.MAVIC_MOTOR
-                : drone.getType() == KvnMod.FLYING_DRONE.get() ? KvnMod.KVN_MOTOR : KvnMod.FPV_MOTOR;
+    private DroneAudio(int id,FlightNoise.Source kind) {
+        this.id=id;
+        this.kind=kind;
+        tuning=1+((id*31 & 63)-31.5f)*.00048f;
+    }
+
+    private static DroneAudio voice(int id, FlightNoise.Source kind) {
+        var sound=voices.get(id);
+        if (sound==null || sound.kind!=kind) {
+            if (sound!=null) sound.silence();
+            sound=new DroneAudio(id,kind);
+            voices.put(id,sound);
+        }
+        return sound;
     }
 
     public static void update(Drone drone, float rpm) {
-        var audio=voices.computeIfAbsent(drone, DroneAudio::new);
-        audio.mix(drone, rpm);
+        track(drone,FlightNoise.Source.of(drone),rpm);
+    }
+
+    public static void missile(IglaMissile entity) {
+        track(entity,FlightNoise.Source.IGLA,0);
+    }
+
+    private static void track(Entity entity, FlightNoise.Source kind,float rpm) {
+        var audio=voice(entity.getId(),kind);
+        audio.tracked=clock;
+        if (entity.isSilent() || entity.isRemoved()) {
+            audio.goal=null;
+            audio.silence();
+            return;
+        }
+        audio.remote=entity.position().add(0,entity.getBbHeight()*.5,0);
+        audio.mix(audio.remote,rpm,(float)entity.getDeltaMovement().length(),1,entity.tickCount<=2);
+    }
+
+    public static void receive(FlightNoise.Engine sample) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || mc.player==null || !Double.isFinite(sample.point().lengthSqr())) return;
+        var audio=voice(sample.id(),sample.source());
+        audio.goal=sample.point();
+        if (audio.remote==null || audio.remote.distanceToSqr(audio.goal)>64*64) audio.remote=audio.goal;
+        audio.remoteRpm=sample.rpm();
+        audio.sampled=clock;
+    }
+
+    public static void receive(FlightNoise.Report report) {
+        var mc=Minecraft.getInstance();
+        if (mc.level!=null && Float.isFinite(report.scale()) && Double.isFinite(report.point().lengthSqr()))
+            explosion(mc,report.sound(),report.point(),report.scale(),false);
+    }
+
+    @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || mc.player==null || mc.isPaused()) return;
+        long now=++clock;
+        var it=voices.values().iterator();
+        while (it.hasNext()) {
+            var audio=it.next();
+            // Local rotor packets have priority. Never start a second loop for the same drone.
+            if (now-audio.tracked<=1) continue;
+            long age=now-audio.sampled;
+            if (audio.goal==null || age>=TIMEOUT) {
+                audio.silence();
+                it.remove();
+                continue;
+            }
+            var next=audio.remote.lerp(audio.goal,1.0/Math.max(1,FlightNoise.INTERVAL-age));
+            float fade=Math.clamp((TIMEOUT-age)/(float)FlightNoise.INTERVAL,0,1);
+            audio.mix(next,audio.remoteRpm,(float)next.distanceTo(audio.remote),fade,false);
+            audio.remote=next;
+        }
+        while (!waves.isEmpty() && waves.peek().arrival<=now) hear(mc,waves.remove());
     }
 
     static float farMix(double range, int radius, float cover) {
@@ -127,15 +196,50 @@ public final class DroneAudio {
         return false;
     }
 
+    private record Wave(long arrival,Vec3 point,KvnMod.FlightSound sound,float gain,float pitch) {}
+    private static final PriorityQueue<Wave> waves=new PriorityQueue<>(Comparator.comparingLong(Wave::arrival));
+
+    private static boolean aircraft(KvnMod.FlightSound pair) {
+        return pair==KvnMod.HORNET_BLAST || pair==KvnMod.KVN_BLAST || pair==KvnMod.FPV_BLAST;
+    }
+
     static void explosion(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,float scale,boolean air) {
-        if (mc.player==null) return;
+        if (mc.player==null || mc.level==null) return;
+        var sound=air ? KvnMod.AIR_BLAST : pair;
         double range=ear(mc).distanceTo(p);
-        float variation=random.nextFloat()*.06f-.03f;
-        float pitch=Mth.clamp(1.19f-.19f*scale,.88f,1.12f);
-        float gain=Mth.clamp(.56f+.44f*scale,.55f,1.08f)/(1+(float)range/320);
-        playAt(mc,air ? KvnMod.AIR_BLAST : pair,p,SoundSource.BLOCKS,gain,pitch*(1+variation));
-        if (pair==KvnMod.HORNET_BLAST && range<KvnMod.HORNET_BREAK.radius())
-            playAt(mc,KvnMod.HORNET_BREAK,p,SoundSource.BLOCKS,.68f,1-variation*2);
+        if (range>=sound.radius()) return;
+        int wait=delay(range);
+        float pitch=Mth.clamp(1.19f-.19f*scale,.88f,1.12f)+random.nextFloat()*.06f-.03f;
+        var wave=new Wave(clock+wait,p,sound,Mth.clamp(.56f+.44f*scale,.55f,1.08f),pitch);
+        if (wait==0) hear(mc,wave);
+        else if (waves.size()<256) waves.add(wave);
+    }
+
+    // Re-evaluate the listener and nearby cover when the wave actually arrives.
+    private static void hear(Minecraft mc,Wave wave) {
+        var eye=ear(mc);
+        var p=wave.point;
+        var sound=wave.sound;
+        double distance=eye.distanceTo(p);
+        float gain=wave.gain*FlightMix.blastGain(distance,sound.radius());
+        if (gain<.003f) return;
+        boolean wall=blocked(mc,eye,p);
+        if (wall) gain*=.48f;
+        float t=Math.clamp(((float)distance-12)/80,0,1);
+        float far=wall ? .97f+.03f*t : t*t*(3-2*t);
+        long take=seed(sound);
+        blast(mc,p,sound.near().get(),gain*Mth.sqrt(1-far),wave.pitch,take);
+        blast(mc,p,sound.far().get(),gain*Mth.sqrt(far),wave.pitch,take);
+        if (aircraft(sound) && distance<KvnMod.HORNET_BREAK.radius())
+            playAt(mc,KvnMod.HORNET_BREAK,p,CHANNEL,.68f,1,0);
+    }
+
+    private static void blast(Minecraft mc,Vec3 p,SoundEvent sound,float gain,float pitch,long seed) {
+        if (gain<.003f) return;
+        p=spatial(mc,p);
+        // The custom rolloff already includes distance. Leave positional stereo enabled.
+        mc.getSoundManager().play(new SimpleSoundInstance(sound.getLocation(),CHANNEL,gain,pitch,
+                RandomSource.create(seed),false,0,SoundInstance.Attenuation.NONE,p.x,p.y,p.z,false));
     }
 
     // Each blast event contains three equally weighted entries. Vanilla draws
@@ -149,19 +253,23 @@ public final class DroneAudio {
     private static long seed(KvnMod.FlightSound pair) {
         if (pair!=KvnMod.AIR_BLAST && pair!=KvnMod.DROP_BLAST && pair!=KvnMod.HORNET_BLAST
                 && pair!=KvnMod.KVN_BLAST && pair!=KvnMod.FPV_BLAST) return random.nextLong();
+        if (aircraft(pair)) pair=KvnMod.HORNET_BLAST;
         long seed=takeSeed(random,takes.getOrDefault(pair,-1));
         takes.put(pair,RandomSource.create(seed).nextInt(3));
         return seed;
     }
 
     static void playAt(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,SoundSource source,float volume,float pitch) {
+        playAt(mc,pair,p,source,volume,pitch,delay(ear(mc).distanceTo(p)));
+    }
+
+    private static void playAt(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,SoundSource source,float volume,float pitch,int wait) {
         var eye=ear(mc);
         double range=eye.distanceTo(p);
         if (range>=pair.radius()) return;
         boolean wall=blocked(mc,eye,p);
         float blend=farMix(range,pair.radius(),wall?1:0);
         float gain=volume*(wall?.45f:1f);
-        int wait=delay(range);
         // Pick the same take from the two matching sound banks at crossfade distances.
         long seed=seed(pair);
         play(mc,p,source,pair.near().get(),gain*Mth.sqrt(1-blend),pitch,wait,seed);
@@ -177,15 +285,14 @@ public final class DroneAudio {
         else mc.getSoundManager().playDelayed(cue,wait);
     }
 
-    private void mix(Drone drone,float rpm) {
+    private void mix(Vec3 here,float rpm,float velocity,float signal,boolean justSpawned) {
+        ticks++;
         var mc=Minecraft.getInstance();
         var eye=ear(mc);
-        Vec3 here=drone.position().add(0,drone.getBbHeight()*.5,0);
         double direct=here.distanceTo(eye);
-        boolean audible=mc.player!=null && !drone.isSilent() && !drone.isRemoved()
-                && direct<motor.radius()+32
+        boolean audible=mc.player!=null && direct<kind.radius()+32
                 && mc.options.getSoundSourceVolume(SoundSource.MASTER)>0
-                && mc.options.getSoundSourceVolume(SoundSource.NEUTRAL)>0;
+                && mc.options.getSoundSourceVolume(CHANNEL)>0;
         if (!audible) {
             if (observed) silence();
             observed=false;
@@ -193,8 +300,7 @@ public final class DroneAudio {
             return;
         }
 
-        float velocity=(float)drone.getDeltaMovement().length();
-        if (!observed || here.distanceToSqr(positions[(cursor+15)&15])>100) {
+        if (!observed || here.distanceToSqr(positions[(cursor-1)&MASK])>100) {
             java.util.Arrays.fill(history,rpm);
             java.util.Arrays.fill(positions,here);
             java.util.Arrays.fill(velocities,velocity);
@@ -204,50 +310,59 @@ public final class DroneAudio {
         velocities[cursor]=velocity;
         // Interpolate delay so that crossing a 17-block boundary never repeats
         // or skips a full frame of travel. Apply the same delay to rotor load.
-        double lag=Math.min(14.99,direct*20/343);
-        int recent=(cursor-(int)lag)&15;
-        int older=(recent+15)&15;
+        double lag=Math.min(HISTORY-1.01,direct*20/343);
+        int recent=(cursor-(int)lag)&MASK;
+        int older=(recent-1)&MASK;
         float fraction=(float)(lag-(int)lag);
         source=positions[recent].lerp(positions[older],fraction);
         rpm=Mth.lerp(fraction,history[recent],history[older]);
         velocity=Mth.lerp(fraction,velocities[recent],velocities[older]);
-        cursor=(cursor+1)&15;
+        cursor=(cursor+1)&MASK;
         double range=source.distanceTo(eye);
+        if (kind==FlightNoise.Source.IGLA) {
+            mix.update(1,velocity,range,.32f);
+            float gain=.68f*mix.drive*FlightMix.gain(range,kind.radius())*signal;
+            near=layer(near,KvnMod.IGLA_MOTOR.get(),gain,mix.rate);
+            if (mix.pass) accent=replace(accent,KvnMod.IGLA_PASS.get(),.45f*gain,mix.rate);
+            observed=true;
+            return;
+        }
+        var motor=kind.motor();
         boolean rotating=rpm>(running ? 120 : 360);
         boolean changed=rotating!=running;
         running=rotating;
         float target=Mth.clamp(rpm/motor.maxRpm(),0,1);
         float response=motor==KvnMod.FPV_MOTOR ? .43f : motor==KvnMod.MAVIC_MOTOR ? .21f : .31f;
         mix.update(target,velocity,range,response);
-        if (!observed || (drone.tickCount+drone.getId())%6==0 || changed) {
+        if (!observed || (ticks+id)%6==0 || changed) {
             obstructed=range<motor.radius() && (running || mix.air>.01f) && blocked(mc,eye,source);
         }
         cover=Mth.lerp(observed?.21f:1f,cover,obstructed?1f:0f);
         float blend=farMix(range,motor.radius(),cover);
-        float gain=FlightMix.gain(range,motor.radius())*(1-.64f*cover);
-        if (changed && (observed || drone.tickCount<=2 || target<.28f)) {
+        float gain=FlightMix.gain(range,motor.radius())*(1-.64f*cover)*signal;
+        if (changed && (observed || justSpawned || target<.28f)) {
             var sample=running ? motor.start() : motor.stop();
-            transition=replace(transition,drone,(blend<.5f ? sample.near() : sample.far()).get(),
-                    (running ? .48f : .42f)*gain,mix.rate*tuning,this);
-            if (running) started=drone.tickCount;
+            transition=replace(transition,(blend<.5f ? sample.near() : sample.far()).get(),
+                    (running ? .48f : .42f)*gain,mix.rate*tuning);
+            if (running) started=ticks;
         }
         observed=true;
         var bands=motor.thrust();
         if (mix.pass && gain>.05f) {
-            accent=replace(accent,drone,motor.pass().get(),.26f*gain*mix.air,mix.rate,this);
-        } else if (bands!=null && mix.surge!=0 && running && drone.tickCount-started>8 && blend<.75f) {
-            accent=replace(accent,drone,(mix.surge>0 ? bands.up() : bands.cut()).get(),
-                    .32f*gain*(1-blend),mix.rate*tuning,this);
+            accent=replace(accent,motor.pass().get(),.26f*gain*mix.air,mix.rate);
+        } else if (bands!=null && mix.surge!=0 && running && ticks-started>8 && blend<.75f) {
+            accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),
+                    .32f*gain*(1-blend),mix.rate*tuning);
         }
         // Obstruction and distance affect the wash before the motor tone.
         float air=.29f*mix.air;
         float rush=.83f+.31f*mix.air;
-        wind=layer(drone,wind,motor.air().get(),air*gain*(1-.95f*blend),rush*mix.rate,this);
+        wind=layer(wind,motor.air().get(),air*gain*(1-.95f*blend),rush*mix.rate);
         if (!running && mix.drive<.026f) {
             stopMotor();
             return;
         }
-        float fade=started==0 ? 1 : Mth.clamp((drone.tickCount-started+1)/10f,0,1);
+        float fade=started==0 ? 1 : Mth.clamp((ticks-started+1)/10f,0,1);
         if (!running) fade*=Math.min(1,mix.drive*4);
         float volume=(motor==KvnMod.MAVIC_MOTOR ? .42f : .62f)*(.28f+.72f*mix.drive)*fade*gain;
         float pitch=motor==KvnMod.MAVIC_MOTOR ? .87f+.25f*mix.drive
@@ -255,31 +370,31 @@ public final class DroneAudio {
         float close=volume*Mth.sqrt(1-blend);
         float worldPitch=pitch*mix.rate*tuning;
         if (bands!=null) {
-            low=layer(drone,low,bands.low().get(),close*mix.low,worldPitch*1.05f,this);
-            high=layer(drone,high,bands.high().get(),close*mix.high,worldPitch*.96f,this);
+            low=layer(low,bands.low().get(),close*mix.low,worldPitch*1.05f);
+            high=layer(high,bands.high().get(),close*mix.high,worldPitch*.96f);
             close*=mix.mid;
         }
-        near=layer(drone,near,motor.flight().near().get(),close,worldPitch,this);
-        far=layer(drone,far,motor.flight().far().get(),volume*Mth.sqrt(blend),worldPitch,this);
+        near=layer(near,motor.flight().near().get(),close,worldPitch);
+        far=layer(far,motor.flight().far().get(),volume*Mth.sqrt(blend),worldPitch);
     }
 
-    private static Voice replace(Voice old,Entity entity,SoundEvent sound,float gain,float pitch,DroneAudio craft) {
+    private Voice replace(Voice old,SoundEvent sound,float gain,float pitch) {
         if (old!=null) old.finish();
         if (gain<.001f) return null;
-        var v=new Voice(entity,sound,false,craft);
+        var v=new Voice(sound,false);
         v.set(gain,pitch);
         Minecraft.getInstance().getSoundManager().play(v);
         return v;
     }
 
-    private static Voice layer(Entity entity,Voice voice,SoundEvent sound,float volume,float pitch,DroneAudio craft) {
+    private Voice layer(Voice voice,SoundEvent sound,float volume,float pitch) {
         if (volume<.0008f) {
             if (voice!=null) voice.finish();
             return null;
         }
         var manager=Minecraft.getInstance().getSoundManager();
-        if (voice==null || entity.tickCount%20==0 && !manager.isActive(voice)) {
-            voice=new Voice(entity,sound,true,craft);
+        if (voice==null || ticks%20==0 && !manager.isActive(voice)) {
+            voice=new Voice(sound,true);
             voice.set(volume,pitch);
             manager.play(voice);
         } else voice.set(volume,pitch);
@@ -295,6 +410,7 @@ public final class DroneAudio {
     }
 
     private void silence() {
+        observed=false;
         stopMotor();
         if (transition!=null) transition.finish();
         if (accent!=null) accent.finish();
@@ -302,40 +418,15 @@ public final class DroneAudio {
         transition=accent=wind=null;
     }
 
-    public static void missile(IglaMissile entity) {
-        var mc=Minecraft.getInstance();
-        if (mc.player==null || entity.isSilent() || entity.isRemoved()) {
-            var old=missiles.remove(entity);
-            if (old!=null) old.finish();
-            return;
-        }
-        double range=entity.position().distanceTo(ear(mc));
-        var src=missiles.computeIfAbsent(entity,k->new MissileVoice());
-        src.mix.update(1,(float)entity.getDeltaMovement().length(),range,.32f);
-        float gain=.68f*src.mix.drive*FlightMix.gain(range,128);
-        src.motor=layer(entity,src.motor,KvnMod.IGLA_MOTOR.get(),gain,src.mix.rate,null);
-        if (src.mix.pass)
-            src.pass=replace(src.pass,entity,KvnMod.IGLA_PASS.get(),.45f*gain,src.mix.rate,null);
-    }
-
-    private static final class MissileVoice {
-        final FlightMix mix=new FlightMix();
-        Voice motor,pass;
-        void finish() {
-            if (motor!=null) motor.finish();
-            if (pass!=null) pass.finish();
-        }
-    }
-
     @SubscribeEvent public static void leave(EntityLeaveLevelEvent event) {
-        if (!event.getLevel().isClientSide()) return;
-        if (event.getEntity() instanceof Drone drone) {
-            var audio=voices.remove(drone);
-            if (audio!=null) audio.silence();
-        } else if (event.getEntity() instanceof IglaMissile missile) {
-            var audio=missiles.remove(missile);
-            if (audio!=null) audio.finish();
-        }
+        var e=event.getEntity();
+        if (!e.level().isClientSide() || !(e instanceof Drone || e instanceof IglaMissile)) return;
+        var audio=voices.get(e.getId());
+        if (audio==null) return;
+        if (audio.goal!=null && clock-audio.sampled<TIMEOUT
+                && e.getRemovalReason()==Entity.RemovalReason.UNLOADED_TO_CHUNK) return;
+        voices.remove(e.getId());
+        audio.silence();
     }
 
     @SubscribeEvent public static void unload(LevelEvent.Unload event) {
@@ -348,21 +439,17 @@ public final class DroneAudio {
 
     private static void clear() {
         voices.values().forEach(DroneAudio::silence);
-        missiles.values().forEach(MissileVoice::finish);
         voices.clear();
-        missiles.clear();
+        waves.clear();
+        clock=0;
         takes.clear();
         IglaView.clearAudio();
     }
 
-    private static final class Voice extends AbstractTickableSoundInstance {
-        private final Entity entity;
-        private final DroneAudio craft;
+    private final class Voice extends AbstractTickableSoundInstance {
         private float targetGain,targetPitch;
-        Voice(Entity entity,SoundEvent sound,boolean repeat,DroneAudio craft) {
-            super(sound,SoundSource.NEUTRAL,SoundInstance.createUnseededRandom());
-            this.entity=entity;
-            this.craft=craft;
+        Voice(SoundEvent sound,boolean repeat) {
+            super(sound,CHANNEL,SoundInstance.createUnseededRandom());
             looping=repeat;
             // Distance is applied exactly once in FlightMix. Preserve 3D panning.
             attenuation=SoundInstance.Attenuation.NONE;
@@ -374,7 +461,7 @@ public final class DroneAudio {
             targetPitch=rate;
         }
         private void position() {
-            var p=spatial(Minecraft.getInstance(),craft==null ? entity.position() : craft.source);
+            var p=spatial(Minecraft.getInstance(),DroneAudio.this.source);
             x=p.x; y=p.y; z=p.z;
         }
         void finish() {
@@ -382,7 +469,6 @@ public final class DroneAudio {
             Minecraft.getInstance().getSoundManager().stop(this);
         }
         @Override public void tick() {
-            if (entity.isRemoved()) { stop(); return; }
             position();
             volume=Mth.lerp(.58f,volume,targetGain);
             pitch=Mth.lerp(.72f,pitch,targetPitch);

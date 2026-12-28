@@ -48,19 +48,19 @@ public final class KvnMod {
                     racing ? new Thrust(name,radius) : null,maxRpm,radius);
         }
     }
-    public static final Motor KVN_MOTOR = new Motor("kvn",11600,160,true);
-    public static final Motor FPV_MOTOR = new Motor("fpv",17300,128,true);
-    public static final Motor HORNET_MOTOR = new Motor("hornet",9700,192,false);
-    public static final Motor LANCET_MOTOR = new Motor("lancet",9400,192,false);
-    public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,192,false);
-    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,92,false);
+    public static final Motor KVN_MOTOR = new Motor("kvn",11600,768,true);
+    public static final Motor FPV_MOTOR = new Motor("fpv",17300,640,true);
+    public static final Motor HORNET_MOTOR = new Motor("hornet",9700,1024,false);
+    public static final Motor LANCET_MOTOR = new Motor("lancet",9400,1024,false);
+    public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,1024,false);
+    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,384,false);
     public static final FlightSound LOCATOR = new FlightSound("locator",48);
     public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);
-    public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",512);
-    public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",512);
-    public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",SkyBurst.VIEW_RANGE);
-    public static final FlightSound AIR_BLAST = new FlightSound("air_blast",SkyBurst.VIEW_RANGE);
-    public static final FlightSound DROP_BLAST = new FlightSound("drop_blast",512);
+    public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",3072);
+    public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",3072);
+    public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",3072);
+    public static final FlightSound AIR_BLAST = new FlightSound("air_blast",2048);
+    public static final FlightSound DROP_BLAST = new FlightSound("drop_blast",2048);
     public static final FlightSound HORNET_BREAK = new FlightSound("hornet_break",52);
     public static final FlightSound HORNET_PASS = new FlightSound("hornet_pass",16);
     public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);
@@ -68,7 +68,8 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
     public static final Supplier<SoundEvent> IGLA_LOCKED = sound("igla_locked");
     public static final Supplier<SoundEvent> IGLA_FIRE = sound("igla_fire");
-    public static final Supplier<SoundEvent> IGLA_MOTOR = rangedSound("igla_motor",128);
+    public static final int IGLA_MOTOR_RANGE = 768;
+    public static final Supplier<SoundEvent> IGLA_MOTOR = rangedSound("igla_motor",IGLA_MOTOR_RANGE);
     public static final Supplier<SoundEvent> IGLA_PASS = rangedSound("igla_pass",40);
     public static final Supplier<SoundEvent> IGLA_COVER = sound("igla_cover");
     public static final Supplier<SoundEvent> IGLA_INSERT = sound("igla_insert");

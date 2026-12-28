@@ -62,11 +62,11 @@ public final class HornetDebris {
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
         Vec3 p=burst.center();
-        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1,!DroneAudio.surface(mc,p,.95));
+        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1,false);
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;
-        SkyParticles.aircraftBlast(p,burst.id(),1.62f,null);
+        SkyParticles.aircraftBlast(p,burst.id(),SkyParticles.AIRFRAME_BLAST_SCALE,null);
         if (distance>128) return;
         // All viewers of a breakup use the same shuffle, without sending per-piece data.
         long seed=burst.id()*0x9e3779b97f4a7c15L ^ BlockPos.containing(p).asLong();

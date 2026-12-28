@@ -39,6 +39,22 @@ public final class FlightControl {
     static final Type<GrenadeBurst> GRENADE_BURST = payload("grenade_burst");
     static final Type<HornetBurst> HORNET_BURST = payload("hornet_burst");
     static final Type<GroundBurst> GROUND_BURST = payload("ground_burst");
+    static final Type<FlightNoise.Engine> ENGINE = payload("flight_noise");
+    static final Type<FlightNoise.Report> REPORT = payload("distant_blast");
+    private static final Type<IglaFlash> IGLA_FLASH = payload("igla_flash");
+
+    // A destroyed wing already sent its own breakup and sound. Add only the missile particles.
+    private record IglaFlash(Vec3 point) implements CustomPacketPayload {
+        @Override public Type<IglaFlash> type() { return IGLA_FLASH; }
+    }
+
+    static void iglaFlash(ServerLevel level,Vec3 point) {
+        var flash=new IglaFlash(point);
+        for (var player:level.players())
+            if ((player.distanceToSqr(point)<=96*96 || DroneView.sees(player,point))
+                    && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection,IGLA_FLASH.id()))
+                PacketDistributor.sendToPlayer(player,flash);
+    }
 
     private static <T extends CustomPacketPayload> Type<T> payload(String name) {
         return new Type<>(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name));
@@ -255,14 +271,23 @@ public final class FlightControl {
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
-        int radius=switch (burst.origin()) {
-            case GRENADE -> 96;
-            case KVN -> KvnMod.KVN_BLAST.radius();
-            case FPV -> KvnMod.FPV_BLAST.radius();
-        };
+        int radius=burst.origin()==GrenadeBurst.Origin.GRENADE ? 96 : 512;
+        FlightNoise.Report audio=null;
         for (var player : level.players()) {
             if (player.distanceToSqr(pos) <= radius * radius || DroneView.sees(player, pos)) {
                 PacketDistributor.sendToPlayer(player, burst);
+            } else {
+                if (audio==null) {
+                    var type=switch (burst.origin()) {
+                        case KVN -> FlightNoise.Blast.KVN;
+                        case FPV -> FlightNoise.Blast.SWIFT;
+                        case GRENADE -> level.noCollision(new net.minecraft.world.phys.AABB(pos,pos).inflate(.45))
+                                ? FlightNoise.Blast.AIR : FlightNoise.Blast.DROP;
+                    };
+                    float scale=burst.impact()==null ? burst.kind().particleSize()/Grenade.Kind.OFSP_25.particleSize() : 1;
+                    audio=new FlightNoise.Report(pos,type,scale);
+                }
+                audio.send(player);
             }
         }
     }
@@ -374,6 +399,13 @@ public final class FlightControl {
 
     static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("28");
+        registrar.optional().playToClient(IGLA_FLASH,StreamCodec.of(
+                (buf,flash)->buf.writeVec3(flash.point()),buf->new IglaFlash(buf.readVec3())),
+                (flash,ctx)->dev.kvn.client.GrenadeParticles.iglaFlash(flash.point()));
+        registrar.optional().playToClient(ENGINE,StreamCodec.ofMember(FlightNoise.Engine::write,FlightNoise.Engine::read),
+                (sample,ctx)->dev.kvn.client.DroneAudio.receive(sample));
+        registrar.optional().playToClient(REPORT,StreamCodec.ofMember(FlightNoise.Report::write,FlightNoise.Report::read),
+                (report,ctx)->dev.kvn.client.DroneAudio.receive(report));
         registrar.optional().playToClient(GROUND_BURST,StreamCodec.ofMember(GroundBurst::write,GroundBurst::read),
                 (burst,ctx)->dev.kvn.client.SkyParticles.ground(burst));
         registrar.optional().playToServer(DistantView.TYPE, StreamCodec.of(

@@ -89,15 +89,22 @@ public final class NativeClientTest {
             }
         }
         assert passes==3;
-        for (int radius:new int[]{92,128,160,192}) {
+        assert DroneAudio.delay(1024)==60 && DroneAudio.delay(2048)==119;
+        assert FlightMix.gain(500,768)>.09f && FlightMix.gain(850,1024)>.05f;
+        assert FlightMix.blastGain(1024,3072)>.25f && FlightMix.blastGain(2048,3072)>.13f;
+        for (int radius:new int[]{384,640,768,1024,2048,3072}) {
             float last=FlightMix.gain(0,radius);
+            float blast=FlightMix.blastGain(0,radius);
             assert last==1;
             for (int i=1;i<=radius*10;i++) {
                 float gain=FlightMix.gain(i*.1,radius);
                 assert gain>=0 && gain<=last && last-gain<.01f;
                 last=gain;
+                float next=FlightMix.blastGain(i*.1,radius);
+                assert next>=0 && next<=blast && blast-next<.01f;
+                blast=next;
             }
-            assert last==0 && FlightMix.gain(radius+1,radius)==0;
+            assert last==0 && blast==0 && FlightMix.gain(radius+1,radius)==0;
         }
         for (int i=0;i<50;i++) {
             pilot.update(0,1.1f,6,.33f);

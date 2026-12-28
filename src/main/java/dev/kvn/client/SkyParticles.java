@@ -510,6 +510,8 @@ public final class SkyParticles {
 
     // Hornet and Mavic supply ground dust in a separate pre-crater packet.
     // KVN and Swift already carry the contact normal and material here.
+    static final float AIRFRAME_BLAST_SCALE=1.62f;
+
     static void aircraftBlast(Vec3 point,long seed,float scale,SkyBurst impact) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || blastTextures==null) return;
