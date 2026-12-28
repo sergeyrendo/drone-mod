@@ -69,7 +69,9 @@ public final class FireAtlas {
         double grain=noise(x*19+z*7+89,a*15,27)+noise(z*21-x*5+44,a*10,18);
         x+=(0.04+0.10*y)*n;
         z+=(0.04+0.10*y)*m;
-        double heat=1.16-3.6*y-4.6*(x*x+z*z);
+        // A connected bed of hot gas feeds the narrower, flickering tips.
+        double radial=x*x+z*z;
+        double heat=1.32-2.28*y-4.15*radial;
         for (int j=0;j<8;j++) {
             double angle=j*TAU/7;
             double r=j==7 ? 0 : 0.26+0.04*Math.sin(angle*2);
@@ -77,10 +79,12 @@ public final class FireAtlas {
             double dx=x-r*Math.cos(angle)-0.08*y*Math.sin(angle+TAU*t-7*y);
             double dz=z-r*Math.sin(angle)-0.08*y*Math.cos(angle+TAU*t-6*y);
             double reach=y/h;
-            double width=0.188-0.092*Math.min(1,reach);
+            double width=0.227-0.132*Math.min(1,reach);
             heat=Math.max(heat,1.03-reach-(dx*dx+dz*dz)*0.64/(width*width));
         }
-        return heat+0.15*(n+m)+0.16*grain-Math.max(0,y-0.87)*6;
+        double turbulence=Math.min(1,.32+1.6*y);
+        return heat+turbulence*(0.14*(n+m)+0.14*grain)-Math.max(0,y-0.87)*6
+                -Math.max(0,Math.max(Math.abs(x),Math.abs(z))-.43)*6;
     }
 
     private static void volume(String root) throws Exception {

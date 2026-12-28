@@ -90,6 +90,10 @@ public class Drone extends Entity {
         return pilot == player;
     }
 
+    Player operator() {
+        return owner==null ? null : level().getPlayerByUUID(owner);
+    }
+
     // Chuyka receives Swift's video while the X4 is installed, even before takeoff.
     public boolean analogVideo() {
         return this instanceof Swift && isAlive() && !netted() && signal();

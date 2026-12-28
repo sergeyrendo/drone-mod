@@ -40,7 +40,9 @@ import static org.lwjgl.opengl.GL30.*;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class FireHeat {
     private record Flash(Vec3 position,long start,float energy,float radius,int life) {}
+    private record Wave(Vec3 origin,float radius,float gain) {}
     private static final List<Flash> flashes=new ArrayList<>();
+    private static final List<Flash> impacts=new ArrayList<>();
     private static ShaderInstance shader, fireLight;
     private static TextureTarget copy;
     private static List<Light> visible=List.of();
@@ -60,11 +62,28 @@ public final class FireHeat {
     @SubscribeEvent public static void clear(LevelEvent.Unload e) {
         if (!e.getLevel().isClientSide()) return;
         flashes.clear();
+        impacts.clear();
         visible=List.of();
         if (copy!=null) {
             copy.destroyBuffers();
             copy=null;
         }
+    }
+
+    static void impact(Vec3 pos,float scale) {
+        impact(pos,scale,26);
+    }
+
+    static void impact(Vec3 pos,float scale,int life) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null) return;
+        long now=mc.level.getGameTime();
+        for (var f:impacts)
+            if (f.start==now && f.position.distanceToSqr(pos)<2.25 && f.energy>=scale) return;
+        if (impacts.size()>=12) impacts.removeFirst();
+        impacts.add(new Flash(pos,now,scale,0,life));
+        float strength=mc.options.screenEffectScale().get().floatValue();
+        flash(pos,(6+24*strength)*scale,Math.min(20,15*scale),Math.round(life*.85f));
     }
 
     public static void flash(Vec3 pos,float energy,float radius,int life) {
@@ -92,8 +111,8 @@ public final class FireHeat {
             float phase=(float)((l.pos().x*2.1+l.pos().z*1.7)%6.283185);
             float a=Mth.sin(time*.47f+phase), b=Mth.sin(time*.79f-phase);
             var pos=l.pos().add(.064*a,.085*b,.055*Mth.cos(time*.36f+phase));
-            float power=Math.min(4.5f,l.energy()*(1.33f+.075f*a+.048f*b))*fade;
-            result.add(new Light(pos,power,Math.min(20,l.radius()*1.12f)));
+            float power=Math.min(6,l.energy()*(1.7f+.105f*a+.057f*b))*fade;
+            result.add(new Light(pos,power,Math.min(20,l.radius()*1.35f)));
         }
         if (!flashes.isEmpty()) {
             flashes.removeIf(f->now-f.start>=f.life || now<f.start);
@@ -182,8 +201,73 @@ public final class FireHeat {
         if (mc.level==null) return;
         visible=lights;
         litTick=mc.level.getGameTime();
+        apply(event,lights,null,0,null,null);
+    }
+
+    // Resolve the brief atmospheric glow after smoke, even when the scene has
+    // no burning blocks. Use only the strongest visible source per frame.
+    @SubscribeEvent public static void glow(RenderLevelStageEvent event) {
+        if (impacts.isEmpty() || event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || mc.player==null || shader==null) return;
+        long now=mc.level.getGameTime();
+        impacts.removeIf(f->now<f.start || now-f.start>=f.life);
+        var camera=event.getCamera();
+        Vec3 eye=camera.getPosition();
+        float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        float best=0;
+        Vec3 centre=null;
+        Wave first=null,second=null;
+        for (var f:impacts) {
+            float age=now-f.start+partial;
+            Vec3 point=f.position.add(0,Math.min(age,18)*.048,0);
+            Vec3 delta=point.subtract(eye);
+            double distance=delta.length();
+            if (distance>240 || delta.dot(new Vec3(camera.getLookVector()))<0) continue;
+            float pulse=FireDetail.impactFade(age,f.life);
+            float strength=(float)(pulse*f.energy/(1+distance*distance/3600));
+            float gain=FireDetail.waveGain(age,f.energy)*FireDetail.fade(distance*distance,100);
+            if (strength<=best && (gain<=0 || second!=null && gain<=second.gain)) continue;
+            if (mc.level.clip(new ClipContext(eye,f.position,ClipContext.Block.VISUAL,
+                    ClipContext.Fluid.NONE,mc.player)).getType()!=HitResult.Type.MISS) continue;
+            if (gain>0) {
+                var wave=new Wave(f.position.subtract(eye),FireDetail.waveRadius(age,f.energy),gain);
+                if (first==null || gain>first.gain) { second=first; first=wave; }
+                else if (second==null || gain>second.gain) second=wave;
+            }
+            if (strength>best) {
+                best=strength;
+                centre=delta;
+            }
+        }
+        if (best>.004f || first!=null) apply(event,List.of(),centre,best,first,second);
+    }
+
+    static TextureTarget scratch() {
+        var target=Minecraft.getInstance().getMainRenderTarget();
+        int w=target.width,h=target.height;
+        if (copy==null || copy.isStencilEnabled()!=target.isStencilEnabled()) {
+            if (copy!=null) copy.destroyBuffers();
+            copy=new TextureTarget(w,h,true,Minecraft.ON_OSX);
+            if (target.isStencilEnabled()) copy.enableStencil();
+            copy.setFilterMode(GL_LINEAR);
+        } else if (copy.width!=w || copy.height!=h) {
+            copy.resize(w,h,Minecraft.ON_OSX);
+            copy.setFilterMode(GL_LINEAR);
+        }
+        return copy;
+    }
+
+    private static void waveUniform(String name,Wave wave) {
+        var uniform=shader.safeGetUniform(name);
+        if (wave==null) uniform.set(0f,0f,0f,0f);
+        else uniform.set((float)wave.origin.x,(float)wave.origin.y,(float)wave.origin.z,wave.radius);
+    }
+
+    private static void apply(RenderLevelStageEvent event,List<Light> lights,Vec3 burst,float energy,Wave first,Wave second) {
+        var mc=Minecraft.getInstance();
         float gain=mc.options.screenEffectScale().get().floatValue();
-        if (shader==null || mc.player==null || lights.isEmpty() || gain<=0 ||
+        if (shader==null || mc.player==null || (lights.isEmpty() && burst==null) || gain<=0 ||
                 event.getCamera().getFluidInCamera()!=FogType.NONE || mc.options.particles().get()==ParticleStatus.MINIMAL) return;
         Vec3 eye=event.getCamera().getPosition();
         float warmth=0;
@@ -199,19 +283,16 @@ public final class FireHeat {
             shader.safeGetUniform("Source"+count).set((float)delta.x,(float)delta.y,(float)delta.z,power);
             if (++count==4) break;
         }
-        if (count==0) return;
+        if (count==0 && burst==null) return;
+        waveUniform("Wave0",first);
+        waveUniform("Wave1",second);
+        shader.safeGetUniform("WaveGain").set(first==null ? 0f : first.gain,second==null ? 0f : second.gain);
+        if (burst==null) shader.safeGetUniform("Burst").set(0f,0f,0f,0f);
+        else shader.safeGetUniform("Burst").set((float)burst.x,(float)burst.y,(float)burst.z,energy);
         while (count<4) shader.safeGetUniform("Source"+count++).set(0f,0f,0f,0f);
         var target=mc.getMainRenderTarget();
         int w=target.width,h=target.height;
-        if (copy==null || copy.isStencilEnabled()!=target.isStencilEnabled()) {
-            if (copy!=null) copy.destroyBuffers();
-            copy=new TextureTarget(w,h,true,Minecraft.ON_OSX);
-            if (target.isStencilEnabled()) copy.enableStencil();
-            copy.setFilterMode(GL_LINEAR);
-        } else if (copy.width!=w || copy.height!=h) {
-            copy.resize(w,h,Minecraft.ON_OSX);
-            copy.setFilterMode(GL_LINEAR);
-        }
+        scratch();
         var oldShader=RenderSystem.getShader();
         int old0=RenderSystem.getShaderTexture(0),old1=RenderSystem.getShaderTexture(1);
         try {

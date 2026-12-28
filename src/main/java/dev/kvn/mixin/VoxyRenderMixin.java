@@ -1,7 +1,7 @@
 package dev.kvn.mixin;
 
 import dev.kvn.client.VoxyView;
-import net.minecraft.client.Minecraft;
+import dev.kvn.client.Display;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -14,6 +14,6 @@ import com.llamalad7.mixinextras.sugar.Local;
 abstract class VoxyRenderMixin {
     @Inject(method="renderEntity",at=@At("HEAD"),cancellable=true)
     private void kvn$skipDuplicate(CallbackInfo ci,@Local(argsOnly=true) Entity entity) {
-        if (VoxyView.separate(entity,Minecraft.getInstance().gameRenderer.getMainCamera().getPosition())) ci.cancel();
+        if (VoxyView.separate(entity,Display.renderCamera().getPosition())) ci.cancel();
     }
 }

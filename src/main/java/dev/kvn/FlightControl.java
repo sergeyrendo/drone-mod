@@ -52,8 +52,14 @@ public final class FlightControl {
         var flash=new IglaFlash(point);
         for (var player:level.players())
             if ((player.distanceToSqr(point)<=96*96 || DroneView.sees(player,point))
-                    && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection,IGLA_FLASH.id()))
+                    && supports(player,IGLA_FLASH))
                 PacketDistributor.sendToPlayer(player,flash);
+    }
+
+    static boolean supports(ServerPlayer player,Type<?> type) {
+        // A local server-side player can have a listener without a Netty channel.
+        return player.connection!=null && player.connection.getConnection().isConnected()
+                && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(player.connection,type.id());
     }
 
     private static <T extends CustomPacketPayload> Type<T> payload(String name) {

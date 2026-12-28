@@ -40,7 +40,7 @@ final class PantsirSmoke extends TextureSheetParticle {
         zd=dz;
         gravity=-0.045f;
         friction=0.92f;
-        hasPhysics=false;
+        hasPhysics=true;
         lifetime=30;
         roll=random.nextFloat()*Mth.TWO_PI;
         spin=(random.nextFloat()-0.5f)*0.12f;
@@ -101,6 +101,11 @@ final class PantsirSmoke extends TextureSheetParticle {
         if (trail!=null && VoxyView.active() && d2>128*128)
             size=Math.max(size,1.3f*SkyEffectView.pixelSize(Mth.sqrt(d2)));
         int half=d2<900 && age<90 ? 2 : d2<8100 && (trail!=null || age<240) ? 1 : 0;
+        if (GasSpace.clipper(level,eye,dx,dy,dz,size*1.45f)!=null) {
+            int tint=(int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
+            SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,half,opacity,tint,getLightColor(partial));
+            return;
+        }
         var look=camera.getLookVector();
         for (int layer=half;layer>=-half;layer--) {
             float depth=layer/(half+0.65f);

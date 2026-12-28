@@ -19,27 +19,30 @@ import net.minecraft.world.phys.Vec3;
 import ru.player.firesystem.api.client.FireClientHooks;
 import ru.player.firesystem.client.particle.AttachedFlameParticle;
 
-/** One persistent volume per burning face. Sample the same temperature field
- * along its most visible axis. Distant fires use the compact silhouette. */
+/** AFS controls each source and its lifetime. Nearby sources share a single
+ * continuous field. Keep the pre-integrated atlas for distant and thermal views. */
 public final class FireFront extends TextureSheetParticle {
     private static final ResourceLocation FRONT = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/front");
     private static final ResourceLocation VOLUME = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/volume");
     private static final Long2ObjectOpenHashMap<FireFront> LIVE = new Long2ObjectOpenHashMap<>(256);
+    final Vec3 base;
+    boolean integrated;
     private static TextureAtlasSprite atlas, volume;
     private final long id;
     private final int phase;
     private final float scale;
     private final AABB bounds;
-    private Vec3 direction, wind;
-    private float size, intensity, breadth;
+    Vec3 direction, wind;
+    float size, intensity, breadth;
     private int layers;
     private final float[] axes=new float[9];
-    private boolean wallX,wallZ;
+    boolean wallX,wallZ;
     private int stale;
 
     static void stitch(TextureAtlas sheet) {
         if (!TextureAtlas.LOCATION_PARTICLES.equals(sheet.location())) return;
         LIVE.clear();
+        FireVolume.reset();
         var sprite=sheet.getSprite(FRONT);
         atlas=FRONT.equals(sprite.contents().name()) ? sprite : null;
         var voxels=sheet.getSprite(VOLUME);
@@ -49,6 +52,7 @@ public final class FireFront extends TextureSheetParticle {
     static void clear() {
         for (FireFront flame : LIVE.values()) flame.remove();
         LIVE.clear();
+        FireVolume.reset();
     }
 
     public static void attach(int key, Vec3 base, Vec3 footprint, Vec3 axis, Vec3 bend,
@@ -83,6 +87,7 @@ public final class FireFront extends TextureSheetParticle {
     private FireFront(ClientLevel level,long id,Vec3 base) {
         super(level,base.x,base.y,base.z);
         this.id=id;
+        this.base=base;
         phase=Long.hashCode(id) & 255;
         scale=0.91f+((phase>>3)&15)*0.012f;
         hasPhysics=false;
@@ -96,7 +101,18 @@ public final class FireFront extends TextureSheetParticle {
         if (++stale>5) {
             remove();
             LIVE.remove(id,this);
+        } else if (stale<=2 && (age+phase)%7==0) {
+            SmokeVent.feed(level,base.add(direction.scale(.12)),intensity,false);
         }
+    }
+
+    public static void connect(Vec3 eye) {
+        FireVolume.collect(LIVE.values(),eye);
+    }
+
+    float opacity(float partial) {
+        float fade=Math.min(1,(age+partial)*.28f)*Math.min(1,(6-stale-partial)*.25f);
+        return Math.max(0,fade*Math.min(1,intensity*2.6f));
     }
 
     @Override public AABB getRenderBoundingBox(float partial) { return bounds; }
@@ -105,16 +121,17 @@ public final class FireFront extends TextureSheetParticle {
 
     @Override public void render(VertexConsumer out, Camera camera, float partial) {
         FireClientHooks hooks=FireClientHooks.get();
-        if (!hooks.drawFlame(this)) return;
+        if (integrated || !hooks.drawFlame(this)) return;
         float time=age+partial;
-        float fade=Math.min(1,time*0.28f)*Math.min(1,(6-stale-partial)*0.25f);
-        float opacity=fade*Math.min(1,intensity*2.6f);
+        float opacity=opacity(partial);
         if (opacity<=0.015f) return;
         Vec3 eye=camera.getPosition();
         float px=(float)(x-eye.x), py=(float)(y-eye.y), pz=(float)(z-eye.z);
         float wave=time*(0.24f+0.013f*(phase&7))+phase;
         float h=size*scale*(1+0.055f*Mth.sin(wave)+0.03f*Mth.sin(wave*2.3f));
-        float w=breadth*Math.min(1.56f,0.55f+0.46f*h)*(0.7f+0.3f*intensity);
+        float w=breadth*Math.min(1.78f,1.12f+0.38f*h)*(.91f+.09f*intensity);
+        float flicker=Mth.sin(((level.getGameTime()%24000)+partial)*.23f+(float)(x*1.17+z*.85));
+        h*=1+.09f*flicker;
         float dx=(float)(direction.x+wind.x*0.57)+0.073f*Mth.sin(wave*0.72f);
         float dy=(float)direction.y;
         float dz=(float)(direction.z+wind.z*0.57)+0.061f*Mth.cos(wave*0.81f);
@@ -122,11 +139,11 @@ public final class FireFront extends TextureSheetParticle {
         boolean thermal=hooks.thermalFlame();
         if (thermal) hooks.thermalColour(this,intensity);
         float red=thermal ? rCol : 1;
-        float green=thermal ? gCol : 0.59f+0.41f*intensity;
-        float blue=thermal ? bCol : 0.33f+0.67f*intensity;
+        float green=thermal ? gCol : 0.68f+0.32f*intensity;
+        float blue=thermal ? bCol : 0.31f+0.55f*intensity;
         float animation=time*(0.78f+0.032f*(phase&7))+phase;
         if (volume!=null && layers>=2) {
-            float wx=wallX ? w*0.64f : w, wz=wallZ ? w*0.64f : w;
+            float wx=wallX ? w*0.55f : w, wz=wallZ ? w*0.55f : w;
             float vx=dx*h, vy=dy*h, vz=dz*h;
             if (wallX) px+=Math.signum((float)direction.x)*wx*0.20f;
             if (wallZ) pz+=Math.signum((float)direction.z)*wz*0.20f;

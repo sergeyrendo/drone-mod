@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FlightClientBenchmark {
     private static final boolean ENABLED = Boolean.getBoolean("kvn.flight.benchmark");
+    private static final boolean VOXY_FPV = Boolean.getBoolean("kvn.flight.voxyFpv");
     private static final int[] SIZES = {0, 1, 10, 25, 50, 100, 200, 1};
     private static final AtomicLong FRAMES = new AtomicLong();
     private static final ArrayList<Mavic> FLEET = new ArrayList<>();
@@ -65,6 +66,12 @@ public final class FlightClientBenchmark {
             KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(org.lwjgl.glfw.GLFW.GLFW_KEY_F7));
         }
         if (capture != null) {
+            if (VOXY_FPV && (capture.equals("fpv-130.png") || capture.equals("fpv-230.png"))) {
+                Drone craft=FlightControl.find(mc.level,mc.player.getMainHandItem());
+                if (craft==null || !dev.kvn.client.VoxyView.active() || mc.player.distanceTo(craft)<=32)
+                    throw new AssertionError("Expected a live Voxy FPV feed beyond 32 blocks at "+capture);
+                System.out.println("DISTANT_FPV "+capture+" "+mc.player.distanceTo(craft));
+            }
             net.minecraft.client.Screenshot.grab(mc.gameDirectory, capture, mc.getMainRenderTarget(),
                     message -> com.mojang.logging.LogUtils.getLogger().info("KVN benchmark {}", message.getString()));
             capture = null;
@@ -279,6 +286,9 @@ public final class FlightClientBenchmark {
             pilot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, goggles);
             pilot.setItemInHand(InteractionHand.MAIN_HAND, radio);
             FlightControl.activate(pilot, radio, fpv);
+        }
+        if (VOXY_FPV && (ticks==83 || ticks==206)) {
+            fpv.setPos(x+.5,fpv instanceof Swift ? 169 : 154,z+68.);
         }
         if (ticks == 105) {
             fpv.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf().rotateX(.35f).rotateZ(.27f));

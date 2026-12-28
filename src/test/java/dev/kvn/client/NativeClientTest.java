@@ -154,6 +154,23 @@ public final class NativeClientTest {
         }
         assert FireDetail.fade(0, 0) == 0;
         assert FireDetail.flashFade(0,8)==1 && FireDetail.flashFade(1,8)==1;
+        assert FireDetail.impactFade(0,26)==1 && FireDetail.impactFade(26,26)==0;
+        assert FireDetail.impactFade(4,26)>.2f && FireDetail.impactFade(12,26)<.1f;
+        for (float s:new float[]{.38f,.43f,SkyParticles.MISSILE_SCALE,SkyParticles.AIRFRAME_BLAST_SCALE}) {
+            assert FireDetail.waveRadius(0,s)==0 && FireDetail.waveGain(0,s)==0;
+            float speed=Float.MAX_VALUE;
+            for (int n=1;n<=4*FireDetail.waveTicks(s);n++) {
+                float t=n*.25f;
+                float step=FireDetail.waveRadius(t,s)-FireDetail.waveRadius(t-.25f,s);
+                assert step>0 && step<speed;
+                speed=step;
+                float gain=FireDetail.waveGain(t,s);
+                assert gain>=0 && gain<=1;
+                if (t>2) assert gain<=FireDetail.waveGain(t-.25f,s);
+            }
+            assert FireDetail.waveGain(FireDetail.waveTicks(s),s)==0;
+        }
+        for (int i=1;i<=104;i++) assert FireDetail.impactFade(i*.25f,26)<=FireDetail.impactFade((i-1)*.25f,26);
         assert FireDetail.flashFade(-1,8)==0 && FireDetail.flashFade(4,8)>.25f;
         assert FireDetail.flashFade(8,8)==0 && FireDetail.flashFade(9,8)==0;
         for (int i=1;i<=32;i++) assert FireDetail.flashFade(i*.25f,8)<=FireDetail.flashFade((i-1)*.25f,8);

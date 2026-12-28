@@ -1,0 +1,254 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.*;
+import dev.kvn.KvnMod;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import org.joml.Matrix4f;
+import ru.player.firesystem.api.client.FireClientHooks;
+
+import java.io.IOException;
+import java.util.*;
+
+/** Build an Eulerian fuel field once per tick. Each connected component gets a
+ * compact stack of XZ slices in the same texture. Only the fragment shader
+ * determines the silhouette, so a camera turn never reveals cards or seams. */
+@EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
+public final class FireVolume {
+    private static final int SIDE=512, GRID=5;
+    private static final List<FireVolume> fields=new ArrayList<>();
+    private static ShaderInstance shader;
+    private static DynamicTexture fuel,noise;
+    private static boolean dirty;
+    private final List<FireFront> sources=new ArrayList<>();
+    private AABB bounds;
+    private int width,height,depth,columns,row;
+
+    @SubscribeEvent public static void register(RegisterShadersEvent e) throws IOException {
+        e.registerShader(new ShaderInstance(e.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"flame"),DefaultVertexFormat.POSITION_TEX),s->shader=s);
+    }
+
+    static void reset() {
+        fields.clear();
+        dirty=false;
+    }
+
+    @SubscribeEvent public static void unload(LevelEvent.Unload e) {
+        if (!e.getLevel().isClientSide()) return;
+        reset();
+        if (fuel!=null) { fuel.close(); fuel=null; }
+        if (noise!=null) { noise.close(); noise=null; }
+    }
+
+    static void collect(Collection<FireFront> live,Vec3 eye) {
+        reset();
+        if (live.isEmpty()) return;
+        var hooks=FireClientHooks.get();
+        var pending=new ArrayList<FireFront>();
+        for (var f:live) {
+            f.integrated=false;
+            if (shader!=null && f.isAlive() && eye.distanceToSqr(f.base)<36*36
+                    && !hooks.thermalFlame() && hooks.drawFlame(f)) pending.add(f);
+        }
+        // Prefer entire near fires if a very large forest fire exhausts the atlas.
+        pending.sort(Comparator.comparingDouble(f->-eye.distanceToSqr(f.base)));
+        int nextRow=0;
+        while (!pending.isEmpty() && fields.size()<16) {
+            var volume=new FireVolume();
+            volume.sources.add(pending.removeLast());
+            for (int i=0;i<volume.sources.size();i++) {
+                var a=volume.sources.get(i);
+                for (int j=pending.size()-1;j>=0;j--) {
+                    if (a.base.distanceToSqr(pending.get(j).base)<=2.26)
+                        volume.sources.add(pending.remove(j));
+                }
+            }
+            int end=volume.layout(nextRow);
+            if (end>SIDE) continue;
+            nextRow=end;
+            fields.add(volume);
+            for (var f:volume.sources) f.integrated=true;
+        }
+        fields.sort(Comparator.comparingDouble(v->-v.bounds.getCenter().distanceToSqr(eye)));
+        dirty=true;
+    }
+
+    private static Vec3 start(FireFront f) {
+        return f.wallX || f.wallZ ? f.base.add(0,-.30,0) : f.base;
+    }
+
+    private static Vec3 rise(FireFront f) {
+        double height=Math.clamp(f.size*1.34+.28, .45,3.7);
+        return f.direction.add(f.wind.scale(.48)).normalize().scale(height);
+    }
+
+    private int layout(int first) {
+        row=first;
+        for (var f:sources) {
+            var a=start(f);
+            var b=a.add(rise(f));
+            var box=new AABB(a,b).inflate(1.55,.42,1.55).expandTowards(0,2.0,0);
+            bounds=bounds==null ? box : bounds.minmax(box);
+        }
+        // Anchor the lattice to the world as neighbours appear or burn out.
+        double x=Math.floor(bounds.minX*GRID)/GRID, y=Math.floor(bounds.minY*GRID)/GRID;
+        double z=Math.floor(bounds.minZ*GRID)/GRID;
+        width=Mth.ceil((bounds.maxX-x)*GRID)+1;
+        height=Mth.ceil((bounds.maxY-y)*GRID)+1;
+        depth=Mth.ceil((bounds.maxZ-z)*GRID)+1;
+        columns=SIDE/width;
+        bounds=new AABB(x,y,z,x+(width-1.)/GRID,y+(height-1.)/GRID,z+(depth-1.)/GRID);
+        return columns==0 ? SIDE+1 : row+depth*((height+columns-1)/columns);
+    }
+
+    // Contributions overlap before shading. A pair of neighbouring sources
+    // sustains almost the same heat halfway between them as at either centre.
+    private void fill(NativeImage image) {
+        int rows=depth*((height+columns-1)/columns);
+        image.fillRect(0,row,SIDE,rows,0);
+        for (var f:sources) {
+            var source=start(f);
+            var limits=GasSpace.limits(Minecraft.getInstance().level,source.add(f.direction.scale(.025)));
+            var base=source.subtract(bounds.minX,bounds.minY,bounds.minZ);
+            Vec3 axis=rise(f);
+            double length=axis.length();
+            if (length<.01) continue;
+            var up=axis.scale(1/length);
+            double radius=Math.clamp(f.breadth*.99,.86,1.23);
+            double opacity=f.opacity(.5f);
+            double heat=.82+.18*f.intensity;
+            int y0=Math.max(0,Mth.floor((base.y+Math.min(axis.y,0)-1)*GRID));
+            int y1=Math.min(height,Mth.ceil((base.y+Math.max(axis.y,0)+1.9)*GRID));
+            for (int y=y0;y<y1;y++) {
+                int ox=(y%columns)*width,oz=row+y/columns*depth;
+                double dy=(double)y/GRID-base.y;
+                if (source.y+dy<limits.minY || source.y+dy>limits.maxY) continue;
+                double t=up.y>.45 ? Math.clamp(dy/up.y,0,length) : length*.5;
+                double span=up.y>.45 ? 1.52 : length*.5+1.52;
+                int left=Math.max(0,Mth.floor((base.x+up.x*t-span)*GRID));
+                int right=Math.min(width,Mth.ceil((base.x+up.x*t+span)*GRID));
+                int back=Math.max(0,Mth.floor((base.z+up.z*t-span)*GRID));
+                int front=Math.min(depth,Mth.ceil((base.z+up.z*t+span)*GRID));
+                for (int z=back;z<front;z++) for (int x=left;x<right;x++) {
+                    double dx=(double)x/GRID-base.x,dz=(double)z/GRID-base.z;
+                    if (source.x+dx<limits.minX || source.x+dx>limits.maxX ||
+                            source.z+dz<limits.minZ || source.z+dz>limits.maxZ) continue;
+                    double along=dx*up.x+dy*up.y+dz*up.z;
+                    if (along<-.13) continue;
+                    double h=along/length;
+                    double rx=(dx-up.x*along)/(f.wallX?.67:1),rz=(dz-up.z*along)/(f.wallZ?.67:1);
+                    double ry=dy-up.y*along;
+                    double r2=(rx*rx+ry*ry+rz*rz)/(radius*radius);
+                    double hot=heat*Math.max(0,1.18-h)*Math.exp(-2.76*r2);
+                    double soot=Math.clamp((dy-.22*length)*1.4,0,1)
+                            *Math.clamp((length+1.8-dy)*.68,0,1)*Math.exp(-1.69*r2);
+                    if (hot+soot<.006) continue;
+                    int old=image.getPixelRGBA(ox+x,oz+z);
+                    int red=Math.min(255,(old&255)+(int)(hot*229));
+                    int green=Math.max((old>>8)&255,(int)(255*Math.clamp(h,0,1)));
+                    int blue=Math.min(255,((old>>16)&255)+(int)(soot*168));
+                    int alpha=Math.max(old>>>24,(int)(opacity*255));
+                    image.setPixelRGBA(ox+x,oz+z,red|green<<8|blue<<16|alpha<<24);
+                }
+            }
+        }
+    }
+
+    // R/G and B/A hold two independent random fields and their next Z
+    // planes. A single bilinear fetch suffices for each pair of 3-D samples.
+    private static void upload() {
+        if (noise==null) {
+            noise=new DynamicTexture(256,256,false);
+            var image=noise.getPixels();
+            var random=new Random(731);
+            for (int z=0;z<256;z++) for (int x=0;x<256;x++)
+                image.setPixelRGBA(x,z,random.nextInt()&0x00ff00ff);
+            for (int z=0;z<256;z++) for (int x=0;x<256;x++) {
+                int next=image.getPixelRGBA((x+37)&255,(z+17)&255)&0x00ff00ff;
+                image.setPixelRGBA(x,z,image.getPixelRGBA(x,z)|next<<8);
+            }
+            noise.upload();
+            noise.setFilter(true,false);
+        }
+        if (fuel==null) fuel=new DynamicTexture(SIDE,SIDE,false);
+        for (var field:fields) field.fill(fuel.getPixels());
+        fuel.upload();
+        fuel.setFilter(true,false);
+        dirty=false;
+    }
+
+    @SubscribeEvent public static void draw(RenderLevelStageEvent event) {
+        if (event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || fields.isEmpty() || shader==null) return;
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || fields.stream().noneMatch(f->event.getFrustum().isVisible(f.bounds))) return;
+        Vec3 eye=event.getCamera().getPosition();
+        var target=mc.getMainRenderTarget();
+        var previous=RenderSystem.getShader();
+        int a=RenderSystem.getShaderTexture(0), b=RenderSystem.getShaderTexture(1), c=RenderSystem.getShaderTexture(2);
+        try {
+            if (dirty) upload();
+            var scene=FireHeat.scratch();
+            scene.copyDepthFrom(target);
+            target.bindWrite(true);
+            RenderSystem.disableDepthTest();
+            RenderSystem.depthMask(false);
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.setShader(()->shader);
+            RenderSystem.setShaderTexture(0,fuel.getId());
+            RenderSystem.setShaderTexture(1,scene.getDepthTextureId());
+            RenderSystem.setShaderTexture(2,noise.getId());
+            var view=new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+            shader.safeGetUniform("InverseView").set(new Matrix4f(view).invert());
+            float time=(mc.level.getGameTime()%24000+event.getPartialTick().getGameTimeDeltaPartialTick(false))*.05f;
+            shader.safeGetUniform("Flow").set((float)(eye.x%256),(float)(eye.y%256),(float)(eye.z%256),time);
+            for (var f:fields) if (event.getFrustum().isVisible(f.bounds)) f.render(eye,view);
+        } finally {
+            target.bindWrite(true);
+            RenderSystem.setShaderTexture(0,a);
+            RenderSystem.setShaderTexture(1,b);
+            RenderSystem.setShaderTexture(2,c);
+            RenderSystem.setShader(()->previous);
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    private void render(Vec3 eye,Matrix4f view) {
+        var box=bounds.move(-eye.x,-eye.y,-eye.z);
+        float x0=1,y0=1,x1=-1,y1=-1;
+        for (int i=0;i<8;i++) {
+            var p=new org.joml.Vector4f((float)((i&1)==0?box.minX:box.maxX),
+                    (float)((i&2)==0?box.minY:box.maxY),(float)((i&4)==0?box.minZ:box.maxZ),1).mul(view);
+            if (p.w<.01f) { x0=y0=-1; x1=y1=1; break; }
+            x0=Math.min(x0,p.x/p.w); y0=Math.min(y0,p.y/p.w);
+            x1=Math.max(x1,p.x/p.w); y1=Math.max(y1,p.y/p.w);
+        }
+        x0=Math.max(-1,x0); x1=Math.min(1,x1);
+        y0=Math.max(-1,y0); y1=Math.min(1,y1);
+        if (x0>=x1 || y0>=y1) return;
+        shader.safeGetUniform("Origin").set((float)box.minX,(float)box.minY,(float)box.minZ,(float)GRID);
+        shader.safeGetUniform("Grid").set((float)width,(float)height,(float)depth,(float)row);
+        var quad=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX);
+        quad.addVertex(x0,y0,0).setUv(.5f+.5f*x0,.5f+.5f*y0);
+        quad.addVertex(x1,y0,0).setUv(.5f+.5f*x1,.5f+.5f*y0);
+        quad.addVertex(x1,y1,0).setUv(.5f+.5f*x1,.5f+.5f*y1);
+        quad.addVertex(x0,y1,0).setUv(.5f+.5f*x0,.5f+.5f*y1);
+        BufferUploader.drawWithShader(quad.buildOrThrow());
+    }
+}

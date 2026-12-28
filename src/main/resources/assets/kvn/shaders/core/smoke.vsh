@@ -21,8 +21,10 @@ void main() {
     gl_Position = ProjMat * view;
     vertexDistance = fog_distance(Position, FogShape);
     texCoord0 = UV0;
-    vertexColor = Color * texelFetch(Sampler2, UV2 / 16, 0);
+    vertexColor = Color * texelFetch(Sampler2, (UV2 & ivec2(255)) / 16, 0);
     vertexColor.a *= smoothstep(0.05, 1.7, -view.z);
     int i = gl_VertexID % 4;
     localPos = vec2(i == 0 || i == 3 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0);
+    ivec2 clipped = (UV2 >> 8) & ivec2(255);
+    if (clipped.x > 0) localPos = (vec2(clipped)-128.0)/127.0;
 }

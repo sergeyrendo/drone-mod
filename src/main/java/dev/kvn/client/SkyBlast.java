@@ -28,6 +28,7 @@ final class SkyBlast extends TextureSheetParticle {
     private final Vec3 center;
     private final Vector3f right=new Vector3f();
     private Cell[] cells;
+    private DronePlume flash;
     private float radius;
     private SkyEffectView.Sightline sightline;
     private int layers, cellCount;
@@ -44,11 +45,14 @@ final class SkyBlast extends TextureSheetParticle {
 
     static void clear() { active.clear(); }
 
-    void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail,float scale) {
+    void ignite(SkyBurst burst,Vec3 normal,int detail,float scale) {
+        long seed=burst.round();
+        var material=burst.kind();
         missile=material==SkyBurst.Kind.MISSILE_BLAST;
         if (missile) lifetime=MISSILE_SMOKE_TICKS;
-        boolean air=material==SkyBurst.Kind.AIRBURST || missile;
-        SkyDust.emit(level,center,normal,material,textures,sheet,.74f);
+        boolean air=material==SkyBurst.Kind.AIRBURST || material==SkyBurst.Kind.HORNET_HIT || missile;
+        float size=missile ? SkyParticles.MISSILE_SCALE : burst.pantsirShell() ? .38f : .43f;
+        SkyDust.emit(level,center,normal,material,textures,sheet,.74f,size);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
@@ -61,15 +65,27 @@ final class SkyBlast extends TextureSheetParticle {
         if (active.size()>=24) active.stream().filter(b->!b.missile).findFirst().orElse(active.getFirst()).remove();
         if (nearby>=3 || active.size()>=12) detail=Math.max(detail,2);
         active.addLast(this);
+        int duration=missile ? 26 : FIRE_TICKS;
+        FireHeat.impact(center.add(0,.4*size,0),size,duration);
+        // Reuse the aircraft fireball, but keep the cheap hot slices when
+        // several shells hit the same place at once.
+        Vec3 face=air ? Vec3.ZERO : normal;
+        if (missile && VoxyView.loaded(level,center.x,center.z)) {
+            var below=BlockPos.containing(center.subtract(0,.35,0));
+            if (level.getBlockState(below).isCollisionShapeFullBlock(level,below)) face=new Vec3(0,1,0);
+        }
+        if (missile || nearby<3)
+            flash=new DronePlume(level,center,face,size,seed,detail,textures,duration);
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L);
         radius=(air ? 1.34f : 1.04f)*scale;
         int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
         if (missile) arms+=detail==1 ? 6 : 2;
         layers=detail==1 ? 15 : detail==2 ? 10 : 5;
-        cells=new Cell[2+arms*3];
+        int stride=flash==null ? 3 : 2;
+        cells=new Cell[stride-1+arms*stride];
         cellCount=cells.length;
         cells[0]=new Cell(Vec3.ZERO,0.78f,false,rng,missile);
-        cells[1]=new Cell(Vec3.ZERO,0.63f,true,rng);
+        if (flash==null) cells[1]=new Cell(Vec3.ZERO,0.63f,true,rng);
         float angle=rng.nextFloat()*Mth.TWO_PI;
         for (int i=0;i<arms;i++) {
             // Spread branches around a sphere. A wall deflects the plume back
@@ -80,16 +96,17 @@ final class SkyBlast extends TextureSheetParticle {
             var dir=new Vec3(r*Mth.cos(angle),h,r*Mth.sin(angle));
             double dot=dir.dot(normal);
             if (!air && dot<0.12) dir=dir.add(normal.scale(0.18-1.6*dot)).normalize();
+            if (missile && face.y>0 && dir.y<0) dir=dir.multiply(1,-.6,1);
             var branch=dir.scale(0.68+0.74*rng.nextDouble());
             if (missile) branch=branch.multiply(1,1.22,1).add(0,0.20,0);
-            int j=2+i*3;
+            int j=stride-1+i*stride;
             cells[j]=new Cell(branch.scale(0.62),0.45f+rng.nextFloat()*0.26f,false,rng,missile);
-            cells[j+1]=new Cell(branch.scale(0.43+rng.nextDouble()*0.37),0.33f+rng.nextFloat()*0.20f,true,rng);
-            cells[j+2]=new Cell(branch,0.20f+rng.nextFloat()*0.21f,false,rng,missile);
+            cells[j+1]=new Cell(branch,0.20f+rng.nextFloat()*0.21f,false,rng,missile);
+            if (flash==null)
+                cells[j+2]=new Cell(branch.scale(0.43+rng.nextDouble()*0.37),0.33f+rng.nextFloat()*0.20f,true,rng);
             if (missile) {
                 cells[j].soot=true;
-                cells[j+2].soot=true;
-                cells[j+1].ember=true;
+                cells[j+1].soot=true;
             }
         }
     }
@@ -99,6 +116,12 @@ final class SkyBlast extends TextureSheetParticle {
             remove();
             return;
         }
+        if (flash!=null) {
+            flash.tick();
+            if (!flash.isAlive()) flash=null;
+        }
+        if (age==2 || missile && age<75 && age%6==2)
+            SmokeVent.feed(level,center,missile ? 1-age/90f : .42f,true);
         // Retire spent cells once per tick, outside the depth-slice loop.
         if (age==FIRE_TICKS || !missile && age>=lifetime-SMOKE_VARIATION) {
             int live=0;
@@ -123,7 +146,7 @@ final class SkyBlast extends TextureSheetParticle {
         final boolean missile;
         final Vec3 direction;
         final boolean fire;
-        boolean soot,ember;
+        boolean soot;
         final int texture;
         final float size,phase,life,spin;
         float x,y,z,depth,r,opacity,ax,ay,az,bx,by,bz;
@@ -160,18 +183,20 @@ final class SkyBlast extends TextureSheetParticle {
             depth=look.dot(x,y,z);
             if (fire) {
                 r=size*(0.71f+0.38f*expansion)*(1-0.76f*f*f);
-                color=Mth.lerpInt(f,255,222)<<16 | Mth.lerpInt(f,255,112)<<8 | Mth.lerpInt(f,232,38);
-                if (ember) color=0xff0000 | Mth.lerpInt(f,210,58)<<8 | Mth.lerpInt(f,92,12);
+                color=DronePlume.temperature(1-f*f);
                 opacity=(1-f*f)*0.97f;
                 light=LightTexture.FULL_BRIGHT;
             } else {
                 r=size*(0.59f+0.48f*expansion+0.72f*f);
-                float heat=Math.max(0,1-t/6.5f);
+                float heat=Math.max(0,1-t/(missile ? 24f : 6.5f));
                 int grey=(int)(37+sin*10+direction.y*12+f*29);
                 if (soot) grey=Math.max(10,grey-19);
                 color=(grey+(int)(heat*84))<<16 | (grey+(int)(heat*9))<<8 | grey;
                 opacity=(0.74f-0.50f*heat)*(missile ? 1-f*f*f*f*f*f : 1-f*f)*(1-0.32f*f);
                 if (soot) opacity*=1.14f;
+                // Hot gases remain translucent until the fireball cools.
+                opacity*=missile ? .025f+.975f*(float)Mth.smoothstep(Math.clamp((t-4)/21,0f,1f))
+                        : .12f+.88f*(float)Mth.smoothstep(Math.min(1,t/8));
                 light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(heat*15)),LightTexture.sky(ambient));
             }
         }
@@ -181,6 +206,7 @@ final class SkyBlast extends TextureSheetParticle {
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         if (cells==null || !isAlive()) return;
+        if (flash!=null) flash.render(out,camera,partial);
         Vec3 eye=camera.getPosition();
         double distance=eye.distanceTo(center);
         float perspective=SkyEffectView.depthScale(distance);
@@ -190,6 +216,7 @@ final class SkyBlast extends TextureSheetParticle {
         }
         float t=age+partial;
         float expansion=0.13f+0.92f*(1-(float)Math.exp(-t*0.67f));
+        if (missile) expansion*=.46f+.54f*(1-(float)Math.exp(-t*.067f));
         // Keep the smoke legible at 1024 blocks. The hot core is only a
         // fraction of the volume and still cools on the normal timeline.
         float minRadius=5f*Mth.sqrt(SkyOptics.zoom(partial))*SkyEffectView.pixelSize(distance);
@@ -215,6 +242,8 @@ final class SkyBlast extends TextureSheetParticle {
         // Follow the projection of the rising cloud, including when looking
         // horizontally or down from above.
         float depthOffset=look.y*rise(missile ? t*0.18f : t);
+        var clip=perspective<1 ? null : GasSpace.clipper(level,eye,x,y,z,5*size);
+        if (clip!=null && clip.sealed()) return;
         for (int slice=0;slice<slices;slice++) {
             float plane=(slices*0.5f-0.5f-slice)*spacing+depthOffset;
             for (int i=0;i<cellCount;i++) {
@@ -236,6 +265,14 @@ final class SkyBlast extends TextureSheetParticle {
                 int color=c.color | (int)(255*Math.min(1,opacity))<<24;
                 // A luminous density slice gives the core a soft edge even at close range.
                 TextureAtlasSprite tex=textures.get(c.texture,PlumeDeck.LAST_FRAME);
+                if (clip!=null) {
+                    clip.corner(0,cx+ax-bx,cy+ay-by,cz+az-bz,1,1);
+                    clip.corner(1,cx+ax+bx,cy+ay+by,cz+az+bz,1,0);
+                    clip.corner(2,cx-ax+bx,cy-ay+by,cz-az+bz,0,0);
+                    clip.corner(3,cx-ax-bx,cy-ay-by,cz-az-bz,0,1);
+                    clip.emit(out,tex,color,c.light);
+                    continue;
+                }
                 out.addVertex(cx+ax-bx,cy+ay-by,cz+az-bz).setUv(tex.getU1(),tex.getV1()).setColor(color).setLight(c.light);
                 out.addVertex(cx+ax+bx,cy+ay+by,cz+az+bz).setUv(tex.getU1(),tex.getV0()).setColor(color).setLight(c.light);
                 out.addVertex(cx-ax+bx,cy-ay+by,cz-az+bz).setUv(tex.getU0(),tex.getV0()).setColor(color).setLight(c.light);

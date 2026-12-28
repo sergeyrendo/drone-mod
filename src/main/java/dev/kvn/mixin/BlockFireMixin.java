@@ -85,7 +85,10 @@ abstract class BlockFireMixin {
     }
 
     @Inject(method = "tick0", at = @At("RETURN"))
-    private static void kvn$audio(CallbackInfo ci) { FireAudio.end(); }
+    private static void kvn$audio(CallbackInfo ci) {
+        FireAudio.end();
+        FireFront.connect(kvn$eye);
+    }
 
     @Inject(method = "crackle", at = @At("HEAD"), cancellable = true)
     private static void kvn$replaceCrackle(CallbackInfo ci) { ci.cancel(); }
@@ -111,13 +114,13 @@ abstract class BlockFireMixin {
                                      int life, float foot, float top, float lift, float alpha, float glow,
                                      Supplier<Vec3> wind) {
         double distance = pos.distanceToSqr(kvn$eye);
-        float fade = FireDetail.fade(distance, Math.min(112,kvn$radius));
+        float fade = FireDetail.fade(distance, Math.min(144,kvn$radius));
         if (fade < 0.08f) return false;
         // Retain material differences while limiting the area of overlapping smoke.
-        return FireSmokeParticle.spawn(level,pos,velocity,Math.min(1.1f,start*1.25f),
-                Math.min(3.8f,end*1.08f),FireDetail.smokeLife(life,distance),
-                foot*0.86f,top*0.67f,lift*0.9f,Math.min(0.84f,alpha*1.12f)*fade,
-                Math.min(1.18f,glow*1.24f),wind);
+        return FireSmokeParticle.spawn(level,pos,velocity,Math.min(1.35f,start*1.5f),
+                Math.min(5.8f,end*1.45f),FireDetail.smokeLife((int)(life*1.26f),distance),
+                foot*.76f,top*.58f,lift*1.18f,Math.min(.88f,alpha*1.18f)*fade,
+                Math.min(1.32f,glow*1.4f),wind);
     }
 
     @Redirect(method = "tick0", at = @At(value = "INVOKE",

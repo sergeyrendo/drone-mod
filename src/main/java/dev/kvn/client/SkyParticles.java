@@ -56,6 +56,19 @@ import static dev.kvn.SkyBurst.Kind.*;
 public final class SkyParticles {
     private static final Map<Long,Sprite> tracers = new HashMap<>();
     private static SpriteSet blastTextures;
+
+    // Keep AFS wind, room escape and lifetime, but shade its moving smoke
+    // with the same SnAssets clusters as the plume above the impact.
+    public static boolean fireSmoke(VertexConsumer out,Camera camera,Vec3 at,float radius,float angle,
+                                    float alpha,int frame,int rgb,int light) {
+        if (blastTextures==null) return false;
+        if (alpha<.008f) return true;
+        var delta=at.subtract(camera.getPosition());
+        SkyDust.volume(out,camera,blastTextures.get(frame,PlumeDeck.LAST_FRAME),
+                (float)delta.x,(float)delta.y,(float)delta.z,radius,1.22f,angle,
+                delta.lengthSqr()<24*24 ? 2 : 1,alpha,rgb,light);
+        return true;
+    }
     private static final ArrayDeque<Sprite> powder=new ArrayDeque<>();
     private static long lastTick;
     private static int detailBudget;
@@ -126,11 +139,14 @@ public final class SkyParticles {
     public static void ground(dev.kvn.GroundBurst burst) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || blastTextures==null) return;
-        SkyDust.emit(mc.level,burst.point(),new Vec3(0,1,0),burst.material(),blastTextures,SMOKE,burst.scale());
+        float wave=burst.scale()>2 ? MISSILE_SCALE : burst.scale()>=1.5f ? AIRFRAME_BLAST_SCALE : burst.scale();
+        SkyDust.emit(mc.level,burst.point(),new Vec3(0,1,0),burst.material(),blastTextures,SMOKE,burst.scale(),wave);
     }
 
     static void clear() {
         FireFront.clear();
+        GasSpace.clear();
+        SmokeVent.clear();
         FireAudio.clear();
         tracers.clear();
         powder.clear();
@@ -388,7 +404,6 @@ public final class SkyParticles {
             return;
         }
         SkyAudio.play(mc,burst,range);
-        if (burst.kind()==HORNET_HIT) return;
         boolean crew=mc.player!=null && mc.player.getVehicle() instanceof SkyRanger s && s.getId()==burst.vehicleId();
         if (range>SkyBurst.VIEW_RANGE && !crew) return;
         if (distance>72*72) step=4;
@@ -409,11 +424,9 @@ public final class SkyParticles {
             return;
         }
         if (burst.kind()==MISSILE_BLAST) {
-            FireHeat.flash(p.add(0,0.7,0),4.2f,17,10);
             PantsirMissileRenderer.finish(-(int)burst.round(),p);
             var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
-            if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,MISSILE_BLAST,step,4.7f);
-            emit(SKY_GLOW,p,Vec3.ZERO,3.5f,4,0xffb040,1);
+            if (cloud instanceof SkyBlast volume) volume.ignite(burst,n,step,4.7f);
             for (int i=0;i<28 && detailBudget>0;i+=step) {
                 detailBudget--;
                 var speed=Vec3.ZERO.offsetRandom(rand,1.6f).add(0,0.28,0);
@@ -510,7 +523,7 @@ public final class SkyParticles {
 
     // Hornet and Mavic supply ground dust in a separate pre-crater packet.
     // KVN and Swift already carry the contact normal and material here.
-    static final float AIRFRAME_BLAST_SCALE=1.62f;
+    static final float MISSILE_SCALE=1.62f, AIRFRAME_BLAST_SCALE=2.05f;
 
     static void aircraftBlast(Vec3 point,long seed,float scale,SkyBurst impact) {
         var mc=Minecraft.getInstance();
@@ -518,10 +531,10 @@ public final class SkyParticles {
         float range=(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
         if (range>SkyBurst.VIEW_RANGE && !Display.capturing()) return;
         Vec3 normal=Vec3.ZERO;
-        scale=Mth.clamp(scale,.55f,1.7f);
+        scale=Mth.clamp(scale,.55f,AIRFRAME_BLAST_SCALE);
         if (impact!=null && impact.kind()!=AIRBURST) {
             normal=impact.vector().normalize();
-            SkyDust.emit(mc.level,point,normal,impact.kind(),blastTextures,SMOKE,1.12f*scale);
+            SkyDust.emit(mc.level,point,normal,impact.kind(),blastTextures,SMOKE,1.12f*scale,scale);
         } else if (impact==null && mc.player!=null && VoxyView.loaded(mc.level,point.x,point.z)) {
             var hit=mc.level.clip(new ClipContext(point.add(0,.06,0),point.subtract(0,.95,0),
                     ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,mc.player));
@@ -529,7 +542,7 @@ public final class SkyParticles {
                     && mc.level.getFluidState(hit.getBlockPos()).isEmpty()) normal=new Vec3(0,1,0);
         }
         Vec3 center=point.add(normal.scale(.15*scale));
-        FireHeat.flash(center.add(0,.4*scale,0),5.8f*scale,Math.min(20,12*scale),9);
+        FireHeat.impact(center.add(0,.4*scale,0),scale);
         var setting=mc.options.particles().get();
         int step=setting==ParticleStatus.MINIMAL || range>72 ? 4 :
                 setting==ParticleStatus.DECREASED || range>32 ? 2 : 1;
@@ -558,16 +571,16 @@ public final class SkyParticles {
     private static void impact(Minecraft mc,SkyBurst burst,float range,int step,float scale) {
         var rand=mc.level.random;
         Vec3 p=burst.point(), n=burst.vector().normalize();
-        boolean air = burst.kind()==AIRBURST, metal = burst.kind()==METAL;
+        boolean air = burst.kind()==AIRBURST || burst.kind()==HORNET_HIT, metal = burst.kind()==METAL;
         boolean hot = air || metal || burst.kind()==STONE;
         Vec3 at = p.add(n.scale(0.065));
         Vec3 blast=at.add(n.scale(air ? 0 : 0.13));
-        if (hot) FireHeat.flash(blast,1.85f,7,3);
         if (blastBudget<=0) return;
         // Debris from nearby impacts cannot exhaust the cloud allowance.
         int detail=blastBudget--<=3 ? 4 : step;
         var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),blast.x,blast.y,blast.z,0,0,0);
-        if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,burst.kind(),detail,scale);
+        if (cloud instanceof SkyBlast volume) volume.ignite(burst,n,detail,scale);
+        if (burst.kind()==HORNET_HIT) return;
         if (step>=4 || range>=48 || detailBudget<=0 || SkyEffectView.depthScale(range)<1) return;
         float heat=Mth.clamp((32f-range)/18f,0,1);
         if (hot && heat>0)
@@ -633,6 +646,12 @@ public final class SkyParticles {
                 point=Vec3.atCenterOf(pos).relative(face,0.54);
             }
             ignitionBudget--;
+            if (point.distanceToSqr(eye)<36*36) {
+                // A separate puff at every block would obscure the shared flame.
+                emit(SKY_TRACER,point,Vec3.ZERO.offsetRandom(level.random,.083f).add(0,.14,0),
+                        .027f,9,0xff9b3c,.86f);
+                continue;
+            }
             mc.particleEngine.createParticle(SKY_KINDLE.get(),point.x,point.y,point.z,
                     face.getStepX(),face.getStepY(),face.getStepZ());
         }
@@ -716,7 +735,7 @@ public final class SkyParticles {
             lit = type==SKY_MUZZLE.get() || type==SKY_GLOW.get() || type==SKY_TRACER.get()
                     || type==SKY_FRAGMENTS.get();
             chip = !lit && !smoke;
-            hasPhysics = chip;
+            hasPhysics = chip || smoke;
             gravity = smoke ? -0.047f : chip ? 0.91f : 0.07f;
             friction = smoke ? 0.89f : 0.95f;
             xd=dx; yd=dy; zd=dz;
@@ -953,6 +972,16 @@ public final class SkyParticles {
                 }
                 capsule(out,eye,tail,width,along,radius,0xfff6dc,1,0.46f);
                 return;
+            }
+            if (smoke && !distantMuzzle) {
+                var eye=camera.getPosition();
+                var p=interpolated(partial).subtract(eye);
+                if (GasSpace.clipper(level,eye,(float)p.x,(float)p.y,(float)p.z,quadSize*1.45f)!=null) {
+                    int tint=(int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
+                    SkyDust.volume(out,camera,sprite,(float)p.x,(float)p.y,(float)p.z,quadSize,1,roll,
+                            0,alpha,tint,getLightColor(partial));
+                    return;
+                }
             }
             if (distantMuzzle) renderDistantMuzzle(out,camera,partial);
             else super.render(out,camera,partial);

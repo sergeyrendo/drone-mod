@@ -7,7 +7,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /** Audio outside the visual tracking window never needs terrain, entity spawns or fragment paths. */
 public final class FlightNoise {
@@ -80,7 +79,7 @@ public final class FlightNoise {
         void send(ServerPlayer player) {
             int range=sound().radius();
             if (player.getEyePosition().distanceToSqr(point)<range*range
-                    && NetworkRegistry.hasChannel(player.connection,type().id()))
+                    && FlightControl.supports(player,type()))
                 PacketDistributor.sendToPlayer(player,this);
         }
     }
@@ -104,7 +103,7 @@ public final class FlightNoise {
         for (var player:level.players()) {
             double d=player.distanceToSqr(e);
             if (d<64*64 || d>=radius*radius || !e.broadcastToPlayer(player) || e.isInvisibleTo(player)
-                    || !NetworkRegistry.hasChannel(player.connection,FlightControl.ENGINE.id())) continue;
+                    || !FlightControl.supports(player,FlightControl.ENGINE)) continue;
             if (sample==null) sample=new Engine(e.getId(),source,e.position().add(0,e.getBbHeight()*.5,0),Math.min(65535,rpm));
             PacketDistributor.sendToPlayer(player,sample);
         }

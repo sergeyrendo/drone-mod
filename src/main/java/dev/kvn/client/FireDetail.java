@@ -13,6 +13,26 @@ public final class FireDetail {
         return remaining*remaining;
     }
 
+    static float impactFade(float age,int life) {
+        if (age<0 || age>=life) return 0;
+        return .72f*flashFade(age,6)+.28f*flashFade(age,life);
+    }
+
+    // World-space animation shared by the refraction pass and the dust front.
+    static float waveRadius(float age,float size) {
+        if (age<=0 || size<=0) return 0;
+        return size*1.85f*age/(1+.072f*age);
+    }
+
+    static float waveGain(float age,float size) {
+        float end=waveTicks(size);
+        if (age<=0 || age>=end || size<=0) return 0;
+        float tail=Math.min(1,(end-age)/(.82f*end));
+        return Math.min(1,age*1.8f)*tail*tail*(3-2*tail)*Math.min(1,size*.88f);
+    }
+
+    static int waveTicks(float size) { return size<.55f ? 5 : 10; }
+
     public static float soundGain(double power) {
         return (float)Math.sqrt(power/(1.3+power));
     }
@@ -39,7 +59,8 @@ public final class FireDetail {
     }
 
     public static float flameHeight(float height, float heat) {
-        return Math.clamp(height*(0.70f+0.50f*Math.min(1,heat)),0.15f,2.75f);
+        float fuel=Math.clamp(heat,0,1);
+        return Math.clamp(height*(.94f+.38f*fuel)+.94f*(float)Math.sqrt(fuel),.15f,2.75f);
     }
 
     public static int smokeLife(int requested, double distanceSquared) {

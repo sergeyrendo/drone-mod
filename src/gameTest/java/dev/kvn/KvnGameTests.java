@@ -255,6 +255,66 @@ public class KvnGameTests {
         test.succeed();
     }
 
+    @GameTest(template="steps",timeoutTicks=60)
+    public static void droneIgnition(GameTestHelper test) {
+        var level=test.getLevel();
+        var rule=level.getGameRules().getRule(GameRules.RULE_DOFIRETICK);
+        boolean old=rule.get();
+        var fire=ru.player.firesystem.fire.WorldFire.get(level);
+        var wall=test.absolutePos(new BlockPos(5,5,15));
+        var point=Vec3.atCenterOf(wall).add(0,0,-.74);
+        try {
+            for (int i=0;i<7;i++) {
+                rule.set(i!=4,null);
+                for (int x=-3;x<=3;x++) for (int y=-3;y<=3;y++) {
+                    var block=wall.offset(x,y,0);
+                    // A thin stone facade can lose a block in an actual blast.
+                    // Check an intact second course and a non-destructive drop as well.
+                    level.setBlock(block,(i==3 || i==6 ? Blocks.STONE : Blocks.OAK_PLANKS).defaultBlockState(),2);
+                    level.setBlock(block.south(),(i==3 ? Blocks.STONE : Blocks.SPRUCE_LOG).defaultBlockState(),2);
+                    level.setBlock(block.south(2),Blocks.SPRUCE_LOG.defaultBlockState(),2);
+                }
+                switch (i) {
+                    case 0,3,4 -> {
+                        var drone=KvnMod.FLYING_DRONE.get().create(level);
+                        drone.setPos(point);
+                        drone.detonate(level,0,point,null);
+                    }
+                    case 1 -> {
+                        var swift=KvnMod.SWIFT_ENTITY.get().create(level);
+                        swift.setPos(point);
+                        GrenadeBurst.detonate(level,swift,null,point,Grenade.Kind.PG_7);
+                    }
+                    case 2 -> {
+                        var wing=KvnMod.HORNET_ENTITY.get().create(level);
+                        wing.setPos(point);
+                        wing.detonate(level,0,point,null);
+                    }
+                    case 5,6 -> {
+                        var grenade=KvnMod.FALLING_GRENADE.get().create(level);
+                        grenade.setPos(point);
+                        grenade.detonate(level,point);
+                    }
+                }
+                int lit=0;
+                for (var block:BlockPos.betweenClosed(wall.offset(-3,-3,0),wall.offset(3,3,2))) {
+                    if (!fire.burning(block)) continue;
+                    var state=level.getBlockState(block);
+                    test.assertTrue(state.is(Blocks.OAK_PLANKS) || state.is(Blocks.SPRUCE_LOG),
+                            "Non-fuel block caught fire "+state);
+                    lit++;
+                }
+                boolean allowed=i!=3 && i!=4 && i!=6;
+                test.assertTrue(allowed ? lit>0 && lit<=5 : lit==0,"Unexpected house ignition "+i+" count="+lit);
+                fire.clearNear(wall,5);
+            }
+        } finally {
+            rule.set(old,null);
+            fire.clearNear(wall,5);
+        }
+        test.succeed();
+    }
+
     @GameTest(template="flight")
     public static void airburstAtRange(GameTestHelper test) {
         var start=Vec3.atCenterOf(test.absolutePos(new BlockPos(6,4,6)));

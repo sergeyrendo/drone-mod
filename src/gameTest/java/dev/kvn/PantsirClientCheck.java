@@ -10,6 +10,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -102,6 +103,16 @@ public final class PantsirClientCheck {
         }
         if (VOXY) {
             mc.options.hideGui=true;
+            if (Boolean.getBoolean("kvn.plume.frames")) {
+                mc.getEntityRenderDispatcher().setRenderHitBoxes(false);
+                // Hold the repeatable wide shots steady in the recording world.
+                if (tick>=380 && tick<=449 || tick>=1010 && tick<=1145) {
+                    mc.player.setYRot(90);
+                    mc.player.yRotO=90;
+                    mc.player.setXRot(tick<450 ? 3 : 9);
+                    mc.player.xRotO=mc.player.getXRot();
+                }
+            }
             int fov=tick>=365 && tick<451 || tick>=548 ? 52 : tick>=212 ? 68 : 30;
             if (mc.options.fov().get()!=fov) mc.options.fov().set(fov);
             boolean third=tick>=212 && tick<312 || tick>=487 && tick<548;
@@ -118,9 +129,15 @@ public final class PantsirClientCheck {
             }
             if ("flash-lancet.png".equals(capture))
                 dev.kvn.client.BlastFlowCheck.run(mc.level,BlockPos.containing(truck.getX()+544,90,truck.getZ()).offset(0,0,-40));
+            if ("vents-open.png".equals(capture) || "vents-closed.png".equals(capture))
+                dev.kvn.client.BlastFlowCheck.vents(mc.level,BlockPos.containing(truck.getX()+544,92,truck.getZ()).offset(0,0,24),
+                        "vents-closed.png".equals(capture));
             int frame=tick;
             if (Boolean.getBoolean("kvn.plume.frames") && frame!=plumeFrame &&
-                    ((frame>=387 && frame<=447) || (frame>=570 && frame<=627))) {
+                    ((frame>=310 && frame<=337) || (frame>=387 && frame<=447) ||
+                            (frame>=498 && frame<=547) || (frame>=570 && frame<=627) ||
+                            (frame>=842 && frame<=996) || (frame>=1015 && frame<=1145)
+                            || (frame>=1170 && frame<=1350))) {
                 plumeFrame=frame;
                 Screenshot.grab(mc.gameDirectory,"plumes-"+frame+".png",mc.getMainRenderTarget(),m->{});
             }
@@ -259,13 +276,32 @@ public final class PantsirClientCheck {
                         level.setBlock(pad.offset(2,y,z),Blocks.STONE_BRICKS.defaultBlockState(),3);
                     player.teleportTo(level,pad.getX()+.5,90,pad.getZ()+.5,-90,0);
                 }
+                case 342 -> {
+                    var p0=net.minecraft.world.phys.Vec3.atCenterOf(pad.offset(3,1,0));
+                    FlightControl.broadcast(level,new GrenadeBurst(p0,Grenade.Kind.VOG,java.util.List.of()));
+                }
+                case 347 -> capture="wall-burst.png";
                 case 356 -> capture="heat-wall.png";
                 case 365 -> {
                     ru.player.firesystem.fire.WorldFire.get(level).clearNear(pad,10);
-                    level.setDayTime(3700);
+                    level.setDayTime(15500);
                     for (int x=-24;x<=20;x++) for (int z=17;z<=63;z++)
                         level.setBlock(pad.offset(x,-1,z),Blocks.GRASS_BLOCK.defaultBlockState(),2);
-                    player.teleportTo(level,pad.getX()+15.5,90,pad.getZ()+40.5,90,3);
+                    // A textured backdrop makes the refracting front visible.
+                    for (int z=21;z<=61;z+=5) {
+                        int h=4+z%3;
+                        var tree=pad.offset(-10-z%4,0,z);
+                        for (int y=0;y<h;y++) level.setBlock(tree.above(y),Blocks.OAK_LOG.defaultBlockState(),2);
+                        var leaves=Blocks.OAK_LEAVES.defaultBlockState().setValue(
+                                net.minecraft.world.level.block.LeavesBlock.PERSISTENT,true);
+                        for (int y=h-2;y<=h+1;y++) {
+                            int r=y<h ? 2 : 1;
+                            for (int a=-r;a<=r;a++) for (int b=-r;b<=r;b++)
+                                if (a*a+b*b<=r*r+1 && (y>=h || a!=0 || b!=0))
+                                    level.setBlock(tree.offset(a,y,b),leaves,2);
+                        }
+                    }
+                    player.teleportTo(level,pad.getX()+20.5,93,pad.getZ()+40.5,90,3);
                 }
                 case 393 -> {
                     var hornet=KvnMod.HORNET_ENTITY.get().create(level);
@@ -276,6 +312,8 @@ public final class PantsirClientCheck {
                 }
                 case 395 -> capture="flash-hornet.png";
                 case 398 -> capture="flash-hornet-rise.png";
+                case 411 -> capture="flash-hornet-ember.png";
+                case 428 -> capture="flash-hornet-smoke.png";
                 case 403 -> capture="dust-front.png";
                 case 434 -> capture="dust-haze.png";
                 case 451 -> player.teleportTo(level,pad.getX()+7.5,98,pad.getZ()+52.5,150,30);
@@ -341,6 +379,107 @@ public final class PantsirClientCheck {
                 }
                 case 775 -> capture="flash-mavic.png";
                 case 787 -> {
+                    var point=net.minecraft.world.phys.Vec3.atBottomCenterOf(pad.offset(0,2,-18));
+                    FlightControl.broadcast(level,new GrenadeBurst(point,Grenade.Kind.OFSP_25,java.util.List.of()));
+                }
+                case 790 -> capture="flash-igla.png";
+                case 807 -> {
+                    if (!Boolean.getBoolean("kvn.plume.frames")) {
+                        player.teleportTo(level,112,90,224,0,0);
+                        done=true;
+                        break;
+                    }
+                    var house=pad.offset(0,0,8);
+                    ru.player.firesystem.fire.WorldFire.get(level).clearNear(house,12);
+                    level.setDayTime(12600);
+                    for (int x=-13;x<=18;x++) for (int z=-13;z<=11;z++) {
+                        level.setBlock(house.offset(x,-1,z),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+                        for (int y=0;y<9;y++) level.setBlock(house.offset(x,y,z),Blocks.AIR.defaultBlockState(),2);
+                    }
+                    for (int x=-7;x<=1;x++) for (int z=-5;z<=5;z++) for (int y=0;y<=7;y++) {
+                        boolean wall=x==-6 || x==0 || Math.abs(z)==4;
+                        var material=Blocks.AIR;
+                        if (y<5 && x>=-6 && x<=0 && Math.abs(z)<=4 && wall) {
+                            material=y==0 ? Blocks.COBBLESTONE : (x==0 || x==-6) && Math.abs(z)==4 ?
+                                    Blocks.SPRUCE_LOG : Blocks.OAK_PLANKS;
+                            if (x==0 && Math.abs(z)==2 && (y==2 || y==3)) material=Blocks.GLASS;
+                        }
+                        if (y==5+(5-Math.abs(z))/2) material=Blocks.DARK_OAK_PLANKS;
+                        level.setBlock(house.offset(x,y,z),material.defaultBlockState(),2);
+                    }
+                    player.teleportTo(level,house.getX()+13.5,92,house.getZ()-4.5,69,4);
+                }
+                case 852 -> {
+                    var craft=KvnMod.FLYING_DRONE.get().create(level);
+                    craft.setPos(pad.getX()+1.20,92,pad.getZ()+8.5);
+                    level.addFreshEntity(craft);
+                    var rule=level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOFIRETICK);
+                    boolean old=rule.get();
+                    try {
+                        rule.set(true,null);
+                        craft.detonate(level,0,craft.position(),null);
+                        int count=ru.player.firesystem.fire.WorldFire.get(level).burningNear(pad.offset(0,2,8),5);
+                        if (count<1) throw new AssertionError("No surviving wall caught fire");
+                        com.mojang.logging.LogUtils.getLogger().info("House check {} burning blocks after drone impact",count);
+                    } finally { rule.set(old,null); }
+                }
+                case 855 -> capture="house-flash.png";
+                case 913 -> capture="house-fire.png";
+                case 935 -> player.teleportTo(level,pad.getX()+7.2,91,pad.getZ()+11.5,115,-2);
+                case 985 -> capture="house-close.png";
+                case 1000 -> {
+                    ru.player.firesystem.fire.WorldFire.get(level).clearNear(pad.offset(0,0,8),12);
+                    level.setDayTime(14000);
+                    player.teleportTo(level,pad.getX()+14.5,91,pad.getZ()+40.5,90,9);
+                }
+                case 1025,1058,1090 -> {
+                    var hit=switch (tick) {
+                        case 1025 -> new SkyBurst(SkyBurst.pantsirRound(truck,0),SkyBurst.Kind.SOIL,
+                                Vec3.atBottomCenterOf(pad.offset(5,0,42)).add(0,.04,0),new Vec3(0,1,0));
+                        case 1058 -> new SkyBurst(SkyBurst.key(remoteSky,42),SkyBurst.Kind.AIRBURST,
+                                Vec3.atCenterOf(pad.offset(4,1,38)),new Vec3(1,0,0));
+                        default -> new SkyBurst(SkyBurst.key(truck,-3289),SkyBurst.Kind.MISSILE_BLAST,
+                                Vec3.atBottomCenterOf(pad.offset(-2,0,40)).add(0,.12,0),new Vec3(0,1,0));
+                    };
+                    if (hit.kind()==SkyBurst.Kind.MISSILE_BLAST)
+                        GroundBurst.send(level,player,hit.point(),2.35f,.15,SkyBurst.VIEW_RANGE);
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,hit);
+                }
+                case 1027 -> capture="aa-pantsir.png";
+                case 1060 -> capture="aa-skyranger.png";
+                case 1093 -> capture="aa-missile.png";
+                case 1148 -> {
+                    var room=pad.offset(0,2,24);
+                    level.setDayTime(4000);
+                    for (int x=-2;x<=2;x++) for (int z=-2;z<=2;z++) for (int y=-2;y<=2;y++) {
+                        boolean edge=Math.abs(x)==2 || Math.abs(y)==2 || Math.abs(z)==2;
+                        level.setBlock(room.offset(x,y,z),(edge ? Blocks.STONE_BRICKS : Blocks.AIR).defaultBlockState(),2);
+                    }
+                    var door=Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.DoorBlock.FACING,
+                            net.minecraft.core.Direction.EAST);
+                    level.setBlock(room.west(2).below(),door,2);
+                    level.setBlock(room.west(2),door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER),2);
+                    player.teleportTo(level,room.getX()+10.5,96,room.getZ()-6.5,55,22);
+                }
+                case 1176 -> {
+                    var room=pad.offset(0,2,24);
+                    level.setBlock(room.east(2),Blocks.AIR.defaultBlockState(),2);
+                    level.setBlock(room.above(2),Blocks.AIR.defaultBlockState(),2);
+                    level.setBlock(room.north(2),Blocks.STONE_SLAB.defaultBlockState(),2);
+                    ru.player.firesystem.fire.WorldFire.get(level).igniteSurface(level,room.below(),260,(byte)0);
+                }
+                case 1187,1227,1268 -> FlightControl.broadcast(level,new GrenadeBurst(
+                        Vec3.atCenterOf(pad.offset(0,2,24)),Grenade.Kind.VOG,java.util.List.of()));
+                case 1219 -> capture="vents-open.png";
+                case 1259 -> {
+                    var room=pad.offset(0,2,24);
+                    for (var pos:java.util.List.of(room.east(2),room.above(2),room.north(2)))
+                        level.setBlock(pos,Blocks.STONE_BRICKS.defaultBlockState(),2);
+                }
+                case 1349 -> capture="vents-closed.png";
+                case 1354 -> {
+                    ru.player.firesystem.fire.WorldFire.get(level).clearNear(pad.offset(0,2,24),5);
                     player.teleportTo(level,112,90,224,0,0);
                     done=true;
                 }

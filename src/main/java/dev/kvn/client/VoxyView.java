@@ -73,7 +73,7 @@ public final class VoxyView {
     }
 
     public static boolean separate(Entity e,Vec3 eye) {
-        if (!active || !DroneView.distantEntity(e) || e==Minecraft.getInstance().getCameraEntity()) return false;
+        if (!active || !DroneView.distantEntity(e) || e==Display.renderCamera().getEntity()) return false;
         double near=Math.min(0.65*Minecraft.getInstance().gameRenderer.getRenderDistance(),e instanceof Projectile ? 8 : 32);
         return e.distanceToSqr(eye)>near*near;
     }
@@ -81,7 +81,7 @@ public final class VoxyView {
     // Only replace the normal outdoor distance fog during the KVN draw call.
     // Never disable terrain depth tests or environmental visibility effects.
     public static void draw(Runnable batch) {
-        var camera=Minecraft.getInstance().gameRenderer.getMainCamera();
+        var camera=Display.renderCamera();
         if (!active || camera.getFluidInCamera()!=FogType.NONE || camera.getEntity() instanceof LivingEntity living
                 && (living.hasEffect(MobEffects.BLINDNESS) || living.hasEffect(MobEffects.DARKNESS))) {
             batch.run();
@@ -105,7 +105,7 @@ public final class VoxyView {
         var buffers=mc.renderBuffers().bufferSource();
         var dispatcher=mc.getEntityRenderDispatcher();
         var pose=event.getPoseStack();
-        var eye=event.getCamera().getPosition();
+        var eye=Display.renderCamera().getPosition();
         float t=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var visible=new ArrayList<Entity>();
         for (var entity:mc.level.entitiesForRendering()) {

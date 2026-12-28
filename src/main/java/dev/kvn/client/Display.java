@@ -85,6 +85,11 @@ public final class Display {
         return Thread.currentThread() == captureThread;
     }
 
+    // During the feed pass Minecraft's main camera still points at the operator.
+    public static Camera renderCamera() {
+        return capturing() ? CAMERA : Minecraft.getInstance().gameRenderer.getMainCamera();
+    }
+
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();

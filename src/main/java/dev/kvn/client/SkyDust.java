@@ -28,8 +28,11 @@ final class SkyDust extends TextureSheetParticle {
     private final Vec3 center,normal;
     private final Kind material;
     private final Quaternionf rotation=new Quaternionf();
+    private final org.joml.Vector3f axis=new org.joml.Vector3f();
     private final Puff[] puffs;
     private final BlastFlow[] flow;
+    private final Front[] front;
+    private final float waveSize;
     private final PlumeDeck.Card style;
     private final boolean ground;
     private final float size;
@@ -40,6 +43,7 @@ final class SkyDust extends TextureSheetParticle {
 
     private record Puff(Vec3 offset, TextureAtlasSprite texture, float roll, float radius, float lift,
                         TextureAtlasSprite grains) {}
+    private record Front(BlastFlow path,float angle,float reach,int stop) {}
 
     static int tint(Kind kind) {
         return switch (kind) {
@@ -59,7 +63,7 @@ final class SkyDust extends TextureSheetParticle {
     static boolean mergeDust(boolean ground,int age) { return !ground || age<=4; }
 
     static void emit(ClientLevel level, Vec3 point, Vec3 normal, Kind kind,
-                     SpriteSet textures, ParticleRenderType sheet,float size) {
+                     SpriteSet textures, ParticleRenderType sheet,float size,float waveSize) {
         if (tint(kind)==0) return;
         for (var it=active.descendingIterator();it.hasNext();) {
             var old=it.next();
@@ -80,13 +84,13 @@ final class SkyDust extends TextureSheetParticle {
             return;
         }
         if (active.size()>=MAX_CLOUDS) active.removeFirst().remove();
-        var dust=new SkyDust(level,point,normal,kind,textures,sheet,Mth.clamp(size,.6f,2.5f));
+        var dust=new SkyDust(level,point,normal,kind,textures,sheet,Mth.clamp(size,.6f,2.5f),waveSize);
         active.addLast(dust);
         Minecraft.getInstance().particleEngine.add(dust);
     }
 
     private SkyDust(ClientLevel level, Vec3 point, Vec3 normal, Kind kind,
-                    SpriteSet textures, ParticleRenderType sheet,float size) {
+                    SpriteSet textures, ParticleRenderType sheet,float size,float waveSize) {
         super(level,point.x,point.y,point.z);
         this.size=size;
         style=PlumeDeck.DUST.draw(random);
@@ -94,6 +98,18 @@ final class SkyDust extends TextureSheetParticle {
         ground=normal.y>.98 && (kind==Kind.SOIL || kind==Kind.STONE);
         puffs=new Puff[ground ? 28 : 8];
         flow=ground ? new BlastFlow[puffs.length] : null;
+        this.waveSize=waveSize;
+        var mc=Minecraft.getInstance();
+        int rays=ground && active.size()<12 && mc.options.particles().get()!=ParticleStatus.MINIMAL &&
+                point.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())<84*84 ?
+                FireDetail.budget(mc.options.particles().get(),waveSize>=1 ? 48 : 16) : 0;
+        front=new Front[rays];
+        float start=random.nextFloat()*Mth.TWO_PI;
+        for (int i=0;i<rays;i++) {
+            float a=start+Mth.TWO_PI*(i+random.nextFloat()*.55f)/rays;
+            int stop=2+random.nextInt(FireDetail.waveTicks(waveSize)-2);
+            front[i]=new Front(new BlastFlow(point,i%2==0),a,.8f+.17f*random.nextFloat(),stop);
+        }
         center=point;
         origin=BlockPos.containing(point);
         this.normal=normal;
@@ -162,6 +178,16 @@ final class SkyDust extends TextureSheetParticle {
         reinforcement*=0.98f;
         current=Math.min(current+(ground ? .16f : .075f),density(lifetime-age)*(1+0.19f*reinforcement));
         if (ground) {
+            // Dust briefly follows the front, peels off in patches and settles.
+            // The same terrain sweep as the slower skirt stops it at walls.
+            if (age<=FireDetail.waveTicks(waveSize)) {
+                float advance=FireDetail.waveRadius(age,waveSize)-FireDetail.waveRadius(age-1,waveSize);
+                for (var f:front) {
+                    if (age>f.stop) continue;
+                    float step=advance*f.reach;
+                    f.path.ground(level,Mth.cos(f.angle)*step,Mth.sin(f.angle)*step,age);
+                }
+            }
             var wind=BlastFlow.wind().scale(.45*style.finish().drift()*age/(age+35));
             float step=(spread(age)-spread(age-1))*size;
             for (int i=0;i<flow.length;i++) {
@@ -176,7 +202,9 @@ final class SkyDust extends TextureSheetParticle {
     }
 
     @Override public ParticleRenderType getRenderType() { return sheet; }
-    @Override public AABB getRenderBoundingBox(float partial) { return SkyEffectView.bounds(center,ground ? 10*size : 8); }
+    @Override public AABB getRenderBoundingBox(float partial) {
+        return SkyEffectView.bounds(center,ground ? Math.max(10*size,12*waveSize) : 8);
+    }
     @Override public int getLightColor(float partial) { return light; }
 
     static int detail(double range, ParticleStatus setting) {
@@ -212,9 +240,21 @@ final class SkyDust extends TextureSheetParticle {
             renderGround(out,camera,t,x,y,z,size*this.size,opacity,count);
             return;
         }
+        // Wall dust from an airframe hit falls out quickly. The rising
+        // combustion plume has its own lifetime and should remain visible.
+        if (this.size>1.7f && normal.y<.75) {
+            opacity*=.84f*(float)Math.exp(-(t-1)/25);
+            if (opacity<.006f) return;
+            y-=size*.00055f*t*t;
+        }
         float width=(0.52f+spread*0.84f+rise*0.58f)*size;
         float reach=(1.91f*spread+0.94f*rise)*size;
         setAlpha(opacity);
+        // All of the initial dust jets originate on the struck face. Use
+        // that side of the wall even when an offset reaches the next room.
+        var clip=scale<1 ? null : GasSpace.clipper(level,eye,x,(float)(center.y-eye.y),z,8*size);
+        if (clip!=null && clip.sealed()) return;
+        int color=(int)(opacity*255)<<24 | (int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
         for (int i=0;i<count;i++) {
             var puff=puffs[i];
             float cx=x+(float)puff.offset.x*reach;
@@ -223,12 +263,38 @@ final class SkyDust extends TextureSheetParticle {
             quadSize=width*puff.radius;
             setSprite(puff.texture);
             rotation.set(camera.rotation()).rotateZ(puff.roll+rise*0.6f);
+            if (clip!=null) {
+                for (int j=0;j<4;j++) {
+                    float u=j<2 ? 1 : 0,v=j==1 || j==2 ? 0 : 1;
+                    axis.set(2*u-1,1-2*v,0).rotate(rotation).mul(quadSize);
+                    clip.corner(j,cx+axis.x,cy+axis.y,cz+axis.z,u,v);
+                }
+                clip.emit(out,puff.texture,color,light);
+                continue;
+            }
             renderRotatedQuad(out,rotation,cx,cy,cz,partial);
         }
     }
 
     private void renderGround(VertexConsumer out,Camera camera,float t,float x,float y,float z,
                               float unit,float opacity,int detail) {
+        if (detail>2 && t<FireDetail.waveTicks(waveSize)+10) {
+            int color=material==Kind.SOIL ? style.finish().soil() : style.finish().stone();
+            int flash=LightTexture.pack(Math.max(LightTexture.block(light),
+                    Math.round(15*FireDetail.waveGain(t,waveSize))),LightTexture.sky(light));
+            for (int i=0;i<front.length;i++) {
+                var f=front[i];
+                float rest=Math.max(0,t-f.stop);
+                if (rest>=10) continue;
+                Vec3 at=(age>f.stop ? f.path.position : f.path.previous.lerp(f.path.position,t-age)).subtract(camera.getPosition());
+                var puff=puffs[i%puffs.length];
+                float width=(.44f+.57f*waveSize)*puff.radius*(.66f+.35f*t/(t+2)+rest*.08f);
+                float density=(.24f+.25f*(float)puff.offset.y)*Math.min(1,t*.62f)*(1-rest*.1f);
+                float lift=width*(.10f+.038f*rest);
+                volume(out,camera,puff.texture,(float)at.x,(float)at.y+lift,(float)at.z,width,
+                        .16f+.035f*rest,f.angle+t*.04f,1,density,color,flash);
+            }
+        }
         int count=detail==8 ? puffs.length : detail==4 ? 16 : 9;
         int half=detail==8 && t<90 ? 2 : 1;
         float surge=1-(float)Math.exp(-t*.128f);
@@ -262,6 +328,9 @@ final class SkyDust extends TextureSheetParticle {
         var look=camera.getLookVector();
         var up=camera.getUpVector();
         var left=camera.getLeftVector();
+        var clip=GasSpace.clipper(Minecraft.getInstance().level,camera.getPosition(),cx,cy,cz,
+                1.45f*w*Math.max(1,squash));
+        if (clip!=null && clip.sealed()) return;
         for (int k=-half;k<=half;k++) {
             float depth=k/(half+.63f);
             float q=1-depth*depth;
@@ -275,11 +344,18 @@ final class SkyDust extends TextureSheetParticle {
                 float a=j<2 ? 1 : -1;
                 float b=j==1 || j==2 ? 1 : -1;
                 float dx=a*co-b*si,dy=a*si+b*co;
-                out.addVertex(cx-left.x*dx+up.x*dy+look.x*dz,
-                                cy+(-left.y*dx+up.y*dy+look.y*dz)*squash,cz-left.z*dx+up.z*dy+look.z*dz)
+                float x=cx-left.x*dx+up.x*dy+look.x*dz;
+                float y=cy+(-left.y*dx+up.y*dy+look.y*dz)*squash;
+                float z=cz-left.z*dx+up.z*dy+look.z*dz;
+                if (clip!=null) {
+                    clip.corner(j,x,y,z,a>0?1:0,b>0?0:1);
+                    continue;
+                }
+                out.addVertex(x,y,z)
                         .setUv(a>0 ? texture.getU1() : texture.getU0(),b>0 ? texture.getV0() : texture.getV1())
                         .setColor(alpha<<24|rgb).setLight(light);
             }
+            if (clip!=null) clip.emit(out,texture,alpha<<24|rgb,light);
         }
     }
 }

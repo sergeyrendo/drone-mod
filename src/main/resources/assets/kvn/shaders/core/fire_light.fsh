@@ -87,7 +87,9 @@ void main() {
         float cosine = dot(n,delta)*inversesqrt(max(0.01,d2));
         float incidence = (0.40+0.60*max(0.0,cosine))*smoothstep(-0.30,0.01,cosine);
         float falloff = 1.0-d2/(radius*radius);
-        float flux = FireEnergyRadius[2*i]*falloff*falloff*incidence/(1.0+0.22*d2);
+        float power = FireEnergyRadius[2*i];
+        float broad = smoothstep(6.0,21.0,power);
+        float flux = power*falloff*falloff*incidence/(1.0+mix(0.19,0.046,broad)*d2);
         if (flux<0.002) continue;
         vec3 ray = source-from;
         float lengthRay = length(ray);
@@ -101,6 +103,7 @@ void main() {
     // Apply light to the untouched scene, leaving texture detail and
     // ambient light in the shadows. Bright overlaps roll off smoothly.
     vec3 warmth = vec3(1.0,0.356,0.093)*mix(1.52,1.85,Night);
+    warmth += vec3(0.0,0.18,0.12)*smoothstep(1.6,9.0,energy);
     vec3 light = 1.0-exp(-energy*warmth);
     scene.rgb += (1.0-scene.rgb)*light*(0.56+0.57*scene.rgb);
     fragColor = scene;

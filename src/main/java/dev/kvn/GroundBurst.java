@@ -10,7 +10,6 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /** Preserve the point of contact before the crater removes its own floor.
  * Drone and cannon rounds already carry the hit material in their SkyBurst. */
@@ -33,7 +32,7 @@ public record GroundBurst(Vec3 point, SkyBurst.Kind material,float scale) implem
         if (ground==null) return;
         for (var player:level.players())
             if ((player.distanceToSqr(p)<=range*range || DroneView.sees(player,p))
-                    && NetworkRegistry.hasChannel(player.connection,FlightControl.GROUND_BURST.id()))
+                    && FlightControl.supports(player,FlightControl.GROUND_BURST))
                 PacketDistributor.sendToPlayer(player,ground);
     }
 

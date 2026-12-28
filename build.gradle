@@ -36,8 +36,9 @@ def launchingClient = 'runClient' in runTasks
 def pantsirBench = project.hasProperty('pantsirBench')
 def soundBench = project.hasProperty('soundBench')
 def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench')
-def voxyBench = pantsirBench && project.hasProperty('voxyBench')
-def benchDir = file(soundBench ? 'build/soundClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
+def voxyFpv = project.hasProperty('flightBench') && project.hasProperty('fpvCheck') && project.hasProperty('voxyBench')
+def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
+def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
         project.hasProperty('wingCheck') ? 'build/wingClient' : 'build/flightClient')
 def gameRun = runTasks.find { it in ['runClient', 'runGameTestServer', 'runServer'] }
 if (gameRun) {
@@ -62,7 +63,8 @@ neoForge {
                 gameDirectory = benchDir
                 systemProperty(soundBench ? 'kvn.sound.benchmark' :
                         pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
-                if (voxyBench) systemProperty 'kvn.voxy.benchmark', 'true'
+                if (voxyBench && pantsirBench) systemProperty 'kvn.voxy.benchmark', 'true'
+                if (voxyFpv) systemProperty 'kvn.flight.voxyFpv', 'true'
                 if (voxyBench && project.hasProperty('plumeFrames')) systemProperty 'kvn.plume.frames', 'true'
                 if (!pantsirBench && !soundBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
@@ -111,6 +113,10 @@ if (clientBench) {
             if (!source.exists()) throw new GradleException('Run runGameTestServer first')
             def dir = benchDir
             if (voxyBench) {
+                if (voxyFpv) copy {
+                    from 'build/voxyClient/config/voxy-config.json', 'build/voxyClient/config/voxy-client.toml'
+                    into new File(dir,'config')
+                }
                 copy {
                     from 'build/voxy-check/voxy.jar', 'build/voxy-check/sodium.jar'
                     rename 'sodium.jar', 'sodium-neoforge-0.8.13+mc1.21.1.jar'

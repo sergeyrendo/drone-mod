@@ -81,10 +81,14 @@ final class BlastFlow {
         var box=AABB.ofSize(position,width,width,width);
         var allowed=Entity.collideBoundingBox(null,movement,box,level,List.of());
         double blocked=movement.subtract(allowed).horizontalDistance();
-        // Hot gas turns upward at a wall, and slips sideways under a ceiling.
+        // Split the blocked flow along the wall. A head-on hit sends lobes
+        // in both directions until a free edge lets them round the corner.
         if (blocked>1e-5 || allowed.y+1e-5<movement.y) {
-            double side=(clockwise ? .6 : -.6)*(blocked+Math.max(0,movement.y-allowed.y));
-            var turn=new Vec3(-movement.z,0,movement.x).normalize().scale(side).add(0,blocked*.55,0);
+            double side=(clockwise ? .80 : -.80)*(blocked+Math.max(0,movement.y-allowed.y));
+            var normal=blocked>1e-5 ? movement.subtract(allowed) : movement;
+            var along=new Vec3(-normal.z,0,normal.x);
+            if (along.lengthSqr()<1e-10) along=new Vec3(1,0,0);
+            var turn=along.normalize().scale(side).add(0,blocked*.42,0);
             allowed=allowed.add(Entity.collideBoundingBox(null,turn,box.move(allowed),level,List.of()));
         }
         position=position.add(allowed);

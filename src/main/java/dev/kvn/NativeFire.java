@@ -9,10 +9,15 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import ru.player.firesystem.fire.FireConfig;
 import ru.player.firesystem.fire.FireMaterials;
@@ -52,6 +57,30 @@ public final class NativeFire {
     private int contactBudget, smokeBudget;
 
     public NativeFire() { indices.defaultReturnValue(-1); }
+
+    /** Seed the surviving, exposed rim of a hit. Spread and burnout remain
+     * the responsibility of the ordinary world fire solver. */
+    public static void igniteImpact(ServerLevel level,Entity source,Vec3 point) {
+        if (!FireConfig.enabled() || !level.getGameRules().getBoolean(GameRules.RULE_DOFIRETICK)) return;
+        var origin=BlockPos.containing(point);
+        if (!level.hasChunkAt(origin) || !level.getFluidState(origin).isEmpty()) return;
+        Player player=source instanceof Drone drone ? drone.operator()
+                : source instanceof Grenade grenade && grenade.getOwner() instanceof Player owner ? owner : null;
+        int remaining=source instanceof Grenade ? 2 : 5;
+        double radius=source instanceof Grenade ? 1.85 : 3.15;
+        var fire=WorldFire.get(level);
+        for (var cursor:BlockPos.withinManhattan(origin,3,3,3)) {
+            if (cursor.distToCenterSqr(point)>radius*radius || !level.hasChunkAt(cursor)
+                    || !level.getWorldBorder().isWithinBounds(cursor)) continue;
+            var state=level.getBlockState(cursor);
+            if (state.isAir() || !state.getFluidState().isEmpty() || !FireMaterials.burnable(state,level,cursor)
+                    || fire.burning(cursor) || player!=null && !level.mayInteract(player,cursor)) continue;
+            var hit=level.clip(new ClipContext(point,Vec3.atCenterOf(cursor),ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.ANY,source));
+            if (hit.getType()!=HitResult.Type.MISS && !cursor.equals(hit.getBlockPos())) continue;
+            if (fire.igniteBlock(level,cursor.immutable(),1) && --remaining==0) break;
+        }
+    }
 
     public static void stain(ServerLevel level, BlockPos pos, boolean surface) {
         if (!surface) WorldFire.soot(level, pos, 2);
