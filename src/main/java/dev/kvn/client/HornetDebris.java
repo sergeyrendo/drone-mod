@@ -35,8 +35,8 @@ import static dev.kvn.client.HornetSkin.Face;
 public final class HornetDebris {
     private static final ArrayDeque<Piece> pieces=new ArrayDeque<>();
     private static final int LIMIT=256, AIR_LIMIT=20*30, GROUND_LIFE=20*120;
-    private static int impactCooldown;
-    private static Impact impact;
+    private static int impactCooldown,passCooldown;
+    private static Impact impact,pass;
 
     private record Impact(KvnMod.FlightSound sound,Vec3 point,float gain,float pitch,double score) {}
 
@@ -52,8 +52,8 @@ public final class HornetDebris {
     @SubscribeEvent public static void unload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             pieces.clear();
-            impactCooldown=0;
-            impact=null;
+            impactCooldown=passCooldown=0;
+            impact=pass=null;
             HornetSkin.clear();
         }
     }
@@ -198,7 +198,7 @@ public final class HornetDebris {
         final Quaternionf rotation;
         final Vector3f thinAxis;
         final boolean panel;
-        boolean hitGround;
+        boolean hitGround,passed;
         Quaternionf groundRotation;
         final float spin,tilt,yaw,flutter;
         Vec3 previous,pos,velocity;
@@ -250,6 +250,25 @@ public final class HornetDebris {
             return contact.add(0,pivot.dot(localUp)-bottom+.003,0);
         }
 
+        // Trigger just before closest approach, after clipping the path against blocks.
+        // A burst can contain hundreds of tiny pieces. Only the loudest pass wins.
+        private void passSound(Vec3 eye,Vec3 next) {
+            if (passed || hitGround || age<3 || age>35) return;
+            var step=next.subtract(pos);
+            double speed2=step.lengthSqr();
+            if (speed2<.17) return;
+            double t=eye.subtract(pos).dot(step)/speed2;
+            if (t<0 || t>2) return;
+            double distance=eye.distanceTo(pos.add(step.scale(t)));
+            if (distance>5.5) return;
+            passed=true;
+            if (passCooldown>0) return;
+            float speed=(float)Math.sqrt(speed2);
+            float gain=(panel?.58f:.43f)*Math.min(1,speed)*(float)(1-distance/6);
+            if (gain>.06f && (pass==null || gain>pass.score))
+                pass=new Impact(KvnMod.HORNET_PASS,pos,gain,Mth.clamp((panel?.78f:1.08f)+speed*.13f+spin*.16f,.8f,1.42f),gain);
+        }
+
         // Only the strongest audible first contact in a short interval gets a voice.
         private void impactSound(Minecraft mc,Vec3 contact) {
             if (hitGround) return;
@@ -259,13 +278,13 @@ public final class HornetDebris {
             var point=contact.add(0,.035,0);
             double range=mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
             if (range>=sound.radius()) return;
-            float gain=(panel?.48f:.32f)*Math.min(1,(float)-velocity.y*1.8f);
+            float gain=(panel?.60f:.43f)*Math.min(1,(float)-velocity.y*1.8f);
             double score=gain*(1-range/sound.radius());
             if (impact==null || score>impact.score)
-                impact=new Impact(sound,point,gain,1+spin*.52f,score);
+                impact=new Impact(sound,point,gain,1+spin*.31f,score);
         }
 
-        boolean tick(Minecraft mc) {
+        boolean tick(Minecraft mc,Vec3 eye) {
             if (++age>=expires) return true;
             previous=pos;
             if (settledAt!=0) {
@@ -291,6 +310,7 @@ public final class HornetDebris {
                     if (normal.y>0 && velocity.lengthSqr()<.012) next=land(hit.getLocation());
                 }
             }
+            passSound(eye,next);
             pos=next;
             return false;
         }
@@ -300,7 +320,14 @@ public final class HornetDebris {
         var mc=Minecraft.getInstance();
         if (mc.isPaused() || mc.level==null || mc.player==null) return;
         if (impactCooldown>0) impactCooldown--;
-        pieces.removeIf(p->p.tick(mc));
+        if (passCooldown>0) passCooldown--;
+        Vec3 eye=mc.gameRenderer.getMainCamera().getPosition();
+        pieces.removeIf(p->p.tick(mc,eye));
+        if (pass!=null) {
+            DroneAudio.playAt(mc,pass.sound,pass.point,SoundSource.BLOCKS,pass.gain,pass.pitch);
+            pass=null;
+            passCooldown=6;
+        }
         if (impact!=null) {
             DroneAudio.playAt(mc,impact.sound,impact.point,SoundSource.BLOCKS,impact.gain,impact.pitch);
             impact=null;

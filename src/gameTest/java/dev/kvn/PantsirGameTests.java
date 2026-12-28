@@ -17,6 +17,66 @@ import java.util.function.Consumer;
 @GameTestHolder("kvn")
 @PrefixGameTestTemplate(false)
 public final class PantsirGameTests {
+    @GameTest(template="steps",timeoutTicks=30,skyAccess=true)
+    public static void pantsirSight(GameTestHelper test) {
+        double distance=0,peak=0;
+        int ticks=0;
+        while (distance<18000 && ticks<2400) {
+            double step=PantsirMissile.step(ticks++);
+            peak=Math.max(peak,step);
+            distance+=step;
+        }
+        test.assertTrue(Math.abs(peak*20-1300.0/3)<0.001 && Math.abs(360000.0/ticks-700.0/3)<2,
+                "Missile speed curve "+ticks+" ticks, peak "+peak);
+        var level=test.getLevel();
+        var truck=test.spawn(KvnMod.PANTSIR_ENTITY.get(),5,2,7);
+        var base=truck.blockPosition();
+        for (int x=-4;x<=4;x++) for (int z=-6;z<=8;z++)
+            level.setBlock(base.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        truck.setYRot(0);
+        test.assertTrue(SkyBallistics.speed(truck)*20==960,"30 mm muzzle velocity");
+        var gunner=KvnGameTests.crewMember(test);
+        gunner.setPos(truck.position());
+        gunner.startRiding(truck,true);
+        truck.controls(gunner,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
+        gunner.setYRot(0);
+        gunner.setXRot(0);
+        test.runAtTickTime(4,()->{
+            truck.controls(gunner,LAUNCH);
+            var shot=level.getEntitiesOfClass(PantsirMissile.class,truck.getBoundingBox().inflate(6)).getFirst();
+            test.runAtTickTime(10,()->{
+                test.assertTrue(shot.rail(1)==null && shot.isAlive(),"Missile has not left tube");
+                gunner.setXRot(-67);
+                gunner.setYRot(-147);
+            });
+            test.runAtTickTime(12,()->{
+                test.assertTrue(shot.getDeltaMovement().normalize().dot(truck.barrelDirection(1))>0.98
+                                && shot.getDeltaMovement().normalize().dot(gunner.getLookAngle())<0.75,
+                        "Missile followed the mouse instead of the gun "+shot.getDeltaMovement()+" age="+shot.tickCount
+                        +" removed="+shot.isRemoved()+" owner="+(shot.getOwner()==gunner)+" role="+truck.seat(gunner));
+                // Redirect a second time to a single block above the test pad.
+                // One flight step is now much longer than the block thickness.
+                var state=new CompoundTag();
+                truck.addAdditionalSaveData(state);
+                state.putFloat("Elevation",78);
+                state.putFloat("Traverse",0);
+                truck.readAdditionalSaveData(state);
+                var marker=BlockPos.containing(truck.camera(SkyRanger.GUNNER,1).add(truck.barrelDirection(1).scale(59)));
+                level.setBlock(marker,Blocks.GLASS.defaultBlockState(),2);
+                truck.controls(gunner,FREE_LOOK);
+                test.runAtTickTime(16,()->truck.controls(gunner,FREE_LOOK));
+                test.runAtTickTime(20,()->truck.controls(gunner,FREE_LOOK));
+                test.runAtTickTime(26,()->{
+                    test.assertTrue(shot.isRemoved() && shot.position().distanceTo(Vec3.atCenterOf(marker))<1,
+                            "Missed sighted block "+marker+" at "+shot.position());
+                    test.assertTrue(level.isEmptyBlock(marker),"Missile failed to destroy the target block");
+                    gunner.stopRiding();
+                    test.succeed();
+                });
+            });
+        });
+    }
+
     @GameTest(template="steps",timeoutTicks=20,skyAccess=true)
     public static void pantsirShellWave(GameTestHelper test) {
         var level=test.getLevel();
@@ -49,6 +109,75 @@ public final class PantsirGameTests {
         }
         test.assertTrue(radii.equals(java.util.List.of(2f,2f)),"Expected 0.5 TNT on surface and in air, got "+radii);
         test.succeed();
+    }
+
+    @GameTest(template="steps",timeoutTicks=20,skyAccess=true)
+    public static void groundContact(GameTestHelper test) {
+        var level=test.getLevel();
+        var floor=test.absolutePos(new BlockPos(4,7,10));
+        var plane=KvnMod.HORNET_ENTITY.get().create(level);
+        var point=Vec3.atCenterOf(floor).add(0,.82,0);
+        level.setBlockAndUpdate(floor,Blocks.DIRT.defaultBlockState());
+        var dust=GroundBurst.sample(level,plane,point,1.55f,.95);
+        test.assertTrue(dust!=null && dust.material()==SkyBurst.Kind.SOIL
+                && Math.abs(dust.point().y-floor.getY()-1)<.001,"Missing surface dust");
+        test.assertTrue(GroundBurst.sample(level,plane,point.add(0,2,0),1.55f,.95)==null,"Dust in mid-air");
+        level.setBlockAndUpdate(floor.above(),Blocks.WATER.defaultBlockState());
+        test.assertTrue(GroundBurst.sample(level,plane,point,1.55f,.95)==null,"Dust underwater");
+        test.succeed();
+    }
+
+    @GameTest(template="steps",timeoutTicks=20,skyAccess=true)
+    public static void pantsirStopsAtTimber(GameTestHelper test) {
+        var level=test.getLevel();
+        var truck=test.spawn(KvnMod.PANTSIR_ENTITY.get(),5,2,3);
+        var start=test.absolutePos(new BlockPos(5,9,5));
+        var pivot=Vec3.atCenterOf(start);
+        var trunk=start.south(6);
+        level.setBlockAndUpdate(trunk,Blocks.OAK_LOG.defaultBlockState());
+        var predicted=level.clip(SkyBallistics.prediction(pivot,pivot.add(0,0,12),truck));
+        test.assertTrue(predicted.getBlockPos().equals(trunk),"Pantsir prediction ignored log");
+        var target=test.spawn(EntityType.IRON_GOLEM,5,9,15);
+        target.setNoGravity(true);
+        target.setNoAi(true);
+        truck.cannon.fire(level,truck,KvnGameTests.crewMember(test),pivot,new Vec3(0,0,1));
+        test.runAtTickTime(5,()->{
+            test.assertTrue(level.getBlockState(trunk).is(Blocks.OAK_LOG),"Round destroyed tree before detonation");
+            test.assertTrue(target.getHealth()==target.getMaxHealth(),"Round passed through tree");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=20,skyAccess=true)
+    public static void pantsirCannonPreservesBlocks(GameTestHelper test) {
+        var level=test.getLevel();
+        var truck=KvnMod.PANTSIR_ENTITY.get().create(level);
+        var crew=KvnGameTests.crewMember(test);
+        var wall=test.absolutePos(new BlockPos(5,7,9));
+        var blocks=java.util.List.of(Blocks.OAK_PLANKS,Blocks.GLASS,Blocks.WHITE_WOOL,Blocks.TNT);
+        for (int i=0;i<blocks.size();i++) level.setBlockAndUpdate(wall.east(i),blocks.get(i).defaultBlockState());
+        for (int i=0;i<blocks.size();i++) {
+            var pos=wall.east(i);
+            var face=Vec3.atCenterOf(pos).add(0,0,-.5);
+            var hit=new net.minecraft.world.phys.BlockHitResult(face,net.minecraft.core.Direction.NORTH,pos,false);
+            SkySight.impact(level,truck,crew,SkyBurst.pantsirRound(truck,i),
+                    new SkySight.Hit(face,null,hit),new Vec3(0,0,1));
+        }
+        var near=Vec3.atCenterOf(wall.east()).add(0,0,-.85);
+        SkySight.impact(level,truck,crew,12,new SkySight.Hit(near,null,null),new Vec3(0,0,1));
+        var mob=EntityType.PIG.create(level);
+        mob.setPos(near);
+        level.addFreshEntity(mob);
+        SkySight.impact(level,truck,crew,13,new SkySight.Hit(near,mob,null),new Vec3(0,0,1));
+        test.runAtTickTime(5,()->{
+            var fires=ru.player.firesystem.fire.WorldFire.get(level);
+            for (int i=0;i<blocks.size();i++) {
+                var pos=wall.east(i);
+                test.assertTrue(level.getBlockState(pos).is(blocks.get(i)) && !fires.burning(pos),
+                        "Cannon altered or ignited "+blocks.get(i));
+            }
+            test.succeed();
+        });
     }
 
     @GameTest(template="steps",timeoutTicks=150,skyAccess=true)
@@ -195,7 +324,49 @@ public final class PantsirGameTests {
         });
     }
     private static final FlightControl.Crew LAUNCH=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,false,true,false);
+    private static final FlightControl.Crew FREE_LOOK=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,true,false);
     private static final FlightControl.Crew PARK=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,false,false,true);
+
+    @GameTest(template="steps",timeoutTicks=28,skyAccess=true)
+    public static void pantsirReleaseLock(GameTestHelper test) {
+        var base=test.absolutePos(new BlockPos(5,2,7));
+        for (int x=-4;x<=4;x++) for (int z=-6;z<=8;z++)
+            test.getLevel().setBlock(base.offset(x,-1,z),Blocks.BEDROCK.defaultBlockState(),2);
+        var truck=test.spawn(KvnMod.PANTSIR_ENTITY.get(),5,2,7);
+        truck.setPos(Vec3.atBottomCenterOf(base));
+        truck.setYRot(0);
+        var gunner=KvnGameTests.crewMember(test);
+        gunner.setPos(truck.position());
+        gunner.startRiding(truck,true);
+        truck.controls(gunner,new FlightControl.Crew(2,0,0,false,false,false,false,false,0,false,false));
+        var contact=test.spawn(EntityType.PARROT,5,12,9);
+        contact.setNoAi(true);
+        contact.setNoGravity(true);
+        contact.setPos(truck.position().add(0,24,6));
+        test.runAtTickTime(5,()->{
+            truck.controls(gunner,new FlightControl.Crew(0,0,0,false,false,false,true,true,contact.getId(),false,false));
+            test.assertTrue(truck.lockId()==contact.getId(),"Cannot lock before release test");
+            truck.controls(gunner,LAUNCH);
+            var shot=test.getLevel().getEntitiesOfClass(PantsirMissile.class,new AABB(base).inflate(6)).getFirst();
+            test.runAtTickTime(13,()->{
+                test.assertTrue(shot.rail(1)==null && shot.getDeltaMovement().y>0,"Expected flight toward radar contact");
+                truck.controls(gunner,new FlightControl.Crew(0,0,0,false,false,false,false,true,0,false,false));
+                gunner.setYRot(0);
+                gunner.setXRot(42);
+                truck.controls(gunner,FREE_LOOK);
+                var point=truck.missileAim(SkyRadar.RANGE);
+                test.assertTrue(truck.lockId()<0 && point.y>truck.getY()+4,"Unexpected gun point after release");
+                test.runAtTickTime(15,()->{
+                    test.assertTrue(contact.isAlive() && shot.isAlive() && shot.getDeltaMovement().normalize()
+                            .dot(point.subtract(shot.position()).normalize())>0.99,
+                            "Did not return to gun sight "+shot.position()+" / "+point);
+                    shot.discard();
+                    gunner.stopRiding();
+                    test.succeed();
+                });
+            });
+        });
+    }
 
     @GameTest(template="steps",timeoutTicks=52,skyAccess=true)
     public static void pantsirCrossing(GameTestHelper test) {
@@ -228,7 +399,7 @@ public final class PantsirGameTests {
             int tick=i;
             test.runAtTickTime(5+i,()->{
                 if (contact.isAlive()) contact.setPos(start.add(1.2*tick,0,0));
-                if (tick==10) {
+                if (tick==7) {
                     var shot=fired.get();
                     Vec3 ray=SkyRadar.center(contact,1).subtract(shot.position()).normalize();
                     test.assertTrue(shot.getDeltaMovement().normalize().x>ray.x,"No lead on crossing target");
@@ -326,7 +497,10 @@ public final class PantsirGameTests {
             copy.readAdditionalSaveData(tag);
             test.assertTrue(copy.missiles()==11 && copy.hatchTime(4,1)==11,"Tube/door save and restore");
             test.runAtTickTime(32,()->{
-                test.assertTrue(shot.isRemoved() && !target.isAlive(),"Missile failed to intercept aircraft");
+                test.assertTrue(shot.isRemoved() && !target.isAlive(),"Missile failed to intercept aircraft"+
+                        " at "+shot.position().subtract(truck.position())+" removed="+shot.isRemoved()+
+                        " age="+shot.tickCount+" lock="+truck.lockId()+" contact="+target.position().subtract(truck.position())+
+                        " alive="+target.isAlive());
                 test.assertTrue(truck.radarAngle(1)!=0,"Radar did not turn");
                 truck.controls(crew,new FlightControl.Crew(0,0,0,true,false,false,false,false,0,false,false));
             });

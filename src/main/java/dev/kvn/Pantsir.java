@@ -116,6 +116,18 @@ public final class Pantsir extends SkyRanger {
 
     @Override public Vec3 radarOrigin(float t) { return worldPoint(turretPoint(0,76.4,SCAN.z,t),t); }
     @Override public Vec3 gunnerEye(float t) { return worldPoint(turretPoint(0,68,9,t),t); }
+
+    /** Distance along the actual gun axis. The edge of loaded terrain isn't a target. */
+    public double gunRange() {
+        var pivot=camera(GUNNER,1);
+        var hit=SkySight.trace(this,pivot,barrelDirection(1));
+        return hit.block()!=null || hit.entity()!=null ? pivot.distanceTo(hit.point()) : 0;
+    }
+
+    Vec3 missileAim(double range) {
+        double hit=gunRange();
+        return camera(GUNNER,1).add(barrelDirection(1).scale(hit>0 ? hit : Math.max(SkyRadar.RANGE,range)));
+    }
     @Override public Vec3 enginePosition() { return worldPoint(new Vec3(0,25,-54),1); }
     @Override public Vec3 exhaust(float x,float age,float t) {
         return worldPoint(new Vec3(19,39+age*1.4,-39+age),t);
@@ -145,7 +157,8 @@ public final class Pantsir extends SkyRanger {
         if (overheated()) gunner.displayClientMessage(Component.translatable("kvn.sky.optic.overheat"),true);
         var direction=barrelDirection(1);
         var center=camera(GUNNER,1);
-        double distance=solution==null ? 96 : Math.max(6,solution.aim().distanceTo(center));
+        double distance=solution==null ? gunRange() : solution.aim().distanceTo(center);
+        distance=distance>0 ? Math.max(6,distance) : SkyBallistics.RANGE;
         var aim=center.add(direction.scale(distance));
         // Alternate sides even on the last partial salvo of a belt or heat cycle.
         for (int n=0;n<count;n++) {

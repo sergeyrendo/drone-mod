@@ -13,6 +13,9 @@ final class SkyEffectView {
     private SkyEffectView() {}
 
     static float depthScale(double distance) {
+        // Voxy resolves its terrain depth into the extended world projection.
+        // Compressing these positions would draw effects in front of hills.
+        if (VoxyView.active()) return 1;
         float depth = Math.max(16, Minecraft.getInstance().gameRenderer.getRenderDistance() * 0.70f);
         return distance <= depth ? 1 : (float)(depth / distance);
     }

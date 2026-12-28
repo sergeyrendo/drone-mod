@@ -113,7 +113,7 @@ final class SkySight {
 
     static int clearance(SkyRanger sky,Vec3 pivot,Vec3 direction,double ticks) {
         Vec3 muzzle = pivot.add(direction.scale(SkyBallistics.MUZZLE));
-        Vec3 velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
+        Vec3 velocity = direction.scale(SkyBallistics.speed(sky)).add(sky.getDeltaMovement());
         var endPoint=SkyBallistics.position(muzzle,velocity,ticks);
         if (!SkyRoute.ready((ServerLevel)sky.level(),pivot,endPoint)) return SkyRanger.ACQUIRING;
         Vec3 start = pivot;
@@ -133,7 +133,7 @@ final class SkySight {
     void fire(ServerLevel level,SkyRanger sky,Player gunner,Vec3 pivot,Vec3 muzzle,Vec3 direction,long id) {
         var obstruction = shotSegment(level,sky,gunner,pivot,muzzle,false);
         if (obstruction != null) muzzle = obstruction.point();
-        var velocity = direction.scale(SkyBallistics.SPEED).add(sky.getDeltaMovement());
+        var velocity = direction.scale(SkyBallistics.speed(sky)).add(sky.getDeltaMovement());
         var kind=sky instanceof Pantsir ? SkyBurst.Kind.SALVO : SkyBurst.Kind.SHOT;
         FlightControl.broadcast(level,sky,new SkyBurst(id,kind,muzzle,velocity));
         if (obstruction != null) {
@@ -249,22 +249,26 @@ final class SkySight {
         // and entities are not shielded by the impact block itself.
         Vec3 p=hit.block()==null ? hit.point() : hit.point().relative(hit.block().getDirection(),0.015);
         var block=hit.block();
-        float power=sky instanceof Pantsir ? PANTSIR_SHELL_POWER : SHELL_POWER;
-        boolean fuel=block!=null && flammable(level,block.getBlockPos());
+        boolean preserveTerrain=sky instanceof Pantsir;
+        float power=preserveTerrain ? PANTSIR_SHELL_POWER : SHELL_POWER;
         // AFS also listens for vanilla TNT. Give the shell exactly one fire
         // path, with the real pre-blast material and surviving contact face.
         FireSystemApi.withoutVanillaExplosionFire(()->{
             Explosion blast;
-            if (block!=null) {
+            // ShellBlast explicitly breaks the impact block and can ignite
+            // neighbours. Pantsir cannon shells must skip both paths, even
+            // when a round detonates in the air or against a mob by a wall.
+            if (block!=null && !preserveTerrain) {
+                boolean fuel=flammable(level,block.getBlockPos());
                 var shell=new ShellBlast(level,sky,gunner,p,power,block.getBlockPos());
                 if (shell.detonate(level,block,flight) && fuel) ignite(level,block);
                 blast=shell;
             } else {
-                var direct=sky instanceof Pantsir && hit.entity() instanceof net.minecraft.world.entity.LivingEntity
+                var direct=preserveTerrain && hit.entity() instanceof net.minecraft.world.entity.LivingEntity
                         ? new PantsirDamage(sky,gunner,hit.entity()) : null;
                 blast=level.explode(sky,direct==null ? level.damageSources().explosion(sky,gunner) : direct,
                     direct==null ? null : direct.calculator(),
-                    p.x,p.y,p.z,power,false,Level.ExplosionInteraction.TNT,false,
+                    p.x,p.y,p.z,power,false,preserveTerrain ? Level.ExplosionInteraction.NONE : Level.ExplosionInteraction.TNT,false,
                     ParticleTypes.EXPLOSION,ParticleTypes.EXPLOSION_EMITTER,SoundEvents.GENERIC_EXPLODE);
             }
             blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);

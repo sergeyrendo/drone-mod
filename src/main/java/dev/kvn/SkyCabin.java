@@ -6,6 +6,7 @@ import net.minecraft.util.Mth;
 public final class SkyCabin {
     private final int[] riders={-1,-1,-1};
     private final int[] age=new int[3];
+    private final float[] belt=new float[3], oldBelt=new float[3];
     private float horizontal,vertical,oldHorizontal,oldVertical;
     private float wheelRate,wheel,gas,brake,oldWheel,oldGas,oldBrake;
 
@@ -26,6 +27,20 @@ public final class SkyCabin {
         wheel=Mth.clamp(wheel+wheelRate,-1,1);
         gas=Mth.approach(gas,(input&4)!=0 ? 1 : 0,0.14f);
         brake=Mth.approach(brake,(input&8)!=0 ? 1 : 0,0.20f);
+    }
+
+    void belts(int mask) {
+        for (int i=0;i<3;i++) {
+            float target=riders[i]>=0 && (mask&(2<<i))!=0 ? 1 : 0;
+            // Never inherit the previous occupant's hand pose on a seat change.
+            if (age[i]==1) belt[i]=target;
+            oldBelt[i]=belt[i];
+            belt[i]=Mth.approach(belt[i],target,target==1 ? 1f/28 : 1f/20);
+        }
+    }
+
+    public float belt(int role,float partial) {
+        return Mth.lerp(partial,oldBelt[role-1],belt[role-1]);
     }
 
     void turret(float yawDelta,float liftDelta) {

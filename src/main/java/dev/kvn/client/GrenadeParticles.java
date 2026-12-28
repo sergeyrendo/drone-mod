@@ -31,12 +31,13 @@ public final class GrenadeParticles {
     public static void play(GrenadeBurst burst) {
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
+        FireHeat.flash(burst.center().add(0,0.36,0),3,11,6);
         if (burst.impact() != null) {
             float scale=burst.kind().particleSize() / Grenade.Kind.OFSP_25.particleSize();
             var sound=burst.origin()==GrenadeBurst.Origin.KVN ? KvnMod.KVN_BLAST : KvnMod.FPV_BLAST;
             var point=burst.center().add(burst.impact().vector().scale(.08));
             DroneAudio.explosion(mc,sound,point,Mth.clamp(1.19f-.19f*scale,.88f,1.12f));
-            if (mc.gameRenderer.getMainCamera().getPosition().distanceToSqr(point)<=128*128)
+            if (VoxyView.active() || mc.gameRenderer.getMainCamera().getPosition().distanceToSqr(point)<=128*128)
                 SkyParticles.playImpact(burst.impact(),scale);
             return;
         }
@@ -159,6 +160,7 @@ public final class GrenadeParticles {
         }
 
         @Override public ParticleRenderType getRenderType() {
+            if (VoxyView.active()) return type==KvnMod.SMOKE.get() ? SkyParticles.SMOKE : SkyParticles.GAS;
             return ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
         }
     }

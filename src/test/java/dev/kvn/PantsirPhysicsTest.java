@@ -58,6 +58,13 @@ public final class PantsirPhysicsTest {
     }
 
     private static void drive() {
+        var highway=List.of(new Surface(new AABB(-20,-1,-2200,20,0,20),P.grip));
+        var straight=place(0,0);
+        for (int i=0;i<60/DT;i++) straight.advance(highway,1,0,DT);
+        double speedKmh=straight.velocity.horizontalDistance()*3.6;
+        System.out.printf(Locale.ROOT,"Pantsir road speed %.3f km/h%n",speedKmh);
+        check(Math.abs(speedKmh-90)<0.05,"Pantsir top speed on a level road");
+
         var body=place(0,0);
         var split=List.of(new Surface(new AABB(-10,-1,-40,1,0,40),P.grip),
                 new Surface(new AABB(1,-1,-40,10,0,40),P.grip));

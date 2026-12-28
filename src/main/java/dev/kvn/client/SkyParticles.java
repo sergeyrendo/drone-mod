@@ -55,6 +55,7 @@ import static dev.kvn.SkyBurst.Kind.*;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class SkyParticles {
     private static final Map<Long,Sprite> tracers = new HashMap<>();
+    private static SpriteSet blastTextures;
     private static final ArrayDeque<Sprite> powder=new ArrayDeque<>();
     private static long lastTick;
     private static int detailBudget;
@@ -66,6 +67,9 @@ public final class SkyParticles {
     // cutting holes in one another when multiple rounds overlap in projection.
     private static final ParticleRenderType LIGHT = new Sheet(true);
     static final ParticleRenderType GAS = new Sheet(false);
+    public static boolean distantSheet(ParticleRenderType sheet) {
+        return sheet==GAS || sheet==LIGHT || sheet==SMOKE;
+    }
     private static ShaderInstance smokeShader;
     public static final ParticleRenderType SMOKE = (tess,textures) -> {
         var builder=GAS.begin(tess,textures);
@@ -106,8 +110,10 @@ public final class SkyParticles {
     @SubscribeEvent public static void register(RegisterParticleProvidersEvent event) {
         event.registerSpriteSet(PANTSIR_SMOKE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new PantsirSmoke(level,x,y,z,dx,dy,dz,frames));
-        event.registerSpriteSet(SKY_HIT.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
-                new SkyBlast(level,x,y,z,frames,SMOKE));
+        event.registerSpriteSet(SKY_HIT.get(),frames -> {
+            blastTextures=frames;
+            return (type,level,x,y,z,dx,dy,dz) -> new SkyBlast(level,x,y,z,frames,SMOKE);
+        });
         event.registerSpriteSet(SKY_KINDLE.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                 new Kindling(level,x,y,z,dx,dy,dz,frames));
         for (var entry : List.of(SKY_MUZZLE,SKY_GLOW,SKY_TRACER,SKY_PUFF,
@@ -115,6 +121,12 @@ public final class SkyParticles {
             event.registerSpriteSet(entry.get(),frames -> (type,level,x,y,z,dx,dy,dz) ->
                     new Sprite(level,x,y,z,dx,dy,dz,type,frames));
         }
+    }
+
+    public static void ground(dev.kvn.GroundBurst burst) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || blastTextures==null) return;
+        SkyDust.emit(mc.level,burst.point(),new Vec3(0,1,0),burst.material(),blastTextures,SMOKE,burst.scale());
     }
 
     static void clear() {
@@ -385,6 +397,7 @@ public final class SkyParticles {
         budget(mc.level);
         var rand = mc.level.random;
         if (burst.kind()==LAUNCH) {
+            FireHeat.flash(p,3.4f,10,6);
             emit(SKY_GLOW,p,n.scale(0.12),0.32f,2,0xffb442,0.7f);
             for (int i=0;i<5 && detailBudget>0;i+=step) {
                 detailBudget--;
@@ -395,6 +408,7 @@ public final class SkyParticles {
             return;
         }
         if (burst.kind()==MISSILE_BLAST) {
+            FireHeat.flash(p.add(0,0.7,0),4.2f,17,10);
             PantsirMissileRenderer.finish(-(int)burst.round(),p);
             var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
             if (cloud instanceof SkyBlast volume) volume.ignite(burst.round(),n,MISSILE_BLAST,step,4.7f);
@@ -433,7 +447,9 @@ public final class SkyParticles {
             // straight down the barrel, so attenuate the flare in that view.
             // Stagger the cores so both adjacent bores remain legible from the side.
             Vec3 front = pair ? p.add(n.scale(0.10+0.22*(burst.round()&1))) : p;
-            boolean distant=range>128 || SkyEffectView.depthScale(range)<1;
+            if (!pair || (burst.round()&1)==0) FireHeat.flash(front,1.6f,7,2);
+            boolean distant=range>128 || SkyEffectView.depthScale(range)<1
+                    || VoxyView.active() && range>mc.gameRenderer.getRenderDistance()*0.65;
             var flash=emit(SKY_MUZZLE,front,n.scale(0.12),pair && !distant ? 0.13f : 0.48f+rand.nextFloat()*0.11f,1,0xffedcf,
                     optic ? 0.14f : distant ? 0.84f : 1);
             if (flash!=null) {
@@ -515,6 +531,7 @@ public final class SkyParticles {
         boolean hot = air || metal || burst.kind()==STONE;
         Vec3 at = p.add(n.scale(0.065));
         Vec3 blast=at.add(n.scale(air ? 0 : 0.13));
+        if (hot) FireHeat.flash(blast,1.85f,7,3);
         if (blastBudget<=0) return;
         // Debris from nearby impacts cannot exhaust the cloud allowance.
         int detail=blastBudget--<=3 ? 4 : step;
@@ -755,7 +772,11 @@ public final class SkyParticles {
             stopped = next!=predicted;
             var player = Minecraft.getInstance().player;
             if (player!=null && level.hasChunkAt(BlockPos.containing(next))) {
-                var block = level.clip(SkyBallistics.prediction(from,next,player));
+                // The shooter may be outside entity tracking range. SALVO is
+                // the Pantsir packet and uses the first solid collision face.
+                var block=level.clip(round.kind()==SALVO
+                        ? new ClipContext(from,next,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player)
+                        : SkyBallistics.prediction(from,next,player));
                 if (block.getType()!=HitResult.Type.MISS) {
                     next=block.getLocation();
                     stopped=true;
@@ -773,7 +794,7 @@ public final class SkyParticles {
         @Override public int getLightColor(float partial) {
             if (lit) return LightTexture.FULL_BRIGHT;
             if (!muzzleGas && !barrelSmoke) return super.getLightColor(partial);
-            if (powderAmbient<0) powderAmbient=level.hasChunkAt(BlockPos.containing(x,y,z))
+            if (powderAmbient<0) powderAmbient=VoxyView.loaded(level,x,z)
                     ? super.getLightColor(partial) : LightTexture.pack(0,15);
             return powderLight(powderAmbient,age+partial,muzzleGas);
         }

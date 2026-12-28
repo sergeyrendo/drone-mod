@@ -73,7 +73,7 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
         var prev=m.getPosition(0);
         Vec3 step=m.position().subtract(prev);
         double distance=step.length();
-        if (distance<0.01 || distance>12) return;
+        if (distance<0.01) return;
         var tail=m.position().subtract(step.scale(PantsirMissile.LENGTH/distance));
         smoke(trail,tail);
     }
@@ -92,16 +92,20 @@ public final class PantsirMissileRenderer extends EntityRenderer<PantsirMissile>
         var mc=Minecraft.getInstance();
         var rng=mc.level.random;
         double distance=start.distanceTo(tail);
-        if (distance>24 || distance<0.01) return;
+        if (distance>3*PantsirMissile.MAX_STEP+PantsirMissile.LENGTH || distance<0.01) return;
         trail.length+=distance;
-        double range=tail.distanceTo(mc.gameRenderer.getMainCamera().getPosition());
-        if (range>256) return;
+        var eye=mc.gameRenderer.getMainCamera().getPosition();
+        double range=Math.min(start.distanceTo(eye),tail.distanceTo(eye));
+        int limit=VoxyView.active() ? dev.kvn.SkyBurst.VIEW_RANGE : 256;
+        if (range>limit+distance) return;
         var mode=mc.options.particles().get();
         double spacing=mode==ParticleStatus.MINIMAL || range>100 ? 1.4 :
                 mode==ParticleStatus.DECREASED || range>50 ? 0.85 : 0.42;
+        if (range>256) spacing=Math.max(spacing,Math.min(4.0,range*0.004));
         int count=Mth.ceil(distance/spacing);
         for (int i=0;i<count;i++) {
             var point=tail.lerp(start,(double)i/count);
+            if (point.distanceToSqr(eye)>limit*limit) continue;
             var rise=Vec3.ZERO.offsetRandom(rng,0.026f).add(0.006,0.018,0);
             PantsirSmoke.trail(point,rise,(float)(0.6+0.24*spacing)+0.18f*rng.nextFloat(),
                     rng.nextBoolean()?0xfff9e9:0xd9d9d6,trail,trail.length-distance*i/count);

@@ -2,10 +2,16 @@ package dev.kvn.mixin;
 
 import dev.kvn.client.Display;
 import dev.kvn.client.FireDetail;
-import net.minecraft.client.Minecraft;
+import dev.kvn.client.FireHeat;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -14,11 +20,14 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ru.player.firesystem.client.FireLighting;
+import ru.player.firesystem.api.client.FireClientHooks;
 
 import java.util.List;
 
 @Mixin(value = FireLighting.class, remap = false)
 abstract class FireLightingMixin {
+    @Shadow private static List<FireLighting.Light> lights;
+
     // The light pass copies the *main* framebuffer. A drone renders to a different one.
     @Inject(method = "render0", at = @At("HEAD"), cancellable = true)
     private static void kvn$mainViewOnly(CallbackInfo ci) {
@@ -27,20 +36,21 @@ abstract class FireLightingMixin {
 
     @Inject(method = "gather", at = @At("RETURN"), cancellable = true)
     private static void kvn$nearLights(Vec3 camera, float partial, CallbackInfoReturnable<List<FireLighting.Light>> ci) {
-        var lights = ci.getReturnValue();
-        if (lights.isEmpty()) return;
-        int count = Math.min(lights.size(), FireDetail.budget(Minecraft.getInstance().options.particles().get(), 6));
-        for (int i = 0; i < count; i++) {
-            var light = lights.get(i);
-            float fade = FireDetail.fade(light.pos().distanceToSqr(camera), 64);
-            if (fade == 0) {
-                count = i;
-                break;
-            }
-            lights.set(i, new FireLighting.Light(light.pos(), Math.min(4.5f,light.energy()*1.28f)*fade,
-                    Math.min(20f,light.radius()*1.12f)));
-        }
-        if (count < lights.size()) ci.setReturnValue(lights.subList(0, count));
+        ci.setReturnValue(FireHeat.lights(ci.getReturnValue(),camera,partial));
+    }
+
+    // Respect any custom occluders supplied by a third-party renderer.
+    @WrapOperation(method="boxes",at=@At(value="INVOKE",
+            target="Lru/player/firesystem/api/client/FireClientHooks;shadowBoxes(Lnet/minecraft/world/entity/Entity;J)Ljava/util/List;"))
+    private static List<AABB> kvn$movingShadows(FireClientHooks hooks,Entity entity,long tick,Operation<List<AABB>> original) {
+        List<AABB> custom=original.call(hooks,entity,tick);
+        return custom!=null ? custom : FireHeat.shadow(entity);
+    }
+
+    // Only the final return is reached after AFS has actually applied its lighting.
+    @Inject(method="render0",at=@At("TAIL"))
+    private static void kvn$risingHeat(RenderLevelStageEvent event,CallbackInfo ci) {
+        FireHeat.draw(event,lights);
     }
 
     // Flicker can move the centroid across an eight-block grid boundary every

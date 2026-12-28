@@ -41,6 +41,35 @@ public final class DroneView {
     private static final int LOOKAHEAD = 56;
     private static final TicketType<Integer> ROUTE = TicketType.create("kvn_hornet_route", Integer::compare, LOOKAHEAD + 10);
     private static final Map<ServerPlayer, DroneView> LINKS = new HashMap<>();
+    private static final Set<UUID> DISTANT = new HashSet<>();
+
+    // Only send live KVN entities. Voxy supplies its own terrain and should
+    // never make a distant chunk eligible for vanilla block/light updates.
+    public static boolean distantEntity(net.minecraft.world.entity.Entity e) {
+        return e instanceof SkyRanger || e instanceof Drone || e instanceof Launcher
+                || e instanceof PantsirMissile || e instanceof IglaMissile
+                || e instanceof Grenade || e instanceof FlyingNet;
+    }
+
+    static void distantView(ServerPlayer player,boolean enabled) {
+        if (enabled ? DISTANT.add(player.getUUID()) : DISTANT.remove(player.getUUID()))
+            player.serverLevel().getChunkSource().move(player);
+    }
+
+    public static boolean distantTracking(ServerPlayer player,net.minecraft.world.entity.Entity entity) {
+        return distantEntity(entity) && player.level()==entity.level() && distant(player,entity.position())
+                // Igla starts hidden inside its tube. Pair before the reveal
+                // so its first visible tick doesn't depend on crossing a chunk.
+                && entity.broadcastToPlayer(player) && (entity instanceof IglaMissile || !entity.isInvisibleTo(player));
+    }
+
+    static boolean distant(ServerPlayer player,Vec3 pos) {
+        if (!DISTANT.contains(player.getUUID())) return false;
+        double limit=SkyBurst.VIEW_RANGE*SkyBurst.VIEW_RANGE;
+        if (player.distanceToSqr(pos)<=limit) return true;
+        var link=LINKS.get(player);
+        return link!=null && link.level==player.level() && link.drone.distanceToSqr(pos)<=limit;
+    }
     private static final Map<ServerPlayer, Chuyka.Receiver> RECEIVERS = new HashMap<>();
     private static final TicketType<Integer> RESUME = TicketType.create("kvn_resume", Integer::compare, 100);
     private record Pending(ServerLevel level, ItemStack radio, UUID id, int deadline) {}
@@ -252,6 +281,7 @@ public final class DroneView {
     }
 
     static boolean sees(ServerPlayer player, Vec3 pos) {
+        if (distant(player,pos)) return true;
         DroneView link = LINKS.get(player);
         return link != null && link.level == player.level() && link.drone.distanceToSqr(pos) <= 96 * 96;
     }
@@ -279,6 +309,7 @@ public final class DroneView {
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            DISTANT.remove(player.getUUID());
             RECEIVERS.remove(player);
             WAITING.remove(player);
             if (LINKS.containsKey(player)) LINKS.get(player).close(player);
@@ -287,6 +318,7 @@ public final class DroneView {
 
     @SubscribeEvent
     public static void stopped(ServerStoppedEvent event) {
+        DISTANT.clear();
         RECEIVERS.clear();
         WAITING.clear();
         LINKS.clear();

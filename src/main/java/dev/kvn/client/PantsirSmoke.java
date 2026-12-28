@@ -80,7 +80,11 @@ final class PantsirSmoke extends TextureSheetParticle {
 
     @Override public ParticleRenderType getRenderType() { return SkyParticles.SMOKE; }
     @Override public AABB getRenderBoundingBox(float t) { return getBoundingBox().inflate(2*radius); }
-    @Override public int getLightColor(float t) { return SkyParticles.powderLight(super.getLightColor(t),age+t,true); }
+    @Override public int getLightColor(float t) {
+        int ambient=VoxyView.active() && !VoxyView.loaded(level,x,z)
+                ? net.minecraft.client.renderer.LightTexture.pack(0,15) : super.getLightColor(t);
+        return SkyParticles.powderLight(ambient,age+t,true);
+    }
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         float t=age+partial;
@@ -94,6 +98,8 @@ final class PantsirSmoke extends TextureSheetParticle {
         float dz=(float)(Mth.lerp(partial,zo,z)-eye.z);
         float d2=dx*dx+dy*dy+dz*dz;
         float size=radius*(0.47f+0.58f*t/(t+3)+fraction*0.67f);
+        if (trail!=null && VoxyView.active() && d2>128*128)
+            size=Math.max(size,1.3f*SkyEffectView.pixelSize(Mth.sqrt(d2)));
         int half=d2<900 && age<90 ? 2 : d2<8100 && (trail!=null || age<240) ? 1 : 0;
         var look=camera.getLookVector();
         for (int layer=half;layer>=-half;layer--) {

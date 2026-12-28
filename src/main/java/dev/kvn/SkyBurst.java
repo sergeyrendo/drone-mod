@@ -52,7 +52,11 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
                     : e instanceof LivingEntity ? Kind.SOFT : Kind.METAL;
             return new SkyBurst(round,kind,hit.point(),flight.normalize().reverse());
         }
-        var pos = hit.block().getBlockPos();
+        return new SkyBurst(round,material(level,hit.block().getBlockPos()),hit.point(),
+                Vec3.atLowerCornerOf(hit.block().getDirection().getNormal()));
+    }
+
+    static Kind material(ServerLevel level,net.minecraft.core.BlockPos pos) {
         var state = level.getBlockState(pos);
         var sound = state.getSoundType(level,pos,null);
         Kind kind;
@@ -63,7 +67,7 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
         else if (sound==SoundType.METAL || sound==SoundType.COPPER || sound==SoundType.CHAIN
                 || sound==SoundType.ANVIL) kind = Kind.METAL;
         else kind = Kind.STONE;
-        return new SkyBurst(round,kind,hit.point(),Vec3.atLowerCornerOf(hit.block().getDirection().getNormal()));
+        return kind;
     }
 
     void write(FriendlyByteBuf buf) {

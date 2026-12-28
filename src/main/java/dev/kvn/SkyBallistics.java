@@ -18,6 +18,11 @@ import java.util.ArrayList;
 public final class SkyBallistics {
     public static final double MUZZLE = 4.33;
     public static final double SPEED = 10;
+    public static final double PANTSIR_SPEED = 960.0 / 20;
+
+    static double speed(SkyRanger sky) {
+        return sky instanceof Pantsir ? PANTSIR_SPEED : SPEED;
+    }
     static final double GRAVITY = 0.024;
     public static final int RANGE = SkyRadar.RANGE;
     // A steep shot takes longer than a horizontal one. Distance, not
@@ -29,7 +34,7 @@ public final class SkyBallistics {
                 || state.is(Blocks.MANGROVE_ROOTS) || state.getBlock() instanceof ru.player.firesystem.block.CharredBlocks.Log;
     }
 
-    /** Prediction only. The server checks permission and removes each timber block on contact. */
+    /** Only the SkyRanger round can pass through timber. */
     public static ClipContext prediction(Vec3 from, Vec3 to, Entity source) {
         return new Path(from,to,source,false);
     }
@@ -37,17 +42,18 @@ public final class SkyBallistics {
     // Vanilla walks voxels front-to-back. Collect contacts lazily during that
     // same traversal. Resolve them only after the first entity hit is known.
     static final class Path extends ClipContext {
-        private final boolean collect;
+        private final boolean collect,penetrateTimber;
         ArrayList<BlockHitResult> crossed;
 
         Path(Vec3 from,Vec3 to,Entity source,boolean collect) {
             super(from,to,Block.COLLIDER,Fluid.NONE,source);
             this.collect=collect;
+            this.penetrateTimber=!(source instanceof Pantsir);
         }
 
         @Override public VoxelShape getBlockShape(BlockState state,BlockGetter level,BlockPos pos) {
             VoxelShape shape=super.getBlockShape(state,level,pos);
-            if (shape.isEmpty() || !timber(state) || state.getDestroySpeed(level,pos)<0) return shape;
+            if (!penetrateTimber || shape.isEmpty() || !timber(state) || state.getDestroySpeed(level,pos)<0) return shape;
             if (collect) {
                 BlockHitResult hit=shape.clip(getFrom(),getTo(),pos.immutable());
                 if (hit!=null) {
@@ -80,10 +86,14 @@ public final class SkyBallistics {
     }
 
     static Solution solve(Vec3 pivot, Vec3 carrier, Vec3 target, Vec3 motion) {
+        return solve(pivot,carrier,target,motion,SPEED);
+    }
+
+    static Solution solve(Vec3 pivot,Vec3 carrier,Vec3 target,Vec3 motion,double speed) {
         Vec3 drift = motion.subtract(carrier);
         double[] xyz = { target.x, target.y, target.z };
         double ticks = NativeCore.solve(xyz, pivot.x, pivot.y, pivot.z,
-                drift.x, drift.y, drift.z, MUZZLE, SPEED, GRAVITY, LIFETIME);
+                drift.x, drift.y, drift.z, MUZZLE, speed, GRAVITY, LIFETIME);
         boolean inRange = ticks <= LIFETIME && target.add(motion.scale(ticks)).distanceToSqr(pivot) <= RANGE*RANGE;
         return new Solution(new Vec3(xyz[0], xyz[1], xyz[2]), ticks, inRange);
     }

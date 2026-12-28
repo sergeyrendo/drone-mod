@@ -1,0 +1,239 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.*;
+import dev.kvn.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.ParticleStatus;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.AbstractSkeleton;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import org.joml.Matrix4f;
+import ru.player.firesystem.client.FireLighting.Light;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import static org.lwjgl.opengl.GL30.*;
+
+/** Client lighting only. Use the existing AFS block shadow volume and light budget. */
+@EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
+public final class FireHeat {
+    private record Flash(Vec3 position,long start,float energy,float radius,int life) {}
+    private static final List<Flash> flashes=new ArrayList<>();
+    private static ShaderInstance shader;
+    private static TextureTarget copy;
+    private static List<Light> visible=List.of();
+    private static long litTick;
+
+    @SubscribeEvent public static void register(RegisterShadersEvent e) throws IOException {
+        e.registerShader(new ShaderInstance(e.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"heat"),DefaultVertexFormat.POSITION_TEX),s->shader=s);
+    }
+
+    @SubscribeEvent public static void clear(LevelEvent.Unload e) {
+        if (!e.getLevel().isClientSide()) return;
+        flashes.clear();
+        visible=List.of();
+        if (copy!=null) {
+            copy.destroyBuffers();
+            copy=null;
+        }
+    }
+
+    public static void flash(Vec3 pos,float energy,float radius,int life) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || pos.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())>48*48) return;
+        long now=mc.level.getGameTime();
+        for (var f:flashes)
+            if (f.start==now && f.position.distanceToSqr(pos)<2.25 && f.energy>=energy) return;
+        if (flashes.size()>=12) flashes.removeFirst();
+        flashes.add(new Flash(pos,now,energy,radius,life));
+    }
+
+    public static List<Light> lights(List<Light> fire,Vec3 eye,float partial) {
+        visible=List.of();
+        if (fire.isEmpty() && flashes.isEmpty()) return fire;
+        var mc=Minecraft.getInstance();
+        long now=mc.level.getGameTime();
+        int limit=FireDetail.budget(mc.options.particles().get(),6);
+        var result=new ArrayList<Light>(limit+flashes.size());
+        float time=(now%24000)+partial;
+        for (Light l:fire) {
+            float fade=FireDetail.fade(l.pos().distanceToSqr(eye),64);
+            if (fade==0 || result.size()==limit) break;
+            // A small, continuous shift of the flame centre moves the shadow tip.
+            float phase=(float)((l.pos().x*2.1+l.pos().z*1.7)%6.283185);
+            float a=Mth.sin(time*.47f+phase), b=Mth.sin(time*.79f-phase);
+            var pos=l.pos().add(.064*a,.085*b,.055*Mth.cos(time*.36f+phase));
+            float power=Math.min(4.5f,l.energy()*(1.33f+.075f*a+.048f*b))*fade;
+            result.add(new Light(pos,power,Math.min(20,l.radius()*1.12f)));
+        }
+        if (!flashes.isEmpty()) {
+            flashes.removeIf(f->now-f.start>=f.life || now<f.start);
+            for (var f:flashes) {
+                float k=1-(now-f.start+partial)/f.life;
+                if (k>.08f) result.add(new Light(f.position,f.energy*k*k,f.radius*(.65f+.35f*k)));
+            }
+            result.sort(Comparator.comparingDouble(l->l.pos().distanceToSqr(eye)));
+            if (result.size()>limit) result.subList(limit,result.size()).clear();
+        }
+        return result;
+    }
+
+    // Entity shadows render before the light pass. Use the last completed pass
+    // and only suppress the round decal if the light reaches the caster.
+    public static boolean casts(Entity e) {
+        if (visible.isEmpty() || Display.capturing() || e.level().getGameTime()-litTick>1
+                || !(e instanceof LivingEntity || e instanceof SkyRanger || e instanceof Drone)) return false;
+        Vec3 at=e.getBoundingBox().getCenter();
+        for (var light:visible) {
+            float range=Math.min(9,light.radius()*.70f);
+            if (light.energy()>.45 && light.pos().distanceToSqr(at)<range*range &&
+                    e.level().clip(new ClipContext(at,light.pos(),ClipContext.Block.VISUAL,
+                            ClipContext.Fluid.NONE,e)).getType()==HitResult.Type.MISS) return true;
+        }
+        return false;
+    }
+
+    /** AFS accepts up to 64 world-space boxes shared by all nearby casters.
+     * Use only the major body panels, with separate shoulders and moving feet. */
+    public static List<AABB> shadow(Entity e) {
+        if (e.isInvisible() || e.isSpectator()) return List.of();
+        if (e instanceof SkyRanger sky) {
+            var boxes=new ArrayList<AABB>(20);
+            var wheels=new ArrayList<AABB>(8);
+            int lastWheel=-1;
+            for (var b:new SkyArmor(sky,1).boxes()) {
+                double volume=8*b.half.x*b.half.y*b.half.z;
+                // The three collision chords of a tyre share a single silhouette.
+                if (b.part==OrientedBox.Part.TRACK && sky instanceof Pantsir) {
+                    if (lastWheel!=b.index) wheels.add(b.bounds);
+                    lastWheel=b.index;
+                    continue;
+                }
+                if (volume<(b.part==OrientedBox.Part.HATCH ? .15 : .85)) continue;
+                if (b.half.z>2) {
+                    // A long diagonal chassis would otherwise fill its entire
+                    // axis-aligned bounding rectangle, including empty ground.
+                    int segments=(int)Math.ceil(b.half.z/1.5);
+                    var axis=new Vec3(b.rotation.transform(new org.joml.Vector3f(0,0,1)));
+                    var cut=axis.scale(b.half.z*(1-1.0/segments));
+                    var slice=b.bounds.deflate(Math.abs(cut.x),Math.abs(cut.y),Math.abs(cut.z));
+                    for (int i=0;i<segments;i++) boxes.add(slice.move(cut.scale(2.*i/(segments-1)-1)));
+                } else boxes.add(b.bounds);
+            }
+            boxes.addAll(wheels);
+            if (boxes.size()>24) boxes.subList(24,boxes.size()).clear();
+            return boxes;
+        }
+        if (e instanceof Drone drone) return List.of(new Airframe(drone,1).bounds());
+        if (!(e instanceof LivingEntity living) || !(e instanceof Player || e instanceof Zombie || e instanceof AbstractSkeleton)
+                || e.isPassenger() || e.getBbHeight()<e.getBbWidth()*1.8f) return null;
+        Vec3 p=e.position();
+        float yaw=living.yBodyRot*Mth.DEG_TO_RAD;
+        double w=e.getBbWidth(),h=e.getBbHeight();
+        var across=new Vec3(Mth.cos(yaw),0,Mth.sin(yaw));
+        var ahead=new Vec3(-across.z,0,across.x);
+        float stride=Mth.cos(living.walkAnimation.position()*.6662f)*living.walkAnimation.speed();
+        Vec3 bend=ahead.scale(e.isCrouching()?.24*w:0);
+        var boxes=new ArrayList<AABB>(6);
+        boxes.add(AABB.ofSize(p.add(bend).add(0,h*.86,0),.83*w,.28*h,.83*w));
+        boxes.add(AABB.ofSize(p.add(bend.scale(.5)).add(0,h*.56,0),.82*w,.38*h,.82*w));
+        for (int side=-1;side<=1;side+=2) {
+            var swing=ahead.scale(stride*side*w*.42);
+            boxes.add(AABB.ofSize(p.add(across.scale(side*.21*w)).add(swing).add(0,h*.20,0),w*.41,h*.4,w*.41));
+            boxes.add(AABB.ofSize(p.add(across.scale(side*.59*w)).subtract(swing).add(0,h*.56,0),w*.38,h*.38,w*.38));
+        }
+        return boxes;
+    }
+
+    // Sample a separate image so no framebuffer is read while being written.
+    // The world depth texture occludes the refracted column behind nearby walls.
+    public static void draw(RenderLevelStageEvent event,List<Light> lights) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null) return;
+        visible=lights;
+        litTick=mc.level.getGameTime();
+        float gain=mc.options.screenEffectScale().get().floatValue();
+        if (shader==null || mc.player==null || lights.isEmpty() || gain<=0 ||
+                event.getCamera().getFluidInCamera()!=FogType.NONE || mc.options.particles().get()==ParticleStatus.MINIMAL) return;
+        Vec3 eye=event.getCamera().getPosition();
+        float warmth=0;
+        int count=0;
+        for (var light:lights) {
+            Vec3 delta=light.pos().subtract(eye);
+            double d=delta.lengthSqr();
+            if (d>24*24 || light.energy()<.08f) continue;
+            float power=Math.min(1,light.energy()*.62f)*FireDetail.fade(d,24);
+            if (d<49 && mc.level.clip(new ClipContext(eye,light.pos(),ClipContext.Block.VISUAL,
+                    ClipContext.Fluid.NONE,mc.player)).getType()==HitResult.Type.MISS)
+                warmth+=power*(float)Math.pow(1-Math.sqrt(d)/7,2);
+            shader.safeGetUniform("Source"+count).set((float)delta.x,(float)delta.y,(float)delta.z,power);
+            if (++count==4) break;
+        }
+        if (count==0) return;
+        while (count<4) shader.safeGetUniform("Source"+count++).set(0f,0f,0f,0f);
+        var target=mc.getMainRenderTarget();
+        int w=target.width,h=target.height;
+        if (copy==null || copy.isStencilEnabled()!=target.isStencilEnabled()) {
+            if (copy!=null) copy.destroyBuffers();
+            copy=new TextureTarget(w,h,true,Minecraft.ON_OSX);
+            if (target.isStencilEnabled()) copy.enableStencil();
+            copy.setFilterMode(GL_LINEAR);
+        } else if (copy.width!=w || copy.height!=h) {
+            copy.resize(w,h,Minecraft.ON_OSX);
+            copy.setFilterMode(GL_LINEAR);
+        }
+        var oldShader=RenderSystem.getShader();
+        int old0=RenderSystem.getShaderTexture(0),old1=RenderSystem.getShaderTexture(1);
+        try {
+            GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER,target.frameBufferId);
+            GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER,copy.frameBufferId);
+            GlStateManager._glBlitFrameBuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+            target.bindWrite(true);
+            RenderSystem.disableDepthTest();
+            RenderSystem.depthMask(false);
+            RenderSystem.disableBlend();
+            RenderSystem.setShader(()->shader);
+            RenderSystem.setShaderTexture(0,copy.getColorTextureId());
+            RenderSystem.setShaderTexture(1,copy.getDepthTextureId());
+            float t=(mc.level.getGameTime()%24000+event.getPartialTick().getGameTimeDeltaPartialTick(false))*.05f;
+            shader.safeGetUniform("Heat").set(t,Math.min(warmth,1),gain,(float)h/w);
+            shader.safeGetUniform("InverseView").set(new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).invert());
+            var quad=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX);
+            quad.addVertex(-1,-1,0).setUv(0,0);
+            quad.addVertex(1,-1,0).setUv(1,0);
+            quad.addVertex(1,1,0).setUv(1,1);
+            quad.addVertex(-1,1,0).setUv(0,1);
+            BufferUploader.drawWithShader(quad.buildOrThrow());
+        } finally {
+            target.bindWrite(true);
+            RenderSystem.setShaderTexture(0,old0);
+            RenderSystem.setShaderTexture(1,old1);
+            RenderSystem.setShader(()->oldShader);
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+        }
+    }
+}

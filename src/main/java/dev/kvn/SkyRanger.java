@@ -56,6 +56,7 @@ public class SkyRanger extends Entity {
     public static final int ACQUIRING = 0, TRACKING = 1, READY = 2, LIMIT = 3, BLOCKED = 4;
     final SkySight cannon = new SkySight();
     private int lookAroundUntil;
+    private int radarRelease;
     private float barrelImpulse;
     private int nextDeflection;
     private int trackedId, samples;
@@ -394,6 +395,7 @@ public class SkyRanger extends Entity {
         }
         if (role == GUNNER || role == COMMANDER) {
             if (input.radar()) {
+                if (radarOn()) radarRelease++;
                 entityData.set(RADAR,radarOn() ? 0 : -1);
                 playSound(SoundEvents.UI_BUTTON_CLICK.value(),0.45f,radarOn() ? 1.4f : 0.8f);
             }
@@ -402,6 +404,7 @@ public class SkyRanger extends Entity {
                 if (!radarOn()) {
                     sender.displayClientMessage(Component.translatable("kvn.sky.radar_off"),true);
                 } else if (lockId()>0 && (input.selection()==0 || lockId()==input.selection())) {
+                    radarRelease++;
                     entityData.set(RADAR,-1);
                 } else {
                     var sweep = SkyRadar.Sweep.capture(this,sender,SkyRadar.contacts(this));
@@ -457,6 +460,7 @@ public class SkyRanger extends Entity {
     public int reload() { return entityData.get(RELOAD); }
     public boolean radarOn() { return entityData.get(RADAR)!=0; }
     public int lockId() { return entityData.get(RADAR); }
+    int radarRelease() { return radarRelease; }
     public int sightState() { return entityData.get(SIGHT); }
     public Vec3 lead(float partial) {
         if (!level().isClientSide) return new Vec3(entityData.get(LEAD));
@@ -605,7 +609,7 @@ public class SkyRanger extends Entity {
                 center.x, center.y, center.z, velocity.x, velocity.y, velocity.z);
         trackedId = contact.getId();
         Vec3 motion = new Vec3(contactHistory[3], contactHistory[4], contactHistory[5]);
-        var solution = SkyBallistics.solve(camera(GUNNER,1),getDeltaMovement(),center,motion);
+        var solution = SkyBallistics.solve(camera(GUNNER,1),getDeltaMovement(),center,motion,SkyBallistics.speed(this));
         cannon.route.lock((ServerLevel)level(),this,center,motion,solution);
         entityData.set(LEAD,solution.aim().subtract(center).toVector3f());
         return solution;
@@ -829,6 +833,16 @@ public class SkyRanger extends Entity {
     private void interpolate() {
         cabin.tick(entityData.get(DRIVER_INPUT),entityData.get(SEATS.get(0)),
                 entityData.get(SEATS.get(1)),entityData.get(SEATS.get(2)));
+        if (this instanceof Pantsir) {
+            cabin.belts(entityData.get(BELTS));
+            for (int role=DRIVER;role<=COMMANDER;role++) {
+                if (cabin.belt(role,0)<0.76f && cabin.belt(role,1)>=0.76f) {
+                    var seat=seatEye(role,1);
+                    level().playLocalSound(seat.x,seat.y,seat.z,SoundEvents.TRIPWIRE_CLICK_ON,
+                            net.minecraft.sounds.SoundSource.PLAYERS,0.48f,1.45f,false);
+                }
+            }
+        }
         Vec3 start = position();
         oldHull = hull;
         oldGun = gun;

@@ -11,6 +11,7 @@ import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -87,12 +88,22 @@ public final class DroneAudio {
     // tracking range, and a pilot's remote camera may disappear on the next tick.
     static void explosion(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,float pitch) {
         double range=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
-        if (range<4 && mc.player!=null && mc.player.distanceToSqr(p)>16*16) {
+        boolean remote=range<4 && mc.player!=null && mc.player.distanceToSqr(p)>16*16;
+        float variation=SoundInstance.createUnseededRandom().nextFloat()*.06f-.03f;
+        blastLayer(mc,pair,p,1/(1+(float)range/320),pitch*(1+variation),remote);
+        // Keep the fracture in the pilot's final camera frame. Ground contacts
+        // and close flybys are spatial events at each piece's real position.
+        if (pair==KvnMod.HORNET_BLAST && range<KvnMod.HORNET_BREAK.radius())
+            blastLayer(mc,KvnMod.HORNET_BREAK,p,.82f,1-variation*2,remote);
+    }
+
+    private static void blastLayer(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,float gain,float pitch,boolean remote) {
+        if (remote) {
             mc.getSoundManager().play(new SimpleSoundInstance(pair.near().get().getLocation(),SoundSource.BLOCKS,
-                    .95f,pitch,SoundInstance.createUnseededRandom(),false,0,SoundInstance.Attenuation.NONE,0,0,0,true));
+                    .95f*gain,pitch,SoundInstance.createUnseededRandom(),false,0,SoundInstance.Attenuation.NONE,0,0,0,true));
             return;
         }
-        playAt(mc,pair,p,SoundSource.BLOCKS,1/(1+(float)range/320),pitch);
+        playAt(mc,pair,p,SoundSource.BLOCKS,gain,pitch);
     }
 
     static void playAt(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,SoundSource source,float volume,float pitch) {
@@ -103,14 +114,16 @@ public final class DroneAudio {
         float blend=farMix(range,pair.radius(),wall?1:0);
         float gain=volume*(wall?.45f:1f);
         int wait=delay(range);
-        play(mc,p,source,pair.near().get(),gain*Mth.sqrt(1-blend),pitch,wait);
-        play(mc,p,source,pair.far().get(),gain*Mth.sqrt(blend),pitch,wait);
+        // Pick the same take from the two matching sound banks at crossfade distances.
+        long seed=SoundInstance.createUnseededRandom().nextLong();
+        play(mc,p,source,pair.near().get(),gain*Mth.sqrt(1-blend),pitch,wait,seed);
+        play(mc,p,source,pair.far().get(),gain*Mth.sqrt(blend),pitch,wait,seed);
     }
 
-    private static void play(Minecraft mc,Vec3 p,SoundSource source,SoundEvent sound,float gain,float pitch,int wait) {
+    private static void play(Minecraft mc,Vec3 p,SoundSource source,SoundEvent sound,float gain,float pitch,int wait,long seed) {
         if (gain<.003f) return;
         var cue=new SimpleSoundInstance(sound,source,gain,pitch,
-                SoundInstance.createUnseededRandom(),p.x,p.y,p.z);
+                RandomSource.create(seed),p.x,p.y,p.z);
         if (wait==0) mc.getSoundManager().play(cue);
         else mc.getSoundManager().playDelayed(cue,wait);
     }

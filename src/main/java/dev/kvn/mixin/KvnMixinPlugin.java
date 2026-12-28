@@ -11,6 +11,7 @@ import java.util.Set;
 /** Sodium replaces setupRender and its section dispatcher before our camera hooks run. */
 public final class KvnMixinPlugin implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target, String mixin) {
+        if (mixin.contains(".Voxy")) return LoadingModList.get().getModFileById("voxy")!=null;
         if (mixin.endsWith(".SodiumScorchMixin")) {
             return LoadingModList.get().getModFileById("sodium") != null;
         }

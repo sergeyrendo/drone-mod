@@ -12,6 +12,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -84,8 +85,18 @@ final class SkyCases {
         spin*=-0.52f;
         twist*=0.63f;
         if (!clink && speed < -0.12) {
-            mc.level.playLocalSound(pos.x,pos.y,pos.z,SoundEvents.CHAIN_HIT,SoundSource.PLAYERS,0.22f,
-                    1.45f+Math.abs(spin),false);
+            if (pantsir) {
+                var block=hit.getBlockPos();
+                var material=mc.level.getBlockState(block).getSoundType(mc.level,block,null);
+                boolean soft=material==SoundType.GRASS || material==SoundType.GRAVEL || material==SoundType.SAND
+                        || material==SoundType.SNOW || material==SoundType.WOOL || material==SoundType.MUD;
+                float force=Mth.clamp((float)-speed*2.5f,0.3f,1f);
+                mc.level.playLocalSound(pos.x,pos.y,pos.z,dev.kvn.KvnMod.PANTSIR_CASE.get(),SoundSource.PLAYERS,
+                        force*(soft ? 0.12f : 0.32f),(soft ? 0.75f : 0.92f)+0.13f*mc.level.random.nextFloat(),false);
+            } else {
+                mc.level.playLocalSound(pos.x,pos.y,pos.z,SoundEvents.CHAIN_HIT,SoundSource.PLAYERS,0.22f,
+                        1.45f+Math.abs(spin),false);
+            }
             clink=true;
         }
         if (hit.getDirection()==Direction.UP && Math.abs(speed)<0.13) {

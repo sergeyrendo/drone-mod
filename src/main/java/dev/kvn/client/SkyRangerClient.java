@@ -435,7 +435,10 @@ public final class SkyRangerClient {
         } else if (role == SkyRanger.GUNNER && target==null) {
             // The mouse requests a direction. Project the actual barrel so
             // the gunner can see when the traverse motor has caught up.
-            var bore = view.transformInverse(sky.barrelDirection(partial).toVector3f());
+            var axis=sky instanceof dev.kvn.Pantsir
+                    ? SkyOptics.gunPoint(sky,partial).subtract(mc.gameRenderer.getMainCamera().getPosition()).normalize()
+                    : sky.barrelDirection(partial);
+            var bore = view.transformInverse(axis.toVector3f());
             float focal = cy*projection/Math.max(0.01f,bore.z);
             int bx = Mth.clamp(Math.round(cx-bore.x*focal),22,g.guiWidth()-22);
             int by = Mth.clamp(Math.round(cy-bore.y*focal),18,g.guiHeight()-44);

@@ -4,7 +4,12 @@ The locator is an original synthesized three-pulse tone.
 All _far cues are filtered mixes of the corresponding near recordings below.
 They use frequency-dependent attenuation, short reflections and diffuse decay.
 Loop lengths are matched sample for sample.
-The explosion mixes add a short bass transient, filtered rumble and early reflections.
+Explosion and Hornet debris effects
+Original effects generated with OpenAI Sound for this project, using separate
+close explosion takes for Hornet, Swift FPV and KVN, an outdoor echo, aircraft
+breakup Foley, and rushing air. Trimmed, layered and equalized with individual
+early reflections and diffuse tails. Two matching near/far takes per aircraft.
+Hornet breakup, pass, two panel contacts and three chip contacts use their own cues.
 
 Freesound recordings released under CC0
 https://creativecommons.org/publicdomain/zero/1.0/
@@ -30,12 +35,7 @@ Start https://freesound.org/people/Sadiquecat/sounds/683299/
 Hover https://freesound.org/people/Sadiquecat/sounds/683298/
 Landing https://freesound.org/people/Sadiquecat/sounds/683297/
 
-Impact layers
-qubodup, EXPLOSIVE
-https://freesound.org/people/qubodup/sounds/182423/
-qubodup, Explosion
-https://freesound.org/people/qubodup/sounds/442958/
+Airframe hit
 qubodup, Fast Collision Reverb
 https://freesound.org/people/qubodup/sounds/332057/
-The airframe hit, Hornet panel and chip sounds use transients from this recording,
-mixed with original damped resonances and a sequence of softer rebounds.
+The airframe hit uses transients from this recording with damped resonances.

@@ -47,6 +47,8 @@ public final class KvnMod {
     public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",512);
     public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",512);
     public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",SkyBurst.VIEW_RANGE);
+    public static final FlightSound HORNET_BREAK = new FlightSound("hornet_break",52);
+    public static final FlightSound HORNET_PASS = new FlightSound("hornet_pass",16);
     public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);
     public static final FlightSound HORNET_CHIP = new FlightSound("hornet_chip",18);
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
@@ -71,6 +73,7 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> PANTSIR_DOOR_OPEN = sound("pantsir_door_open");
     public static final Supplier<SoundEvent> PANTSIR_SHELL = sound("pantsir_shell");
     public static final Supplier<SoundEvent> PANTSIR_SHELL_FAR = sound("pantsir_shell_far");
+    public static final Supplier<SoundEvent> PANTSIR_CASE = sound("pantsir_case");
     public static final Supplier<SoundEvent> PANTSIR_PARKING = sound("pantsir_parking");
     public static final Supplier<SoundEvent> PANTSIR_SHIFT = sound("pantsir_shift");
     public static final Supplier<SoundEvent> PANTSIR_IDLE = sound("pantsir_idle");

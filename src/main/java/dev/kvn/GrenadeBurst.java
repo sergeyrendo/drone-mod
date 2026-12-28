@@ -55,6 +55,7 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
         var paths = fragments(level, source, owner, center, kind);
         var burst = source instanceof Swift swift ? droneImpact(level, swift, center, kind)
                 : new GrenadeBurst(center, kind, paths);
+        if (burst.origin()==Origin.GRENADE) GroundBurst.send(level,source,center,.86f,.45,96);
         blast.finalizeExplosion(false);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
         if (!(source instanceof Swift)) level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),

@@ -15,8 +15,12 @@
     "ChunkWatchMixin"
   ],
   "client": [
+    "VoxyProjectionMixin",
+    "VoxyEntityMixin",
+    "VoxyRenderMixin",
     "BlockFireMixin",
     "FireLightingMixin",
+    "FireShadowMixin",
     "FireSmokeMixin",
     "SmokeSortMixin",
     "SmokeLayerMixin",

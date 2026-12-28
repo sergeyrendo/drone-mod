@@ -25,6 +25,10 @@ public final class FlightControl {
     private static final Type<Keys> KEYS = payload("keys");
     private static final Type<Crew> CREW = payload("crew");
     private static final Type<Window> WINDOW = payload("window");
+    public record DistantView(boolean enabled) implements CustomPacketPayload {
+        public static final Type<DistantView> TYPE=payload("distant_view");
+        @Override public Type<DistantView> type() { return TYPE; }
+    }
     private static final Type<Designation> DESIGNATION = payload("designation");
     static final Type<Chipa.Action> CHIPA = payload("chipa");
     static final Type<Chuyka.Tuning> TUNING = payload("tuning");
@@ -34,6 +38,7 @@ public final class FlightControl {
     static final Type<SkyBurst> SKY_BURST = payload("sky_burst");
     static final Type<GrenadeBurst> GRENADE_BURST = payload("grenade_burst");
     static final Type<HornetBurst> HORNET_BURST = payload("hornet_burst");
+    static final Type<GroundBurst> GROUND_BURST = payload("ground_burst");
 
     private static <T extends CustomPacketPayload> Type<T> payload(String name) {
         return new Type<>(ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name));
@@ -369,6 +374,11 @@ public final class FlightControl {
 
     static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("28");
+        registrar.optional().playToClient(GROUND_BURST,StreamCodec.ofMember(GroundBurst::write,GroundBurst::read),
+                (burst,ctx)->dev.kvn.client.SkyParticles.ground(burst));
+        registrar.optional().playToServer(DistantView.TYPE, StreamCodec.of(
+                (buf,view)->buf.writeBoolean(view.enabled()),buf->new DistantView(buf.readBoolean())),
+                (view,ctx)->DroneView.distantView((ServerPlayer)ctx.player(),view.enabled()));
         registrar.playToClient(HORNET_BURST, StreamCodec.ofMember(HornetBurst::write, HornetBurst::read),
                 (burst, ctx) -> dev.kvn.client.HornetDebris.play(burst));
         registrar.playToClient(INSTRUMENTS, StreamCodec.ofMember(Instruments::write, Instruments::read), (packet, ctx) -> {

@@ -38,7 +38,7 @@ public final class NativeClientTest {
     }
 
     private static void flightAudio() {
-        for (int radius:new int[]{18,26,44,48,54,64,90,512,SkyBurst.VIEW_RANGE}) {
+        for (int radius:new int[]{16,18,26,44,48,52,54,64,90,512,SkyBurst.VIEW_RANGE}) {
             float previous=0;
             assert DroneAudio.farMix(5,radius,0)==0;
             for (int range=0;range<=radius;range++) {

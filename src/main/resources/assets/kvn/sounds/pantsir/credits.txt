@@ -10,7 +10,7 @@ https://creativecommons.org/licenses/by/4.0/
   https://commons.wikimedia.org/wiki/File:Панцирь-С1_-_3-й_этап_международного_конкурса_«Ключи_от_неба».ogv
 
 • live/near0.ogg–near11.ogg, live/far0.ogg–far5.ogg, idle.ogg, load.ogg,
-  start.ogg, launch.ogg
+  start.ogg, launch.ogg, case0.ogg–case3.ogg
   «Зенитчики Балтийского флота выполнили стрельбы из комплексов
   „Панцирь-С1“ в рамках тактического учения соединения ПВО»,
   Mil.ru, 15 марта 2017 г.
@@ -31,10 +31,10 @@ https://creativecommons.org/publicdomain/zero/1.0/
   https://freesound.org/people/qubodup/sounds/182794/
 • qubodup — Cannon Shot (blast, blast_far)
   https://freesound.org/people/qubodup/sounds/187767/
-• SamsterBirdies (shell0, shell1, shell_far)
-  https://freesound.org/people/SamsterBirdies/sounds/587445/
-  https://freesound.org/people/SamsterBirdies/sounds/580040/
-• qubodup (shell0, shell_far)
+• qubodup — Explosive, Windy Explosion (shell0–2 и shell_far, shell_far1–2)
+  https://freesound.org/people/qubodup/sounds/189778/
+  https://freesound.org/people/qubodup/sounds/182797/
+• qubodup — Distant Explosion of Propelled Grenade (shell_far, shell_far1–2)
   https://freesound.org/people/qubodup/sounds/162363/
 • kyles и PostProdDog (door, door_open)
   https://freesound.org/people/kyles/sounds/450225/

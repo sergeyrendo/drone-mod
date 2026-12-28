@@ -18,7 +18,7 @@ final class SkyOptics {
     private static float previous, blend;
     private static float desiredZoom=1, previousZoom=1, manualZoom=1;
     private static boolean manualSight;
-    private static int range;
+    private static double range;
     private static Vec3 lastView;
     private static int vehicle;
 
@@ -33,9 +33,13 @@ final class SkyOptics {
         var mc = Minecraft.getInstance();
         manualSight=sky!=null && !SkyRangerClient.inside(sky) && sky.seat(mc.player)==SkyRanger.GUNNER && mc.options.getCameraType().isFirstPerson()
                 && mc.getCameraEntity()==mc.player;
+        if (sky instanceof dev.kvn.Pantsir truck) {
+            range=truck.lockId()<=0 && truck.seat(mc.player)==SkyRanger.GUNNER && !SkyRangerClient.inside(truck)
+                    ? truck.gunRange() : 0;
+        }
         if (!manualSight) {
             previous = blend = 0;
-            range=0;
+            if (!(sky instanceof dev.kvn.Pantsir)) range=0;
             lastView = null;
             return;
         }
@@ -46,9 +50,14 @@ final class SkyOptics {
             lastView = null;
         }
         blend = Mth.approach(blend,sky.lockId()>0 ? 1 : 0,0.16f);
+        if (sky instanceof dev.kvn.Pantsir && sky.lockId()<=0) {
+            // Manual control resumes on the same tick as the radar release.
+            previous=blend=0;
+            lastView=null;
+        }
         previousZoom=manualZoom;
         manualZoom=Mth.approach(manualZoom,desiredZoom,0.35f);
-        if (sky.lockId()<=0 && mc.screen==null && sky.tickCount%2==0) {
+        if (!(sky instanceof dev.kvn.Pantsir) && sky.lockId()<=0 && mc.screen==null && sky.tickCount%2==0) {
             var start=sky.camera(SkyRanger.GUNNER,1);
             var end=start.add(sky.barrelDirection(1).scale(SkyBallistics.RANGE));
             var hit=sky.level().clip(new ClipContext(start,end,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,sky));
@@ -90,6 +99,21 @@ final class SkyOptics {
         }
     }
 
+    static Vec3 gunPoint(SkyRanger sky,float partial) {
+        return sky.camera(SkyRanger.GUNNER,partial).add(sky.barrelDirection(partial).scale(range>0 ? range : SkyBallistics.RANGE));
+    }
+
+    private static void chevron(GuiGraphics g,int cx,int cy) {
+        for (int i=-4;i<=4;i++) {
+            int y=cy+Math.abs(i);
+            g.fill(cx+i-1,y,cx+i+2,y+3,0xcc081412);
+        }
+        for (int i=-4;i<=4;i++) {
+            int y=cy+Math.abs(i)+1;
+            g.fill(cx+i,y,cx+i+1,y+1,0xffd1ffe9);
+        }
+    }
+
     // Open center for small aircraft. The fixed chevron is the requested
     // direction, the moving circle follows the barrel during traverse.
     static void manual(GuiGraphics g,SkyRanger sky,float partial,float projection) {
@@ -100,8 +124,7 @@ final class SkyOptics {
         var request=SkyRangerClient.view.transformInverse(direction.toVector3f());
         // Project a point on the bore at the measured depth, not a line
         // parallel to it through the offset lens.
-        Vec3 fromEye=sky.camera(SkyRanger.GUNNER,partial).subtract(sky.gunnerEye(partial));
-        var bore=SkyRangerClient.view.transformInverse(fromEye.add(direction.scale(range>0?range:SkyBallistics.RANGE)).toVector3f());
+        var bore=SkyRangerClient.view.transformInverse(gunPoint(sky,partial).subtract(sky.gunnerEye(partial)).toVector3f());
         float focal=cy*projection/Math.max(0.001f,bore.z);
         int dx=Math.round(-bore.x*focal), dy=Math.round(-bore.y*focal);
         boolean aligned=request.z>0 && Math.hypot(request.x,request.y)*cy*projection<2.5;
@@ -117,15 +140,8 @@ final class SkyOptics {
                 g.fill(x-1,cy-size-1,x+2,cy+size+2,shade);
                 g.fill(x,cy-size,x+1,cy+size+1,line);
             }
-            for (int i=0;i<5;i++) {
-                int x=cx+i*sign;
-                g.fill(x-1,cy+i,x+2,cy+i+3,shade);
-            }
         }
-        for (int i=-4;i<=4;i++) {
-            int y=cy+Math.abs(i)+1;
-            g.fill(cx+i,y,cx+i+1,y+1,line);
-        }
+        chevron(g,cx,cy);
         for (int i=1;i<=3;i++) {
             int y=cy+10+i*7,k=5-i;
             g.fill(cx-k-1,y-1,cx+k+2,y+2,shade);
@@ -145,7 +161,7 @@ final class SkyOptics {
         String power=(Math.round(zoom(partial)*10)/10f)+"×";
         g.drawString(font,power,cx-span,cy-17,line);
         g.drawString(font,angle,cx+span-font.width(angle),cy-17,line);
-        if (range>0) g.drawString(font,Component.translatable("kvn.sky.range",range),cx-span,cy+10,line);
+        if (range>0) g.drawString(font,Component.translatable("kvn.sky.range",Math.round(range)),cx-span,cy+10,line);
         g.drawCenteredString(font,ammo,cx,y,loaded?INK:AMBER);
         int fill=sky.reload()>0 ? 44*(SkyRanger.RELOAD_TICKS-sky.reload())/SkyRanger.RELOAD_TICKS
                 : 44*sky.ammo()/sky.capacity();

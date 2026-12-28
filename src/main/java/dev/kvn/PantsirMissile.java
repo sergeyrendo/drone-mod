@@ -20,6 +20,9 @@ public final class PantsirMissile extends Projectile {
     public static final float POWER=8f;
     public static final float SCALE=0.87f/16f, LENGTH=53.54f*SCALE;
     private static final int EXIT_TICKS=5;
+    private static final int SLOWDOWN=3;
+    public static final double MAX_STEP=1300.0/20/SLOWDOWN;
+    private static final int MAX_DISTANCE=18_000;
     private static final EntityDataAccessor<Long> RAIL=
             SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> LAUNCH_TICK=
@@ -27,7 +30,8 @@ public final class PantsirMissile extends Projectile {
     private int tube;
     private Pantsir launcher;
     private Entity target;
-    private Vec3 course, destination, aim, previousContact;
+    private int releaseAtLaunch;
+    private Vec3 course, destination, previousContact;
     private int age;
     private double distance;
 
@@ -45,8 +49,8 @@ public final class PantsirMissile extends Projectile {
         entityData.set(LAUNCH_TICK,level().getGameTime());
         tube=slot;
         target=contact;
+        releaseAtLaunch=vehicle.radarRelease();
         course=socket.axis();
-        if (target==null) aim=SkySight.trace(vehicle,vehicle.camera(SkyRanger.GUNNER,1),vehicle.barrelDirection(1)).point();
         setOwner(gunner);
         setPos(socket.at(extension(0)));
         orient(course);
@@ -62,6 +66,21 @@ public final class PantsirMissile extends Projectile {
 
     private static double extension(float t) {
         return (LENGTH+0.06)*Math.pow(Math.max(0,t)/EXIT_TICKS,1.65)-0.06;
+    }
+
+    // Stretch free flight in time and scale displacement by the same factor.
+    // The tube animation and the distance covered by each phase stay intact.
+    static double step(int age) {
+        if (age<EXIT_TICKS) return extension(age+1)-extension(age);
+        double free=(age-EXIT_TICKS)/(double)SLOWDOWN;
+        if (free<8) return Mth.lerp(free/8.0,2.0/SLOWDOWN,MAX_STEP);
+        return Mth.lerp(Mth.smoothstep(Math.min(1,(free-8)/501.0)),MAX_STEP,5.78/SLOWDOWN);
+    }
+
+    private Vec3 manualAim() {
+        if (!(getOwner() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator() || player.getVehicle()!=launcher
+                || launcher.seat(player)!=SkyRanger.GUNNER) return null;
+        return launcher.missileAim(distance+256);
     }
 
     // While inside the tube the owner's interpolated rack is the render frame.
@@ -108,7 +127,7 @@ public final class PantsirMissile extends Projectile {
             }
             return;
         }
-        if (launcher==null || launcher.level()!=server || tickCount>300 || distance>=SkyRadar.RANGE) {
+        if (launcher==null || launcher.level()!=server || tickCount>800*SLOWDOWN || distance>=MAX_DISTANCE) {
             discard();
             return;
         }
@@ -121,35 +140,45 @@ public final class PantsirMissile extends Projectile {
             next=socket.at(extension(age+1));
             if (target!=null) previousContact=SkyRadar.center(target,1);
         } else {
-            double speed=Math.min(5.5,1.1+Math.max(0,age-EXIT_TICKS)*0.43);
-            if (target!=null && (!target.isAlive() || target.level()!=server || target.isSpectator())) target=null;
-            Vec3 goal=target!=null ? intercept(start,speed) : aim;
+            double speed=step(age);
+            // Only an explicit release should cancel a live launch contact.
+            // A missing radar echo can just mean a momentary loss of sight.
+            if (target!=null && (releaseAtLaunch!=launcher.radarRelease() || !target.isAlive()
+                    || target.level()!=server || target.isSpectator())) target=null;
+            Vec3 goal=target!=null ? intercept(start,speed) : manualAim();
             if (goal!=null) {
                 Vec3 toward=goal.subtract(start);
                 double range=toward.length();
-                if (range>1e-5 && (target!=null || toward.dot(course)>0)) {
+                if (range>1e-5) {
                     Vec3 wish=toward.scale(1/range);
                     double alignment=wish.dot(course);
-                    if (target!=null && range<=speed*1.5) {
+                    if (target==null) {
+                        course=wish;
+                    } else if (range<=speed*1.5) {
                         course=wish;
                         speed=Math.min(speed,range);
                     } else {
                         if (alignment< -0.85) wish=Math.abs(course.y)>0.9 ? new Vec3(1,0,0) : new Vec3(0,1,0);
-                        course=course.lerp(wish,target==null ? 0.42 : 0.5).normalize();
-                        if (alignment<0.55) speed=Math.min(speed,1.25);
+                        course=course.lerp(wish,0.5).normalize();
+                        if (alignment<0.55) speed=Math.min(speed,1.25/SLOWDOWN);
                     }
-                } else if (target==null) aim=null;
+                }
             }
-            next=start.add(course.scale(speed));
+            next=start.add(course.scale(Math.min(speed,MAX_DISTANCE-distance)));
         }
         if (!server.getWorldBorder().isWithinBounds(BlockPos.containing(next))) {
             discard();
             return;
         }
-        if (age%4==0) launcher.cannon.route.request(server,launcher,start,start.add(course.scale(64)));
-        if (distance>24) SkyRoute.follow(server,this,next);
-        if (!SkyRoute.ready(server,start,next)) {
-            launcher.cannon.route.request(server,launcher,start,next);
+        double travelled=distance+start.distanceTo(next);
+        if (travelled<=SkyRadar.RANGE) {
+            var ahead=start.add(course.scale(Math.min(4*MAX_STEP,SkyRadar.RANGE-distance)));
+            launcher.cannon.route.request(server,launcher,start,ahead);
+            if (travelled>24) SkyRoute.follow(server,this,next);
+            if (!SkyRoute.ready(server,start,next)) return;
+        } else if (!SkyRoute.ready(server,start,next) || !server.isPositionEntityTicking(BlockPos.containing(next))) {
+            // Long shots are allowed only where players already keep the world ticking.
+            discard();
             return;
         }
         var hit=SkySight.segment(launcher,start,next,true);
@@ -163,7 +192,7 @@ public final class PantsirMissile extends Projectile {
         orient(course);
         setDeltaMovement(next.subtract(start));
         setPos(next);
-        distance+=start.distanceTo(next);
+        distance=travelled;
         age++;
         if (age<=EXIT_TICKS+1) syncRail();
     }
@@ -175,6 +204,8 @@ public final class PantsirMissile extends Projectile {
                 || hit.block()!=null && !level.mayInteract(gunner,hit.block().getBlockPos())) return;
         setPos(p);
         boolean hornetHit=hit.entity() instanceof Hornet h && !h.isInvulnerable();
+        if (hit.block()!=null && hit.block().getDirection()==net.minecraft.core.Direction.UP)
+            GroundBurst.send(level,this,p,2.35f,.15,SkyBurst.VIEW_RANGE);
         FlightControl.broadcast(level,launcher,new SkyBurst(SkyBurst.key(launcher,-getId()),
                 hornetHit ? SkyBurst.Kind.HORNET_MISSILE : SkyBurst.Kind.MISSILE_BLAST,p,course.reverse()));
         var damage=new PantsirDamage(this,gunner,hit.entity());

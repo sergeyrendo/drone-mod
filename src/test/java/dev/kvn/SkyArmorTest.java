@@ -91,6 +91,13 @@ public final class SkyArmorTest {
         check(cabin.pedal(true,1)==0 && cabin.pedal(false,1)==-15, "Left foot on brake");
         check(Math.abs(cabin.stick(false,true,1))<0.01 && cabin.stick(false,false,1)<-17, "Left grip follows elevation");
         check(Math.abs(cabin.yoke(1))<0.01, "Steering recentres");
+        for (int i=0;i<14;i++) cabin.belts(2);
+        check(Math.abs(cabin.belt(1,1)-0.5)<0.001 && cabin.belt(2,1)==0,"Independent seat belts");
+        cabin.belts(0);
+        check(cabin.belt(1,0)>cabin.belt(1,1) && cabin.belt(1,1)>0.44f,"Reverse belt mid-pull");
+        cabin.tick((byte)0,14,12,13);
+        cabin.belts(0);
+        check(cabin.belt(1,0)==0,"Reset on passenger change");
         var motor = new SkyDrive();
         float angle=0;
         for (int i=0;i<100;i++) angle=motor.elevate(angle,95);

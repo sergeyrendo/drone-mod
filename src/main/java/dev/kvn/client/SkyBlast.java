@@ -60,7 +60,7 @@ final class SkyBlast extends TextureSheetParticle {
         if (missile) lifetime=MISSILE_SMOKE_TICKS;
         boolean air=material==SkyBurst.Kind.AIRBURST || missile;
         if (!aircraft || compact && material!=SkyBurst.Kind.AIRBURST)
-            SkyDust.emit(level,center,normal,material,textures,sheet);
+            SkyDust.emit(level,center,normal,material,textures,sheet,compact ? 1.12f*scale : .74f);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
@@ -226,7 +226,7 @@ final class SkyBlast extends TextureSheetParticle {
         var look=camera.getLookVector();
         camera.getLeftVector().negate(right);
         var up=camera.getUpVector();
-        int ambient=level.hasChunkAt(BlockPos.containing(center)) ? super.getLightColor(partial) : LightTexture.pack(0,15);
+        int ambient=VoxyView.loaded(level,center.x,center.z) ? super.getLightColor(partial) : LightTexture.pack(0,15);
         for (int i=0;i<cellCount;i++) {
             Cell cell=cells[i];
             cell.advance(t,expansion,look,right,up,ambient);
