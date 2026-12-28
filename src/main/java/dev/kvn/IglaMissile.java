@@ -3,8 +3,6 @@ package dev.kvn;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
@@ -44,7 +42,10 @@ public final class IglaMissile extends Projectile {
     public void tick() {
         super.tick();
         if (!(level() instanceof ServerLevel server)) {
-            if (!isInvisible()) trail();
+            if (!isInvisible()) {
+                trail();
+                dev.kvn.client.DroneAudio.missile(this);
+            }
             return;
         }
         if (target == null || !target.isAlive() || target.level() != server || tickCount > 140) {
@@ -91,7 +92,6 @@ public final class IglaMissile extends Projectile {
     private void burst(ServerLevel level, Vec3 point) {
         if (!(target instanceof Hornet && target.isRemoved()))
             FlightControl.broadcast(level, new GrenadeBurst(point, Grenade.Kind.OFSP_25, List.of()));
-        level.playSound(null, point.x, point.y, point.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4, 1.1f);
         discard();
     }
 

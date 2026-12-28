@@ -34,9 +34,10 @@ sourceSets {
 def runTasks = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
 def launchingClient = 'runClient' in runTasks
 def pantsirBench = project.hasProperty('pantsirBench')
-def clientBench = pantsirBench || project.hasProperty('flightBench')
+def soundBench = project.hasProperty('soundBench')
+def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench')
 def voxyBench = pantsirBench && project.hasProperty('voxyBench')
-def benchDir = file(voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
+def benchDir = file(soundBench ? 'build/soundClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
         project.hasProperty('wingCheck') ? 'build/wingClient' : 'build/flightClient')
 def gameRun = runTasks.find { it in ['runClient', 'runGameTestServer', 'runServer'] }
 if (gameRun) {
@@ -59,9 +60,11 @@ neoForge {
             client()
             if (clientBench) {
                 gameDirectory = benchDir
-                systemProperty(pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
+                systemProperty(soundBench ? 'kvn.sound.benchmark' :
+                        pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
                 if (voxyBench) systemProperty 'kvn.voxy.benchmark', 'true'
-                if (!pantsirBench) {
+                if (voxyBench && project.hasProperty('plumeFrames')) systemProperty 'kvn.plume.frames', 'true'
+                if (!pantsirBench && !soundBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
                 }
@@ -127,6 +130,22 @@ simulationDistance:5
 pauseOnLostFocus:false
 soundCategory_master:0.0
 '''
+            if (soundBench) {
+                new File(dir,'options.txt').text = '''version:3955
+onboardAccessibility:false
+tutorialStep:none
+enableVsync:false
+maxFps:50
+renderDistance:3
+simulationDistance:5
+pauseOnLostFocus:false
+soundCategory_master:0.6
+soundCategory_music:0.0
+soundCategory_records:0.0
+soundCategory_weather:0.0
+soundCategory_ambient:0.0
+'''
+            }
         }
     }
     tasks.named('runClient') { dependsOn setupFlightBench }

@@ -53,6 +53,57 @@ public final class NativeClientTest {
         assert DroneAudio.delay(205)==12 && DroneAudio.farMix(205,SkyBurst.VIEW_RANGE,0)==1;
         assert DroneAudio.doppler(-1)>1 && DroneAudio.doppler(1)<1;
         assert DroneAudio.doppler(0)==1 && DroneAudio.doppler(-12)==1;
+        var generator=RandomSource.create(3124);
+        int previous=-1;
+        for (int i=0;i<300;i++) {
+            long seed=DroneAudio.takeSeed(generator,previous);
+            int next=RandomSource.create(seed).nextInt(3);
+            assert next!=previous;
+            previous=next;
+        }
+        for (float response:new float[]{.33f,.55f}) {
+            var mix=new FlightMix();
+            for (int i=0;i<1200;i++) {
+                mix.update(.44f,0,5,response);
+                assert mix.drive>0 && mix.air==0 && !mix.pass && mix.surge==0;
+                assert Math.abs(mix.low*mix.low+mix.mid*mix.mid+mix.high*mix.high-1)<1e-5;
+            }
+            mix.update(.95f,1.4f,4,response);
+            assert mix.surge==1;
+            for (int i=0;i<20;i++) mix.update(.95f,1.4f,4,response);
+            mix.update(.18f,1,4,response);
+            assert mix.surge==-1;
+        }
+        var pilot=new FlightMix();
+        var observer=new FlightMix();
+        int passes=0;
+        for (int i=0;i<3;i++) {
+            for (int x=-36;x<=36;x++) {
+                double distance=Math.hypot(x,4);
+                observer.update(.7f,1,distance,.33f);
+                pilot.update(.7f,1,distance,.33f);
+                if (observer.pass) passes++;
+                assert pilot.pass==observer.pass && pilot.rate==observer.rate;
+                if (x==-5) assert observer.rate>1;
+                if (x==5) assert observer.rate<1;
+            }
+        }
+        assert passes==3;
+        for (int radius:new int[]{92,128,160,192}) {
+            float last=FlightMix.gain(0,radius);
+            assert last==1;
+            for (int i=1;i<=radius*10;i++) {
+                float gain=FlightMix.gain(i*.1,radius);
+                assert gain>=0 && gain<=last && last-gain<.01f;
+                last=gain;
+            }
+            assert last==0 && FlightMix.gain(radius+1,radius)==0;
+        }
+        for (int i=0;i<50;i++) {
+            pilot.update(0,1.1f,6,.33f);
+            assert !pilot.pass;
+        }
+        assert pilot.drive<.001f && pilot.air>.5f;
     }
 
     private static void movingMuzzle() {
@@ -95,6 +146,10 @@ public final class NativeClientTest {
             for (int i=0; i<candidates.size(); i++) assert (int)candidates.get(i)==i+1;
         }
         assert FireDetail.fade(0, 0) == 0;
+        assert FireDetail.flashFade(0,8)==1 && FireDetail.flashFade(1,8)==1;
+        assert FireDetail.flashFade(-1,8)==0 && FireDetail.flashFade(4,8)>.25f;
+        assert FireDetail.flashFade(8,8)==0 && FireDetail.flashFade(9,8)==0;
+        for (int i=1;i<=32;i++) assert FireDetail.flashFade(i*.25f,8)<=FireDetail.flashFade((i-1)*.25f,8);
         for (int range : new int[]{8, 24, 32, 64, 144}) {
             assert FireDetail.fade(0, range) == 1;
             float last = 1;
@@ -188,7 +243,31 @@ public final class NativeClientTest {
     }
 
     private static void dustAndPowder() {
+        int kept=0;
+        for (int count=1;count<=512;count++) {
+            if (HornetDebris.keepFragment(count-1)) kept++;
+            assert kept==Math.round(count/3f);
+        }
+        assert PlumeDeck.COUNT==48;
+        var rng=RandomSource.create(7734);
+        for (var deck : java.util.List.of(PlumeDeck.SMOKE,PlumeDeck.DUST)) {
+            PlumeDeck.Shape priorShape=null;
+            for (int run=0;run<100;run++) {
+                var seen=new java.util.HashSet<PlumeDeck.Card>();
+                for (int draw=0;draw<PlumeDeck.COUNT;draw++) {
+                    var card=deck.draw(rng);
+                    assert seen.add(card) && !card.shape().equals(priorShape);
+                    priorShape=card.shape();
+                }
+            }
+        }
+        assert DronePlume.temperature(1)==DronePlume.temperature(2);
+        assert DronePlume.temperature(-1)==DronePlume.temperature(0);
+        assert DronePlume.temperature(1)>DronePlume.temperature(.66f);
+        assert DronePlume.temperature(.66f)>DronePlume.temperature(.1f);
         assert SkyDust.DURATION==20*18;
+        assert SkyDust.mergeDust(true,4) && !SkyDust.mergeDust(true,5);
+        assert !SkyDust.mergeDust(true,180);
         assert SkyDust.tint(Kind.STONE)>SkyDust.tint(Kind.SOIL);
         assert SkyDust.tint(Kind.SOIL)>SkyDust.tint(Kind.WOOD);
         assert SkyDust.tint(Kind.WOOD)>SkyDust.tint(Kind.METAL);

@@ -1,0 +1,16 @@
+{
+    "vertex": "kvn:fire_light",
+    "fragment": "kvn:fire_light",
+    "attributes": ["Position"],
+    "samplers": [{"name":"DiffuseSampler"}, {"name":"DepthSampler"}, {"name":"VoxelSampler"}],
+    "uniforms": [
+        {"name":"InvViewProjMat","type":"matrix4x4","count":16,"values":[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+        {"name":"VoxelOrigin","type":"float","count":3,"values":[0,0,0]},
+        {"name":"Night","type":"float","count":1,"values":[0]},
+        {"name":"FireCount","type":"int","count":1,"values":[0]},
+        {"name":"FirePos","type":"float","count":72,"values":[0]},
+        {"name":"FireEnergyRadius","type":"float","count":48,"values":[0]},
+        {"name":"BoxCount","type":"int","count":1,"values":[0]},
+        {"name":"Boxes","type":"float","count":384,"values":[0]}
+    ]
+}

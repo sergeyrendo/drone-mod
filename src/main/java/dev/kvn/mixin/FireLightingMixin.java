@@ -3,6 +3,8 @@ package dev.kvn.mixin;
 import dev.kvn.client.Display;
 import dev.kvn.client.FireDetail;
 import dev.kvn.client.FireHeat;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import net.minecraft.client.renderer.ShaderInstance;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.BlockPos;
@@ -27,6 +29,14 @@ import java.util.List;
 @Mixin(value = FireLighting.class, remap = false)
 abstract class FireLightingMixin {
     @Shadow private static List<FireLighting.Light> lights;
+
+    // Keep AFS's depth copy, light hooks, packed voxel grid and shader-pack
+    // opt-out. Substitute only the program that shades the fullscreen quad.
+    @ModifyExpressionValue(method="render0",at=@At(value="FIELD",
+            target="Lru/player/firesystem/client/FireLighting;shader:Lnet/minecraft/client/renderer/ShaderInstance;"))
+    private static ShaderInstance kvn$softLight(ShaderInstance original) {
+        return FireHeat.lightingShader(original);
+    }
 
     // The light pass copies the *main* framebuffer. A drone renders to a different one.
     @Inject(method = "render0", at = @At("HEAD"), cancellable = true)

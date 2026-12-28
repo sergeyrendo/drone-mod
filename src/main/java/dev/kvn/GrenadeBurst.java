@@ -6,7 +6,6 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
@@ -58,8 +57,6 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
         if (burst.origin()==Origin.GRENADE) GroundBurst.send(level,source,center,.86f,.45,96);
         blast.finalizeExplosion(false);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
-        if (!(source instanceof Swift)) level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE.value(),
-                SoundSource.BLOCKS, 4, 1.1f - 0.1f * kind.strength);
         FlightControl.broadcast(level, burst);
     }
 

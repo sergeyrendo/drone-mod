@@ -41,14 +41,20 @@ import static org.lwjgl.opengl.GL30.*;
 public final class FireHeat {
     private record Flash(Vec3 position,long start,float energy,float radius,int life) {}
     private static final List<Flash> flashes=new ArrayList<>();
-    private static ShaderInstance shader;
+    private static ShaderInstance shader, fireLight;
     private static TextureTarget copy;
     private static List<Light> visible=List.of();
     private static long litTick;
 
     @SubscribeEvent public static void register(RegisterShadersEvent e) throws IOException {
         e.registerShader(new ShaderInstance(e.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"fire_light"),DefaultVertexFormat.BLIT_SCREEN),s->fireLight=s);
+        e.registerShader(new ShaderInstance(e.getResourceProvider(),
                 ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"heat"),DefaultVertexFormat.POSITION_TEX),s->shader=s);
+    }
+
+    public static ShaderInstance lightingShader(ShaderInstance fallback) {
+        return fireLight==null ? fallback : fireLight;
     }
 
     @SubscribeEvent public static void clear(LevelEvent.Unload e) {
@@ -92,10 +98,11 @@ public final class FireHeat {
         if (!flashes.isEmpty()) {
             flashes.removeIf(f->now-f.start>=f.life || now<f.start);
             for (var f:flashes) {
-                float k=1-(now-f.start+partial)/f.life;
-                if (k>.08f) result.add(new Light(f.position,f.energy*k*k,f.radius*(.65f+.35f*k)));
+                float k=FireDetail.flashFade(now-f.start+partial,f.life);
+                if (k>.005f) result.add(new Light(f.position,f.energy*k,f.radius*(.65f+.35f*k)));
             }
-            result.sort(Comparator.comparingDouble(l->l.pos().distanceToSqr(eye)));
+            // Reserve room for a bright burst even in a cluster of small flames.
+            result.sort(Comparator.comparingDouble(l->(16+l.pos().distanceToSqr(eye))/Math.max(.001,l.energy())));
             if (result.size()>limit) result.subList(limit,result.size()).clear();
         }
         return result;

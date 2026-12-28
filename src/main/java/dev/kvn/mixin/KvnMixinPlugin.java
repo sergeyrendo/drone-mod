@@ -12,7 +12,7 @@ import java.util.Set;
 public final class KvnMixinPlugin implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target, String mixin) {
         if (mixin.contains(".Voxy")) return LoadingModList.get().getModFileById("voxy")!=null;
-        if (mixin.endsWith(".SodiumScorchMixin")) {
+        if (mixin.endsWith(".SodiumScorchMixin") || mixin.endsWith(".SodiumQuadAccess")) {
             return LoadingModList.get().getModFileById("sodium") != null;
         }
         if (mixin.endsWith(".TerrainScorchMixin")) {

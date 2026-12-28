@@ -27,34 +27,52 @@ public final class FireScorch {
 
     private FireScorch() {}
 
-    public static float shade(BlockPos pos) {
+    public static boolean nearby(BlockPos pos) {
         var snapshot = visible;
-        if (snapshot.isEmpty()) return 1;
-        var marks = snapshot.get(ChunkPos.asLong(pos));
-        if (marks == null) return 1;
-        return switch (marks.get(pos.asLong())) {
-            case 0 -> 1f;
-            case 1 -> 0.85f;
-            case 2 -> 0.67f;
-            case 3 -> 0.47f;
-            default -> 0.35f;
-        };
+        if (snapshot.isEmpty()) return false;
+        for (int x=(pos.getX()-1)>>4;x<=(pos.getX()+1)>>4;x++)
+            for (int z=(pos.getZ()-1)>>4;z<=(pos.getZ()+1)>>4;z++)
+                if (snapshot.containsKey(ChunkPos.asLong(x,z))) return true;
+        return false;
+    }
+
+    // Adjacent quads must agree at shared corners, including across section
+    // seams. One uniform multiplier per block left a grid under every flame.
+    public static float shade(BlockPos pos,float vx,float vy,float vz) {
+        int x=pos.getX()+Math.round(vx),y=pos.getY()+Math.round(vy),z=pos.getZ()+Math.round(vz);
+        var snapshot=visible;
+        int sum=0;
+        for(int i=x-1;i<=x;i++) for(int k=z-1;k<=z;k++) {
+            var marks=snapshot.get(ChunkPos.asLong(i>>4,k>>4));
+            if (marks==null) continue;
+            sum+=marks.get(BlockPos.asLong(i,y-1,k))+marks.get(BlockPos.asLong(i,y,k));
+        }
+        return 1-Math.min(.65f,sum*.041f);
+    }
+
+    private static void invalidate(long key) {
+        SectionPos.aroundAndAtBlockPos(key,dirty::add);
     }
 
     public static void changed(ScorchPayload packet) {
         var level = Minecraft.getInstance().level;
         if (level == null || !level.dimension().location().equals(packet.dimension())) return;
         changed.add(packet.chunk());
-        for (long key : packet.positions()) dirty.add(SectionPos.blockToSection(key));
+        for (long key : packet.positions()) invalidate(key);
         if (packet.replace()) {
             var previous = visible.get(packet.chunk());
-            if (previous != null) previous.keySet().forEach((long key) -> dirty.add(SectionPos.blockToSection(key)));
+            if (previous != null) previous.keySet().forEach((long key) -> invalidate(key));
         }
     }
 
     @SubscribeEvent public static void unload(ChunkEvent.Unload event) {
-        if (event.getLevel() instanceof ClientLevel && visible.containsKey(event.getChunk().getPos().toLong()))
-            changed.add(event.getChunk().getPos().toLong());
+        if (!(event.getLevel() instanceof ClientLevel)) return;
+        long chunk=event.getChunk().getPos().toLong();
+        var old=visible.get(chunk);
+        if (old!=null) {
+            old.keySet().forEach((long key)->invalidate(key));
+            changed.add(chunk);
+        }
     }
 
     @SubscribeEvent public static void reset(LevelEvent.Unload event) {

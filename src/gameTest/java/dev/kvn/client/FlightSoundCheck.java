@@ -1,0 +1,195 @@
+package dev.kvn.client;
+
+import dev.kvn.Drone;
+import dev.kvn.IglaMissile;
+import dev.kvn.KvnMod;
+import dev.kvn.WingVariant;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import com.mojang.authlib.GameProfile;
+import java.util.UUID;
+import net.minecraft.client.sounds.JOrbisAudioStream;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.sound.PlaySoundEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.HashMap;
+
+/** Opt-in test only. The actual client mixer is fed deterministic telemetry. No server entities. */
+@EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
+public final class FlightSoundCheck {
+    private static final boolean ENABLED=Boolean.getBoolean("kvn.sound.benchmark");
+    private static final HashMap<String,Integer> starts=new HashMap<>();
+    private static boolean driving;
+    private static final IglaView.Signal signal=new IglaView.Signal();
+    private static ItemStack tube;
+    private static Drone[] fleet;
+    private static IglaMissile missile;
+    private static int clock;
+    private static long deadline;
+
+    @SubscribeEvent public static void played(PlaySoundEvent event) {
+        if (!ENABLED || event.getSound()==null) return;
+        var key=event.getSound().getLocation();
+        if (!key.getNamespace().equals(KvnMod.ID)) return;
+        // A real player may also fly a KVN in this test world. Only measure the
+        // scripted sources, plus the one sound scheduled via playDelayed.
+        if (driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
+                || (key.getPath().equals("flight_kvn_blast_far") && clock>=581 && clock<=590)) {
+            starts.merge(key.getPath(),1,Integer::sum);
+            System.out.println("SOUND_START "+clock+" "+key.getPath());
+        } else System.out.println("SOUND_EXTERNAL "+clock+" "+key.getPath());
+    }
+
+    private static void decode(Minecraft mc) {
+        int count=0;
+        var rng=RandomSource.create(321);
+        for (var id:BuiltInRegistries.SOUND_EVENT.keySet()) {
+            if (!id.getNamespace().equals(KvnMod.ID) ||
+                    !(id.getPath().startsWith("flight_") || id.getPath().startsWith("igla_"))) continue;
+            var event=mc.getSoundManager().getSoundEvent(id);
+            if (event==null || event.getWeight()==0) throw new AssertionError(id);
+            var files=new HashSet<String>();
+            for (int i=0;i<128 && files.size()<event.getWeight();i++) {
+                var file=event.getSound(rng);
+                if (!files.add(file.getPath().toString())) continue;
+                try (var input=mc.getResourceManager().open(file.getPath()); var stream=new JOrbisAudioStream(input)) {
+                    var data=stream.readAll();
+                    if (!data.hasRemaining() || stream.getFormat().getChannels()!=1 ||
+                            stream.getFormat().getSampleRate()!=48000) throw new AssertionError(file.getPath());
+                    if (id.getPath().matches("flight_.*_(fly|fly_far|air|low|high|frame)|igla_(search|locked|motor)")) {
+                        double diff=0;
+                        int n=data.remaining()/2;
+                        for (int j=1;j<n;j++) diff+=Math.pow(data.getShort(j*2)-data.getShort(j*2-2),2);
+                        double seam=Math.abs(data.getShort(0)-data.getShort(n*2-2))/Math.sqrt(diff/(n-1));
+                        System.out.printf(java.util.Locale.ROOT,"SOUND_LOOP %s %d %.3f%n",id,n,seam);
+                        if (n<288000 || n>576000 || !Double.isFinite(seam) || seam>5) throw new AssertionError(id+" seam "+seam);
+                    }
+                    count++;
+                } catch (IOException ex) { throw new AssertionError(file.getPath().toString(),ex); }
+            }
+            if (files.size()!=event.getWeight()) throw new AssertionError(id);
+        }
+        System.out.println("SOUND_DECODE_OK "+count);
+    }
+
+    private static void remove(Entity entity) {
+        entity.discard();
+        DroneAudio.leave(new EntityLeaveLevelEvent(entity,entity.level()));
+    }
+
+    private static void update(Drone drone,Vec3 p,double speed,float rpm) {
+        drone.tickCount++;
+        drone.setPos(p);
+        drone.setDeltaMovement(speed,0,0);
+        DroneAudio.update(drone,rpm);
+    }
+
+    @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
+        if (!ENABLED) return;
+        var mc=Minecraft.getInstance();
+        if (deadline==0) deadline=System.nanoTime()+220_000_000_000L;
+        if (System.nanoTime()>deadline) {mc.stop();return;}
+        if (mc.level==null || mc.player==null || mc.getOverlay()!=null || (clock==0 && mc.screen!=null)) return;
+        driving=true;
+        try {
+            scenario(mc);
+        } finally {
+            driving=false;
+        }
+    }
+
+    private static void scenario(Minecraft mc) {
+        if (clock==0) {
+            decode(mc);
+            fleet=new Drone[]{KvnMod.FLYING_DRONE.get().create(mc.level),KvnMod.SWIFT_ENTITY.get().create(mc.level),
+                    WingVariant.LANCET.aircraftType().create(mc.level),WingVariant.BULAVA.aircraftType().create(mc.level),
+                    KvnMod.HORNET_ENTITY.get().create(mc.level),KvnMod.MAVIC_ENTITY.get().create(mc.level)};
+            missile=KvnMod.FLYING_MISSILE.get().create(mc.level);
+            var remote=new RemotePlayer(mc.level,new GameProfile(UUID.randomUUID(),"Observer"));
+            tube=new ItemStack(KvnMod.IGLA.get());
+            signal.update(mc,remote,tube,true);
+            if (signal.state()!=0) throw new AssertionError("Remote search audible");
+            signal.update(mc,mc.player,tube,true);
+            CustomData.update(DataComponents.CUSTOM_DATA,tube,tag->{
+                tag.putInt("IglaTarget",7);
+                tag.putBoolean("IglaLocked",true);
+            });
+            signal.update(mc,remote,tube,true);
+            if (signal.state()!=-1) throw new AssertionError("Remote lock audible");
+            signal.update(mc,mc.player,tube,true);
+            if (signal.state()!=7) throw new AssertionError("Local lock missing");
+            signal.update(mc,mc.player,tube,false);
+            System.out.println("SOUND_LOCAL_SIGNALS_OK");
+        }
+        int t=clock++;
+        if (t==355) signal.update(mc,mc.player,new ItemStack(KvnMod.IGLA.get()),true);
+        if (t==390) signal.update(mc,mc.player,tube,true);
+        if (t==430) signal.clear(mc);
+        if (t%200==0) System.out.println("SOUND_TICK "+t);
+        var p=mc.player.getEyePosition().add(0,1,3);
+        if (t<1200) {
+            if (t==630) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            if (t==770) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            if (t==880) mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+            for (int i=0;i<2;i++) update(fleet[i],p.add(i==0 ? -2 : 2,0,0),0,i==0 ? 5080 : 7600);
+        } else if (t<1300) {
+            float thrust=t<1230 ? .95f : t<1260 ? .15f : 0;
+            for (int i=0;i<2;i++) update(fleet[i],p,thrust,thrust*(i==0 ? 11600 : 17300));
+        }
+        if (t>=40 && t<280) {
+            int wing=2+(t-40)/80;
+            double x=((t-40)%80-40)*1.46;
+            update(fleet[wing],p.add(x,0,0),1.46,6100);
+            if (t==119 || t==199) update(fleet[wing],p.add(300,0,0),0,0);
+        } else if (t>=280 && t<340) {
+            update(fleet[4],p,1.3,0);
+        } else if (t>=340 && t<430) {
+            for (int i=2;i<fleet.length;i++) update(fleet[i],p.add(i-2,1,0),.65,5200);
+        } else if (t==430) {
+            for (int i=2;i<fleet.length;i++) remove(fleet[i]);
+            mc.level.playLocalSound(p.x,p.y,p.z,KvnMod.IGLA_FIRE.get(),SoundSource.PLAYERS,1,1,false);
+        } else if (t>=442 && t<480) {
+            missile.tickCount++;
+            missile.setPos(p.add((t-460)*2.5,0,0));
+            missile.setDeltaMovement(2.5,0,0);
+            DroneAudio.missile(missile);
+        } else if (t==480) {
+            remove(missile);
+            DroneAudio.explosion(mc,KvnMod.DROP_BLAST,p,1,true);
+        } else if (t==520 || t==580) {
+            DroneAudio.explosion(mc,KvnMod.KVN_BLAST,p.add(t==520 ? 0 : 100,0,0),1,false);
+        } else if (t==1300) {
+            remove(fleet[1]);
+        } else if (t>=1320 && t<1560) {
+            // A solo pass beyond both ends of the audible range.
+            update(fleet[0],p.add((t-1440)*1.6,0,0),1.6,8100);
+        } else if (t==1560) {
+            remove(fleet[0]);
+        } else if (t==1580) {
+            System.out.println("SOUND_EVENTS "+starts);
+            if (starts.keySet().stream().anyMatch(k->k.endsWith("_frame")))
+                throw new AssertionError("Unexpected sound from drone camera");
+            for (String id:new String[]{"flight_hornet_flyby","flight_bulava_flyby","flight_lancet_flyby",
+                    "igla_search","igla_locked","flight_kvn_flyby",
+                    "igla_motor","igla_pass","igla_fire","flight_air_blast","flight_kvn_blast","flight_kvn_blast_far"}) {
+                if (starts.getOrDefault(id,0)!=1) throw new AssertionError(id);
+            }
+            System.out.println("SOUND_BENCH_OK "+clock);
+            mc.stop();
+        }
+    }
+}

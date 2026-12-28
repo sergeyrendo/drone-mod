@@ -29,14 +29,17 @@ final class SkyDust extends TextureSheetParticle {
     private final Kind material;
     private final Quaternionf rotation=new Quaternionf();
     private final Puff[] puffs;
+    private final BlastFlow[] flow;
+    private final PlumeDeck.Card style;
     private final boolean ground;
-    private final float size,windX,windZ;
+    private final float size;
     private final BlockPos origin;
     private SkyEffectView.Sightline sightline;
     private int light, nextLight;
     private float previous,current,reinforcement;
 
-    private record Puff(Vec3 offset, TextureAtlasSprite texture, float roll, float radius, float lift) {}
+    private record Puff(Vec3 offset, TextureAtlasSprite texture, float roll, float radius, float lift,
+                        TextureAtlasSprite grains) {}
 
     static int tint(Kind kind) {
         return switch (kind) {
@@ -53,6 +56,8 @@ final class SkyDust extends TextureSheetParticle {
         return delta.lengthSqr()<=4 && normal.dot(otherNormal)>0.90 && Math.abs(delta.dot(normal))<0.5;
     }
 
+    static boolean mergeDust(boolean ground,int age) { return !ground || age<=4; }
+
     static void emit(ClientLevel level, Vec3 point, Vec3 normal, Kind kind,
                      SpriteSet textures, ParticleRenderType sheet,float size) {
         if (tint(kind)==0) return;
@@ -61,6 +66,12 @@ final class SkyDust extends TextureSheetParticle {
             if (old.material!=kind || old.level!=level || old.size<size*.78f
                     || !sameSurface(point.subtract(old.center),normal,old.normal))
                 continue;
+            if (!mergeDust(old.ground,old.age)) {
+                // A second strike at the same spot draws a fresh dust pattern.
+                // Only merge the near-simultaneous rounds of a single salvo.
+                old.lifetime=Math.min(old.lifetime,old.age+48);
+                continue;
+            }
             // Refresh the tail without restarting the expansion or flash.
             old.lifetime=old.age+DURATION;
             old.reinforcement=Math.min(1,old.reinforcement+0.24f);
@@ -78,11 +89,11 @@ final class SkyDust extends TextureSheetParticle {
                     SpriteSet textures, ParticleRenderType sheet,float size) {
         super(level,point.x,point.y,point.z);
         this.size=size;
+        style=PlumeDeck.DUST.draw(random);
+        var shape=style.shape();
         ground=normal.y>.98 && (kind==Kind.SOIL || kind==Kind.STONE);
         puffs=new Puff[ground ? 28 : 8];
-        float breeze=random.nextFloat()*Mth.TWO_PI;
-        windX=.008f*Mth.cos(breeze);
-        windZ=.008f*Mth.sin(breeze);
+        flow=ground ? new BlastFlow[puffs.length] : null;
         center=point;
         origin=BlockPos.containing(point);
         this.normal=normal;
@@ -96,17 +107,24 @@ final class SkyDust extends TextureSheetParticle {
         var u=normal.cross(Math.abs(normal.y)>0.9 ? new Vec3(1,0,0) : new Vec3(0,1,0)).normalize();
         var v=normal.cross(u);
         float angle=random.nextFloat()*Mth.TWO_PI;
+        float axis=angle;
         for (int i=0;i<puffs.length;i++) {
             if (ground) {
+                flow[i]=new BlastFlow(point,(i&1)==0);
                 // An expanding skirt and a few taller, independently lifting columns.
                 boolean plume=i%4==1;
                 float radius=i==0 ? 0 : plume ? .4f+1.9f*random.nextFloat() :
                         (i%3==0 ? 1.1f : 2.35f)+1.55f*random.nextFloat();
                 float lift=plume ? 1.25f+1.35f*random.nextFloat() : .23f+.47f*random.nextFloat();
-                var offset=new Vec3(Mth.cos(angle)*radius,random.nextFloat()*.22,Mth.sin(angle)*radius);
+                float reach=shape.forks()==0 ? 1 : 1+.32f*Mth.cos(shape.forks()*(angle-axis));
+                float r=radius*shape.spread()*reach;
+                var offset=new Vec3(Mth.cos(angle)*r+radius*shape.bias()*Mth.cos(axis),random.nextFloat()*.22,
+                        Mth.sin(angle)*r+radius*shape.bias()*Mth.sin(axis));
                 // The first five sky_hit frames are SnAssets smoke clusters.
-                puffs[i]=new Puff(offset,textures.get(random.nextInt(5),11),angle,
-                        .78f+random.nextFloat()*.59f,lift);
+                var grains=i%3==0 ? textures.get(kind==Kind.SOIL ? 25+random.nextInt(3) : 12+random.nextInt(12),
+                        PlumeDeck.LAST_FRAME) : null;
+                puffs[i]=new Puff(offset,textures.get(random.nextInt(5),PlumeDeck.LAST_FRAME),angle,
+                        (.78f+random.nextFloat()*.59f)*shape.width(),lift*shape.height(),grains);
                 angle+=2.399963f;
                 continue;
             }
@@ -116,9 +134,9 @@ final class SkyDust extends TextureSheetParticle {
             float radius=i==0 ? 0 : (column ? 0.23f : 0.57f)+random.nextFloat()*0.46f;
             var offset=u.scale(Mth.cos(angle)*radius).add(v.scale(Mth.sin(angle)*radius))
                     .add(normal.scale((column ? 0.45 : 0.08)+random.nextDouble()*0.32));
-            puffs[i]=new Puff(offset,textures.get(random.nextInt(5),11),angle,
-                    i==0 ? 1.22f : 0.76f+random.nextFloat()*0.37f,
-                    (column ? 1.30f : 0.28f)+random.nextFloat()*0.72f);
+            puffs[i]=new Puff(offset.scale(shape.spread()),textures.get(random.nextInt(5),PlumeDeck.LAST_FRAME),angle,
+                    (i==0 ? 1.22f : 0.76f+random.nextFloat()*0.37f)*shape.width(),
+                    ((column ? 1.30f : 0.28f)+random.nextFloat()*0.72f)*shape.height(),null);
             angle+=2.399963f;
         }
     }
@@ -143,6 +161,18 @@ final class SkyDust extends TextureSheetParticle {
         previous=current;
         reinforcement*=0.98f;
         current=Math.min(current+(ground ? .16f : .075f),density(lifetime-age)*(1+0.19f*reinforcement));
+        if (ground) {
+            var wind=BlastFlow.wind().scale(.45*style.finish().drift()*age/(age+35));
+            float step=(spread(age)-spread(age-1))*size;
+            for (int i=0;i<flow.length;i++) {
+                var offset=puffs[i].offset;
+                flow[i].ground(level,offset.x*step+wind.x,offset.z*step+wind.z,age);
+            }
+        }
+    }
+
+    private static float spread(float t) {
+        return .89f*(1-(float)Math.exp(-t*.128f))+.42f*t/(t+35);
     }
 
     @Override public ParticleRenderType getRenderType() { return sheet; }
@@ -199,50 +229,56 @@ final class SkyDust extends TextureSheetParticle {
 
     private void renderGround(VertexConsumer out,Camera camera,float t,float x,float y,float z,
                               float unit,float opacity,int detail) {
-        var look=camera.getLookVector();
-        var up=camera.getUpVector();
-        var left=camera.getLeftVector();
         int count=detail==8 ? puffs.length : detail==4 ? 16 : 9;
         int half=detail==8 && t<90 ? 2 : 1;
         float surge=1-(float)Math.exp(-t*.128f);
         float roll=t/(t+35);
-        float settle=(float)Math.exp(-t/102);
-        float spread=.07f+surge*.82f+roll*.42f;
-        float fade=opacity*(.16f+.84f*(float)Math.exp(-t/113)+reinforcement*.32f);
+        float settle=(float)Math.exp(-t/(102*style.finish().cooling()));
+        float fade=opacity*style.finish().density()*(.16f+.84f*(float)Math.exp(-t/113)+reinforcement*.32f);
         float density=fade*(count==9 ? 1.23f : count==16 ? .94f : .77f);
-        float drift=t*roll;
         for (int i=0;i<count;i++) {
             Puff p=puffs[i];
             boolean plume=p.lift>1;
-            float sway=roll*.32f*Mth.sin(t*.046f+p.roll);
-            float cx=x+unit*((float)p.offset.x*spread+windX*drift+sway);
-            float cy=y+unit*(.08f+(float)p.offset.y+surge*p.lift*(plume ? .48f+roll*1.72f : 1)*settle+.23f*roll);
-            float cz=z+unit*((float)p.offset.z*spread+windZ*drift-sway*.6f);
+            var at=flow[i].previous.lerp(flow[i].position,t-age).subtract(center);
+            float cx=x+unit*(float)at.x/size;
+            float cy=y+unit*((float)at.y/size+.08f+(float)p.offset.y+surge*p.lift*(plume ? .48f+roll*1.72f : 1)*settle+.23f*roll);
+            float cz=z+unit*(float)at.z/size;
             float w=unit*p.radius*(.17f+.89f*surge+1.27f*roll);
             float squash=plume ? .87f : .46f;
-            int tint=material==Kind.SOIL ? 0xe1c8a1 : 0xc3b8a6;
+            int tint=material==Kind.SOIL ? style.finish().soil() : style.finish().stone();
             float shade=.86f+.12f*Mth.cos(p.roll);
             int rgb=((int)((tint>>16)*shade)<<16)|((int)((tint>>8&255)*shade)<<8)|(int)((tint&255)*shade);
-            // Slice a sphere in depth, then compress along world Y so its
-            // footprint stays horizontal as the observer orbits the blast.
-            for (int k=-half;k<=half;k++) {
-                float depth=k/(half+.63f);
-                float q=1-depth*depth;
-                int alpha=(int)(255*density*q/(1+half*1.25f));
-                if (alpha<2) continue;
-                float radius=w*Mth.sqrt(q);
-                float spin=p.roll+t*.003f+depth*.27f;
-                float co=radius*Mth.cos(spin),si=radius*Mth.sin(spin);
-                float dz=w*depth;
-                for (int j=0;j<4;j++) {
-                    float a=j<2 ? 1 : -1;
-                    float b=j==1 || j==2 ? 1 : -1;
-                    float dx=a*co-b*si,dy=a*si+b*co;
-                    out.addVertex(cx-left.x*dx+up.x*dy+look.x*dz,
-                                    cy+(-left.y*dx+up.y*dy+look.y*dz)*squash,cz-left.z*dx+up.z*dy+look.z*dz)
-                            .setUv(a>0 ? p.texture.getU1() : p.texture.getU0(),b>0 ? p.texture.getV0() : p.texture.getV1())
-                            .setColor(alpha<<24|rgb).setLight(light);
-                }
+            float spin=p.roll+t*.003f*style.shape().spin();
+            volume(out,camera,p.texture,cx,cy,cz,w,squash,spin,half,density,rgb,light);
+            if (p.grains!=null && detail>2 && t<30)
+                volume(out,camera,p.grains,cx,cy,cz,w*.62f,squash,spin,1,density*.46f*(1-t/30),rgb,light);
+        }
+    }
+
+    // Slice a sphere in depth, then compress along world Y so its
+    // footprint stays horizontal as the observer orbits the blast.
+    static void volume(VertexConsumer out,Camera camera,TextureAtlasSprite texture,float cx,float cy,float cz,
+                       float w,float squash,float roll,int half,float density,int rgb,int light) {
+        var look=camera.getLookVector();
+        var up=camera.getUpVector();
+        var left=camera.getLeftVector();
+        for (int k=-half;k<=half;k++) {
+            float depth=k/(half+.63f);
+            float q=1-depth*depth;
+            int alpha=Math.min(255,(int)(255*density*q/(1+half*1.25f)));
+            if (alpha<2) continue;
+            float radius=w*Mth.sqrt(q);
+            float spin=roll+depth*.27f;
+            float co=radius*Mth.cos(spin),si=radius*Mth.sin(spin);
+            float dz=w*depth;
+            for (int j=0;j<4;j++) {
+                float a=j<2 ? 1 : -1;
+                float b=j==1 || j==2 ? 1 : -1;
+                float dx=a*co-b*si,dy=a*si+b*co;
+                out.addVertex(cx-left.x*dx+up.x*dy+look.x*dz,
+                                cy+(-left.y*dx+up.y*dy+look.y*dz)*squash,cz-left.z*dx+up.z*dy+look.z*dz)
+                        .setUv(a>0 ? texture.getU1() : texture.getU0(),b>0 ? texture.getV0() : texture.getV1())
+                        .setColor(alpha<<24|rgb).setLight(light);
             }
         }
     }

@@ -135,6 +135,7 @@ public final class SkyParticles {
         tracers.clear();
         powder.clear();
         SkyBlast.clear();
+        DronePlume.clear();
         SkyDust.clear();
         lastTick=0;
         detailBudget=roadBudget=blastBudget=ignitionBudget=0;
@@ -507,21 +508,49 @@ public final class SkyParticles {
         impact(mc,burst,range,step,1);
     }
 
-    // KVN and Swift use a compact aircraft plume, without shell tracers or hot sparks.
-    static void playImpact(SkyBurst burst,float scale) {
+    // Hornet and Mavic supply ground dust in a separate pre-crater packet.
+    // KVN and Swift already carry the contact normal and material here.
+    static void aircraftBlast(Vec3 point,long seed,float scale,SkyBurst impact) {
         var mc=Minecraft.getInstance();
-        if (mc.level==null) return;
-        float range=(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(burst.point());
+        if (mc.level==null || blastTextures==null) return;
+        float range=(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
+        if (range>SkyBurst.VIEW_RANGE && !Display.capturing()) return;
+        Vec3 normal=Vec3.ZERO;
+        scale=Mth.clamp(scale,.55f,1.7f);
+        if (impact!=null && impact.kind()!=AIRBURST) {
+            normal=impact.vector().normalize();
+            SkyDust.emit(mc.level,point,normal,impact.kind(),blastTextures,SMOKE,1.12f*scale);
+        } else if (impact==null && mc.player!=null && VoxyView.loaded(mc.level,point.x,point.z)) {
+            var hit=mc.level.clip(new ClipContext(point.add(0,.06,0),point.subtract(0,.95,0),
+                    ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,mc.player));
+            if (hit.getType()==HitResult.Type.BLOCK && hit.getDirection()==Direction.UP
+                    && mc.level.getFluidState(hit.getBlockPos()).isEmpty()) normal=new Vec3(0,1,0);
+        }
+        Vec3 center=point.add(normal.scale(.15*scale));
+        FireHeat.flash(center.add(0,.4*scale,0),5.8f*scale,Math.min(20,12*scale),9);
         var setting=mc.options.particles().get();
         int step=setting==ParticleStatus.MINIMAL || range>72 ? 4 :
                 setting==ParticleStatus.DECREASED || range>32 ? 2 : 1;
         budget(mc.level);
         if (blastBudget<=0) return;
         int detail=blastBudget--<=3 ? 4 : step;
-        Vec3 normal=burst.vector().normalize();
-        Vec3 center=burst.point().add(normal.scale(burst.kind()==AIRBURST ? 0 : .16));
-        var cloud=mc.particleEngine.createParticle(SKY_HIT.get(),center.x,center.y,center.z,0,0,0);
-        if (cloud instanceof SkyBlast volume) volume.igniteFpv(burst.round(),normal,burst.kind(),detail,scale);
+        DronePlume.emit(mc.level,center,normal,scale,seed,detail,blastTextures);
+        if (range>96) return;
+        var rng=mc.level.random;
+        for (int i=0;i<32 && detailBudget>0;i+=detail) {
+            detailBudget--;
+            double angle=i*2.39996;
+            double speed=(.24+.52*rng.nextDouble())*scale;
+            var v=new Vec3(Math.cos(angle)*speed,.13+speed*rng.nextDouble(),Math.sin(angle)*speed);
+            v=v.add(normal.scale(Math.max(0,.04-v.dot(normal))));
+            // Thin the loose debris independently of sparks and smoke.
+            if (HornetDebris.keepFragment(i/detail)) {
+                var debris=mc.particleEngine.createParticle(DEBRIS.get(),center.x,center.y,center.z,v.x,v.y,v.z);
+                if (debris!=null) debris.scale((.9f+rng.nextFloat()*1.24f)*scale);
+            }
+            if (i%3!=0) emit(SKY_TRACER,center,v.scale(1.12),.027f+.029f*rng.nextFloat(),
+                    5+rng.nextInt(7),0xff9a32,.93f);
+        }
     }
 
     private static void impact(Minecraft mc,SkyBurst burst,float range,int step,float scale) {

@@ -32,17 +32,6 @@ final class SkyBlast extends TextureSheetParticle {
     private SkyEffectView.Sightline sightline;
     private int layers, cellCount;
     private boolean missile;
-    private boolean aircraft, compact;
-
-    void igniteHornet(long seed,int detail) {
-        aircraft=true;
-        ignite(seed,Vec3.ZERO,SkyBurst.Kind.AIRBURST,detail,1.52f);
-    }
-
-    void igniteFpv(long seed, Vec3 normal, SkyBurst.Kind material, int detail, float scale) {
-        aircraft=compact=true;
-        ignite(seed,normal,material,detail,Mth.clamp(scale*.96f,.80f,1.21f));
-    }
 
     SkyBlast(ClientLevel level,double x,double y,double z,SpriteSet textures,ParticleRenderType sheet) {
         super(level,x,y,z);
@@ -56,11 +45,10 @@ final class SkyBlast extends TextureSheetParticle {
     static void clear() { active.clear(); }
 
     void ignite(long seed,Vec3 normal,SkyBurst.Kind material,int detail,float scale) {
-        missile=aircraft || material==SkyBurst.Kind.MISSILE_BLAST;
+        missile=material==SkyBurst.Kind.MISSILE_BLAST;
         if (missile) lifetime=MISSILE_SMOKE_TICKS;
         boolean air=material==SkyBurst.Kind.AIRBURST || missile;
-        if (!aircraft || compact && material!=SkyBurst.Kind.AIRBURST)
-            SkyDust.emit(level,center,normal,material,textures,sheet,compact ? 1.12f*scale : .74f);
+        SkyDust.emit(level,center,normal,material,textures,sheet,.74f);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
@@ -78,11 +66,6 @@ final class SkyBlast extends TextureSheetParticle {
         int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
         if (missile) arms+=detail==1 ? 6 : 2;
         layers=detail==1 ? 15 : detail==2 ? 10 : 5;
-        if (aircraft) {
-            arms=detail==1 ? 9 : detail==2 ? 6 : 4;
-            layers=detail==1 ? 9 : detail==2 ? 7 : 5;
-            if (compact) arms-=1;
-        }
         cells=new Cell[2+arms*3];
         cellCount=cells.length;
         cells[0]=new Cell(Vec3.ZERO,0.78f,false,rng,missile);
@@ -98,13 +81,7 @@ final class SkyBlast extends TextureSheetParticle {
             double dot=dir.dot(normal);
             if (!air && dot<0.12) dir=dir.add(normal.scale(0.18-1.6*dot)).normalize();
             var branch=dir.scale(0.68+0.74*rng.nextDouble());
-            if (compact) {
-                branch=branch.multiply(.89,.53,.89).add(0,.22,0);
-                if (material!=SkyBurst.Kind.AIRBURST)
-                    branch=branch.add(normal.scale(.16+1.4*Math.max(0,-branch.dot(normal))));
-            }
-            else if (aircraft) branch=branch.multiply(.81,.68,.81).add(0,.26,0);
-            else if (missile) branch=branch.multiply(1,1.22,1).add(0,0.20,0);
+            if (missile) branch=branch.multiply(1,1.22,1).add(0,0.20,0);
             int j=2+i*3;
             cells[j]=new Cell(branch.scale(0.62),0.45f+rng.nextFloat()*0.26f,false,rng,missile);
             cells[j+1]=new Cell(branch.scale(0.43+rng.nextDouble()*0.37),0.33f+rng.nextFloat()*0.20f,true,rng);
@@ -230,14 +207,9 @@ final class SkyBlast extends TextureSheetParticle {
         for (int i=0;i<cellCount;i++) {
             Cell cell=cells[i];
             cell.advance(t,expansion,look,right,up,ambient);
-            if (aircraft && !cell.fire) {
-                cell.opacity*=compact ? .68f : .78f;
-                cell.r*=1.08f;
-            }
         }
         int slices=age<FIRE_TICKS ? layers : layers*2/3;
         if (age>80) slices=Math.min(slices,5);
-        if (aircraft && (age>140 || distance>60)) slices=Math.min(slices,3);
         float spacing=(1.35f+2.65f*expansion)/slices;
         float density=Math.min(1.6f,spacing*5.2f)*Mth.clamp((lifetime-t)/OVERLAP_FADE,0,1);
         // Follow the projection of the rising cloud, including when looking
@@ -263,7 +235,7 @@ final class SkyBlast extends TextureSheetParticle {
                 float bx=w*c.bx,by=w*c.by,bz=w*c.bz;
                 int color=c.color | (int)(255*Math.min(1,opacity))<<24;
                 // A luminous density slice gives the core a soft edge even at close range.
-                TextureAtlasSprite tex=textures.get(aircraft && c.fire ? c.texture%5 : c.texture,11);
+                TextureAtlasSprite tex=textures.get(c.texture,PlumeDeck.LAST_FRAME);
                 out.addVertex(cx+ax-bx,cy+ay-by,cz+az-bz).setUv(tex.getU1(),tex.getV1()).setColor(color).setLight(c.light);
                 out.addVertex(cx+ax+bx,cy+ay+by,cz+az+bz).setUv(tex.getU1(),tex.getV0()).setColor(color).setLight(c.light);
                 out.addVertex(cx-ax+bx,cy-ay+by,cz-az+bz).setUv(tex.getU0(),tex.getV0()).setColor(color).setLight(c.light);

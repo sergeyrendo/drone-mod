@@ -31,22 +31,36 @@ public final class KvnMod {
             this(rangedSound("flight_"+name,radius),rangedSound("flight_"+name+"_far",radius),radius);
         }
     }
-    public record Motor(FlightSound start, FlightSound flight, FlightSound stop,
-                        int maxRpm, int radius) {
-        private Motor(String name, int maxRpm, int radius) {
-            this(new FlightSound(name+"_start",radius), new FlightSound(name+"_fly",radius),
-                    new FlightSound(name+"_stop",radius), maxRpm, radius);
+    public record Thrust(Supplier<SoundEvent> low, Supplier<SoundEvent> high,
+                         Supplier<SoundEvent> up, Supplier<SoundEvent> cut) {
+        private Thrust(String name,int radius) {
+            this(rangedSound("flight_"+name+"_low",radius), rangedSound("flight_"+name+"_high",radius),
+                    rangedSound("flight_"+name+"_up",radius),rangedSound("flight_"+name+"_cut",radius));
         }
     }
-    public static final Motor KVN_MOTOR = new Motor("kvn",11600,64);
-    public static final Motor FPV_MOTOR = new Motor("fpv",17300,54);
-    public static final Motor HORNET_MOTOR = new Motor("hornet",8200,90);
-    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,44);
+    public record Motor(FlightSound start, FlightSound flight, FlightSound stop,
+                        Supplier<SoundEvent> frame, Supplier<SoundEvent> air, Supplier<SoundEvent> pass,
+                        Thrust thrust, int maxRpm, int radius) {
+        private Motor(String name, int maxRpm, int radius, boolean racing) {
+            this(new FlightSound(name+"_start",radius), new FlightSound(name+"_fly",radius),
+                    new FlightSound(name+"_stop",radius), rangedSound("flight_"+name+"_frame",radius),
+                    rangedSound("flight_"+name+"_air",radius), rangedSound("flight_"+name+"_flyby",radius),
+                    racing ? new Thrust(name,radius) : null,maxRpm,radius);
+        }
+    }
+    public static final Motor KVN_MOTOR = new Motor("kvn",11600,160,true);
+    public static final Motor FPV_MOTOR = new Motor("fpv",17300,128,true);
+    public static final Motor HORNET_MOTOR = new Motor("hornet",9700,192,false);
+    public static final Motor LANCET_MOTOR = new Motor("lancet",9400,192,false);
+    public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,192,false);
+    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,92,false);
     public static final FlightSound LOCATOR = new FlightSound("locator",48);
     public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);
     public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",512);
     public static final FlightSound FPV_BLAST = new FlightSound("fpv_blast",512);
     public static final FlightSound HORNET_BLAST = new FlightSound("hornet_blast",SkyBurst.VIEW_RANGE);
+    public static final FlightSound AIR_BLAST = new FlightSound("air_blast",SkyBurst.VIEW_RANGE);
+    public static final FlightSound DROP_BLAST = new FlightSound("drop_blast",512);
     public static final FlightSound HORNET_BREAK = new FlightSound("hornet_break",52);
     public static final FlightSound HORNET_PASS = new FlightSound("hornet_pass",16);
     public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);
@@ -54,6 +68,11 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> IGLA_SEARCH = sound("igla_search");
     public static final Supplier<SoundEvent> IGLA_LOCKED = sound("igla_locked");
     public static final Supplier<SoundEvent> IGLA_FIRE = sound("igla_fire");
+    public static final Supplier<SoundEvent> IGLA_MOTOR = rangedSound("igla_motor",128);
+    public static final Supplier<SoundEvent> IGLA_PASS = rangedSound("igla_pass",40);
+    public static final Supplier<SoundEvent> IGLA_COVER = sound("igla_cover");
+    public static final Supplier<SoundEvent> IGLA_INSERT = sound("igla_insert");
+    public static final Supplier<SoundEvent> IGLA_LATCH = sound("igla_latch");
     public static final Supplier<SoundEvent> SKY_GUN = sound("sky_gun");
     public static final Supplier<SoundEvent> FIRE_BURN = sound("fire_burn");
     public static final Supplier<SoundEvent> FIRE_LOGS = sound("fire_logs");

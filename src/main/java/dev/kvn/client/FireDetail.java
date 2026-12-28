@@ -6,6 +6,13 @@ import net.minecraft.client.ParticleStatus;
 public final class FireDetail {
     private FireDetail() {}
 
+    // Hold the peak through the first displayed frame, then decay continuously.
+    static float flashFade(float age,int lifetime) {
+        if (lifetime<=0 || age<0 || age>=lifetime) return 0;
+        float remaining=Math.min(1,(lifetime-age)/Math.max(1,lifetime-1f));
+        return remaining*remaining;
+    }
+
     public static float soundGain(double power) {
         return (float)Math.sqrt(power/(1.3+power));
     }

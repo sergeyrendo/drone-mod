@@ -27,6 +27,7 @@ public final class PantsirClientCheck {
     private static Drone remoteDrone;
     private static SkyRanger remoteSky;
     private static int flightFrames;
+    private static int plumeFrame;
     private static volatile boolean ready,done;
     private static volatile String capture;
     private static volatile int tick;
@@ -88,9 +89,11 @@ public final class PantsirClientCheck {
             checkSounds(mc,KvnMod.PANTSIR_SHELL.get(),"shell",3,2048);
             checkSounds(mc,KvnMod.PANTSIR_SHELL_FAR.get(),"shell_far",3,2048);
             checkSounds(mc,KvnMod.PANTSIR_CASE.get(),"case",4,16);
-            checkFlight(mc,KvnMod.HORNET_BLAST,"hornet_blast",2);
-            checkFlight(mc,KvnMod.FPV_BLAST,"fpv_blast",2);
-            checkFlight(mc,KvnMod.KVN_BLAST,"kvn_blast",2);
+            checkFlight(mc,KvnMod.HORNET_BLAST,"hornet_blast",3);
+            checkFlight(mc,KvnMod.FPV_BLAST,"fpv_blast",3);
+            checkFlight(mc,KvnMod.KVN_BLAST,"kvn_blast",3);
+            checkFlight(mc,KvnMod.AIR_BLAST,"air_blast",3);
+            checkFlight(mc,KvnMod.DROP_BLAST,"drop_blast",3);
             checkFlight(mc,KvnMod.HORNET_BREAK,"hornet_break",1);
             checkFlight(mc,KvnMod.HORNET_PASS,"hornet_pass",1);
             checkFlight(mc,KvnMod.HORNET_PANEL,"hornet_panel",2);
@@ -99,11 +102,12 @@ public final class PantsirClientCheck {
         }
         if (VOXY) {
             mc.options.hideGui=true;
-            int fov=tick>=212 ? 68 : 30;
+            int fov=tick>=365 && tick<451 || tick>=548 ? 52 : tick>=212 ? 68 : 30;
             if (mc.options.fov().get()!=fov) mc.options.fov().set(fov);
-            if (tick>=212 && tick<312 && mc.options.getCameraType()!=net.minecraft.client.CameraType.THIRD_PERSON_BACK)
+            boolean third=tick>=212 && tick<312 || tick>=487 && tick<548;
+            if (third && mc.options.getCameraType()!=net.minecraft.client.CameraType.THIRD_PERSON_BACK)
                 mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
-            if ((tick<212 || tick>=312) && !mc.options.getCameraType().isFirstPerson())
+            if (!third && !mc.options.getCameraType().isFirstPerson())
                 mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             if (capture!=null && capture.startsWith("heat-")) {
                 var shadows=dev.kvn.client.FireHeat.shadow(mc.player);
@@ -111,6 +115,14 @@ public final class PantsirClientCheck {
                 if (fires==0 || shadows==null || shadows.size()!=6) throw new AssertionError(
                         capture+" lights="+fires+" shadows="+shadows);
                 com.mojang.logging.LogUtils.getLogger().info("Heat check {} lights, {} player boxes",fires,shadows.size());
+            }
+            if ("flash-lancet.png".equals(capture))
+                dev.kvn.client.BlastFlowCheck.run(mc.level,BlockPos.containing(truck.getX()+544,90,truck.getZ()).offset(0,0,-40));
+            int frame=tick;
+            if (Boolean.getBoolean("kvn.plume.frames") && frame!=plumeFrame &&
+                    ((frame>=387 && frame<=447) || (frame>=570 && frame<=627))) {
+                plumeFrame=frame;
+                Screenshot.grab(mc.gameDirectory,"plumes-"+frame+".png",mc.getMainRenderTarget(),m->{});
             }
             if (tick>=65 && tick<110) {
                 for (var e:mc.level.entitiesForRendering()) {
@@ -262,11 +274,73 @@ public final class PantsirClientCheck {
                     level.addFreshEntity(hornet);
                     hornet.shatter();
                 }
+                case 395 -> capture="flash-hornet.png";
+                case 398 -> capture="flash-hornet-rise.png";
                 case 403 -> capture="dust-front.png";
                 case 434 -> capture="dust-haze.png";
                 case 451 -> player.teleportTo(level,pad.getX()+7.5,98,pad.getZ()+52.5,150,30);
                 case 478 -> capture="dust-above.png";
                 case 487 -> {
+                    // Low village path beside grass, a stone corner and a column.
+                    // A fire on the grass must light the path without grid marks.
+                    for (int x=-9;x<=9;x++) for (int z=-8;z<=12;z++) {
+                        var ground=x>=-1 && x<=1 ? Blocks.DIRT_PATH : x==3 ? Blocks.STONE_BRICKS : Blocks.GRASS_BLOCK;
+                        level.setBlock(pad.offset(x,-1,z),ground.defaultBlockState(),2);
+                        for (int y=0;y<5;y++) level.setBlock(pad.offset(x,y,z),Blocks.AIR.defaultBlockState(),2);
+                    }
+                    for (int z=-2;z<7;z++) for (int y=0;y<4;y++)
+                        level.setBlock(pad.offset(4,y,z),(z==-2 ? Blocks.OAK_LOG : Blocks.COBBLESTONE).defaultBlockState(),2);
+                    for(int y=0;y<2;y++) level.setBlock(pad.offset(2,y,3),Blocks.STONE.defaultBlockState(),2);
+                    player.teleportTo(level,pad.getX()-.7,90,pad.getZ()-1.3,-40,42);
+                }
+                case 497,510,530 -> {
+                    for (int z=-1;z<=2;z++) ru.player.firesystem.fire.WorldFire.get(level)
+                            .igniteSurface(level,pad.offset(3,0,z),360,(byte)0);
+                }
+                case 520 -> capture="heat-path.png";
+                case 523 -> level.setDayTime(14400);
+                case 544 -> capture="heat-path-night.png";
+                case 548 -> {
+                    ru.player.firesystem.fire.WorldFire.get(level).clearNear(pad,10);
+                    level.setDayTime(3800);
+                    for (int x=-14;x<=20;x++) for (int z=-58;z<=-15;z++) {
+                        int h=z<-43 ? 2 : z<-41 ? 1 : 0;
+                        if (x==-3 && z>=-44 && z<=-36) h=5;
+                        for (int y=-1;y<=5;y++) level.setBlock(pad.offset(x,y,z),
+                                (y>=h ? Blocks.AIR : h==5 ? Blocks.STONE_BRICKS :
+                                        y==h-1 ? Blocks.GRASS_BLOCK : Blocks.DIRT).defaultBlockState(),2);
+                    }
+                    player.teleportTo(level,pad.getX()+10.5,97,pad.getZ()-31.5,128,30);
+                }
+                case 576,647 -> {
+                    var wing=(tick==576 ? WingVariant.LANCET : WingVariant.BULAVA).aircraftType().create(level);
+                    wing.setPos(pad.getX()+.5,tick==576 ? 90.04 : 96,pad.getZ()-(tick==576 ? 39.5 : 23.5));
+                    level.addFreshEntity(wing);
+                    wing.shatter();
+                }
+                case 579 -> capture="flash-lancet.png";
+                case 584 -> capture="flash-lancet-rise.png";
+                case 606 -> capture="smoke-slope.png";
+                case 625 -> capture="smoke-slope-late.png";
+                case 631 -> player.teleportTo(level,pad.getX()+10.5,95,pad.getZ()-23.5,90,-13);
+                case 651 -> capture="flash-bulava.png";
+                case 665 -> player.teleportTo(level,pad.getX()+10.5,93,pad.getZ()-50.5,90,9);
+                case 683,726 -> {
+                    Drone craft=tick==683 ? KvnMod.SWIFT_ENTITY.get().create(level) : KvnMod.FLYING_DRONE.get().create(level);
+                    craft.setPos(pad.getX()+.5,tick==683 ? 92.19 : 90.19,pad.getZ()-(tick==683 ? 50.5 : 31.5));
+                    FlightControl.broadcast(level,GrenadeBurst.droneImpact(level,craft,craft.position(),Grenade.Kind.OFSP_25));
+                }
+                case 687 -> capture="flash-swift.png";
+                case 710 -> player.teleportTo(level,pad.getX()+10.5,92,pad.getZ()-31.5,90,13);
+                case 730 -> capture="flash-kvn.png";
+                case 750 -> player.teleportTo(level,pad.getX()+7.5,92,pad.getZ()-17.5,90,17);
+                case 772 -> {
+                    var p0=net.minecraft.world.phys.Vec3.atBottomCenterOf(pad.offset(0,0,-18)).add(0,.12,0);
+                    GroundBurst.send(level,player,p0,.86f,.45,96);
+                    FlightControl.broadcast(level,new GrenadeBurst(p0,Grenade.Kind.VOG,java.util.List.of()));
+                }
+                case 775 -> capture="flash-mavic.png";
+                case 787 -> {
                     player.teleportTo(level,112,90,224,0,0);
                     done=true;
                 }

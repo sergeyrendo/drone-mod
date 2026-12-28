@@ -26,6 +26,7 @@
     "SmokeLayerMixin",
     "FireScorchMixin",
     "TerrainScorchMixin",
+    "SodiumQuadAccess",
     "SodiumScorchMixin",
     "CameraPositionMixin",
     "CameraTransparencyMixin",

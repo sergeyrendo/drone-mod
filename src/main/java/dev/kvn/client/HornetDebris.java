@@ -62,12 +62,11 @@ public final class HornetDebris {
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
         Vec3 p=burst.center();
-        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1);
+        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1,!DroneAudio.surface(mc,p,.95));
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;
-        var cloud=mc.particleEngine.createParticle(KvnMod.SKY_HIT.get(),p.x,p.y,p.z,0,0,0);
-        if (cloud instanceof SkyBlast volume) volume.igniteHornet(burst.id(),step);
+        SkyParticles.aircraftBlast(p,burst.id(),1.62f,null);
         if (distance>128) return;
         // All viewers of a breakup use the same shuffle, without sending per-piece data.
         long seed=burst.id()*0x9e3779b97f4a7c15L ^ BlockPos.containing(p).asLong();
@@ -155,8 +154,15 @@ public final class HornetDebris {
         return (2*rng.nextDouble()-1)*amount;
     }
 
+    // Keep one piece per three cuts. Sampling after the cuts preserves the
+    // original fragment sizes instead of leaving large intact aircraft parts.
+    static boolean keepFragment(int index) {
+        return index%3==1;
+    }
+
     private static final class Scatter {
         final RandomSource rng;
+        int fragments;
         double heading;
 
         Scatter(long seed) {
@@ -185,6 +191,7 @@ public final class HornetDebris {
     }
 
     private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
+        if (!keepFragment(scatter.fragments++)) return;
         if (pieces.size()>=LIMIT) {
             var oldest=pieces.stream().filter(p->p.settledAt!=0).findFirst().orElse(pieces.getFirst());
             pieces.remove(oldest);
@@ -276,7 +283,7 @@ public final class HornetDebris {
             if (impactCooldown>0 || velocity.y>-.16) return;
             var sound=panel ? KvnMod.HORNET_PANEL : KvnMod.HORNET_CHIP;
             var point=contact.add(0,.035,0);
-            double range=mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
+            double range=DroneAudio.ear(mc).distanceTo(point);
             if (range>=sound.radius()) return;
             float gain=(panel?.60f:.43f)*Math.min(1,(float)-velocity.y*1.8f);
             double score=gain*(1-range/sound.radius());
@@ -321,7 +328,7 @@ public final class HornetDebris {
         if (mc.isPaused() || mc.level==null || mc.player==null) return;
         if (impactCooldown>0) impactCooldown--;
         if (passCooldown>0) passCooldown--;
-        Vec3 eye=mc.gameRenderer.getMainCamera().getPosition();
+        Vec3 eye=DroneAudio.ear(mc);
         pieces.removeIf(p->p.tick(mc,eye));
         if (pass!=null) {
             DroneAudio.playAt(mc,pass.sound,pass.point,SoundSource.BLOCKS,pass.gain,pass.pitch);

@@ -22,8 +22,14 @@ abstract class TerrainScorchMixin {
                           BlockAndTintGetter view, BlockState state, BlockPos pos, VertexConsumer original,
                           PoseStack.Pose originalPose, BakedQuad originalQuad, float l0, float l1, float l2, float l3,
                           int p0, int p1, int p2, int p3, int originalOverlay) {
-        float scale = FireScorch.shade(pos);
-        if (scale < 1) for (int i=0; i<4; i++) light[i] *= scale;
+        if (FireScorch.nearby(pos)) {
+            int[] vertices=quad.getVertices();
+            for (int i=0;i<4;i++) {
+                int j=i*(vertices.length/4);
+                light[i]*=FireScorch.shade(pos,Float.intBitsToFloat(vertices[j]),
+                        Float.intBitsToFloat(vertices[j+1]),Float.intBitsToFloat(vertices[j+2]));
+            }
+        }
         output.putBulkData(pose,quad,light,r,g,b,a,packed,overlay,colors);
     }
 }

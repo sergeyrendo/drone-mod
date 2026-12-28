@@ -7,12 +7,16 @@ import dev.kvn.IglaMissile;
 import dev.kvn.KvnMod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.sounds.SoundEvent;
+import java.util.Map;
+import java.util.WeakHashMap;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
@@ -27,9 +31,9 @@ import net.neoforged.fml.common.EventBusSubscriber;
 public final class IglaView {
     private static float lastRaise, raise;
     private static double fov;
-    private static SoundInstance tone;
-    private static int tracking;
-    private static boolean lockedTone;
+    private static final Signal operator=new Signal();
+    private static int fireWait;
+    private static final Map<Player,Mechanism> mechanisms=new WeakHashMap<>();
 
     @SubscribeEvent
     public static void restoreArms(RenderPlayerEvent.Post event) {
@@ -57,7 +61,8 @@ public final class IglaView {
         // Vanilla consumes attacks while an item is in use. Read the bound key before that.
         if (!stack.isEmpty() && mc.options.keyUse.isDown() && mc.options.keyAttack.consumeClick() && Igla.locked(stack)) {
             // Silence this lock immediately, even before the server clears it on a slow connection.
-            stopTone(mc);
+            operator.clear(mc);
+            fireWait=12;
             FlightControl.fireIgla(Igla.targetId(stack));
         }
     }
@@ -66,7 +71,10 @@ public final class IglaView {
     public static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         ItemStack stack = aiming(mc);
-        if (mc.isPaused()) return;
+        if (mc.isPaused()) {
+            if (stack.isEmpty()) operator.clear(mc);
+            return;
+        }
         lastRaise = raise;
         if (mc.player == null || !mc.player.getMainHandItem().is(KvnMod.IGLA.get())) {
             lastRaise = raise = 0;
@@ -76,30 +84,92 @@ public final class IglaView {
                     || shot < IglaMissile.EXIT_TICKS);
             raise = Mth.clamp(raise + (up ? 0.16f : -0.16f), 0, 1);
         }
-        updateTone(mc, Igla.targetId(stack), Igla.locked(stack));
+        if (mc.level!=null) {
+            mechanisms.keySet().removeIf(player -> player.isRemoved() || !player.getMainHandItem().is(KvnMod.IGLA.get()));
+            for (Player player:mc.level.players()) {
+                var held=player.getMainHandItem();
+                if (held.is(KvnMod.IGLA.get())) mechanisms.computeIfAbsent(player,p->new Mechanism()).tick(mc,player,held);
+            }
+        }
+        if (fireWait>0) fireWait--;
+        boolean ready=!stack.isEmpty() && fireWait==0 && mc.options.keyUse.isDown()
+                && Igla.reloadTicks(stack,mc.level,0)>=Igla.RELOAD_TICKS && Igla.hasAmmo(mc.player);
+        operator.update(mc,mc.player,stack,ready);
     }
 
-    private static void stopTone(Minecraft mc) {
-        if (tone != null) mc.getSoundManager().stop(tone);
-        tone = null;
+    // Mirrors the cover, insertion and latch keyframes in IglaPose for every visible holder.
+    private static final class Mechanism {
+        float previous=-1;
+        boolean open;
+        void tick(Minecraft mc,Player player,ItemStack stack) {
+            float t=Igla.reloadTicks(stack,mc.level,0);
+            boolean using=player.getUseItem().is(KvnMod.IGLA.get()) && player.getTicksUsingItem()>=2;
+            boolean prepared=using && t>=Igla.RELOAD_TICKS && (!dev.kvn.StackData.read(stack).contains("IglaFired")
+                    || t>=Igla.RELOAD_TICKS+2);
+            if (previous>=0 && !player.isSilent() && !player.isSpectator()) {
+                if (prepared!=open && t>=Igla.RELOAD_TICKS) cue(mc,player,KvnMod.IGLA_COVER.get(),prepared ? 1 : .82f);
+                if (previous<30 && t>=30 && t<42) cue(mc,player,KvnMod.IGLA_INSERT.get(),1);
+                if (previous<42 && t>=42 && t<49) cue(mc,player,KvnMod.IGLA_LATCH.get(),.87f);
+                if (previous<52 && t>=52 && t<60) cue(mc,player,KvnMod.IGLA_COVER.get(),.82f);
+            }
+            previous=t;
+            open=prepared;
+        }
+        private void cue(Minecraft mc,Player p,SoundEvent event,float pitch) {
+            mc.level.playLocalSound(p.getX(),p.getEyeY(),p.getZ(),event,SoundSource.PLAYERS,.48f,pitch,false);
+        }
     }
 
-    private static void updateTone(Minecraft mc, int id, boolean locked) {
-        if (id == tracking && locked == lockedTone) return;
-        stopTone(mc);
-        tracking = id;
-        lockedTone = locked;
-        if (id == 0) return;
-        var sound = locked ? KvnMod.IGLA_LOCKED.get() : KvnMod.IGLA_SEARCH.get();
-        tone = new SimpleSoundInstance(sound.getLocation(), SoundSource.PLAYERS,
-                0.65f, 1f, SoundInstance.createUnseededRandom(), locked, 0,
-                SoundInstance.Attenuation.NONE, 0, 0, 0, true);
-        mc.getSoundManager().play(tone);
+    // A channel can finish asynchronous decoding after SoundManager.stop().
+    // Cancel before queued playback, and keep the stopped flag for the audio tick.
+    private static final class Tone extends AbstractTickableSoundInstance {
+        Tone(SoundEvent sound) {
+            super(sound,SoundSource.PLAYERS,SoundInstance.createUnseededRandom());
+            volume=.54f;
+            looping=true;
+            relative=true;
+            attenuation=SoundInstance.Attenuation.NONE;
+        }
+        @Override public boolean canPlaySound() { return !isStopped(); }
+        @Override public void tick() {}
+        void cancel(Minecraft mc) {
+            stop();
+            mc.getSoundManager().stop(this);
+        }
+    }
+
+    static final class Signal {
+        private Tone tone;
+        private int tracking;
+
+        void update(Minecraft mc,Player holder,ItemStack stack,boolean ready) {
+            if (holder!=mc.player) return;
+            boolean lock=ready && Igla.locked(stack);
+            int id=ready ? (lock ? Igla.targetId(stack) : -1) : 0;
+            if (tracking==id) return;
+            clear(mc);
+            if (id==0) return;
+            tracking=id;
+            tone=new Tone((lock ? KvnMod.IGLA_LOCKED : KvnMod.IGLA_SEARCH).get());
+            mc.getSoundManager().queueTickingSound(tone);
+        }
+        int state() { return tracking; }
+        void clear(Minecraft mc) {
+            if (tone!=null) tone.cancel(mc);
+            tracking=0;
+            tone=null;
+        }
     }
 
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
-        updateTone(Minecraft.getInstance(), 0, false);
+        clearAudio();
+    }
+
+    static void clearAudio() {
+        mechanisms.clear();
+        fireWait=0;
+        operator.clear(Minecraft.getInstance());
     }
 
     @SubscribeEvent

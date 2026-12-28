@@ -1,0 +1,179 @@
+package dev.kvn.client;
+
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+
+/** The flash is the hot phase of the gas itself. Luminous and sooty
+ * cross-sections participate in the same depth sort as ground dust. */
+final class DronePlume extends TextureSheetParticle {
+    private static final ArrayDeque<DronePlume> active=new ArrayDeque<>();
+    private static final int LIFE=400;
+    private final Vec3 center;
+    private final float scale;
+    private final ArrayList<Lobe> lobes=new ArrayList<>();
+    private final SkyEffectView.Sightline sightline=new SkyEffectView.Sightline();
+    private final int detail;
+    private final PlumeDeck.Card style;
+
+    private enum Layer { CORE, FLAME, SOOT, DIRT }
+    private record Lobe(BlastFlow flow,Layer layer,Vec3 push,TextureAtlasSprite cluster,float radius,
+                        float phase,float lift,float cooling,float life) {}
+
+    static void clear() { active.clear(); }
+
+    static void emit(ClientLevel level,Vec3 center,Vec3 normal,float scale,long seed,int detail,SpriteSet textures) {
+        if (active.size()>=16) active.removeFirst().remove();
+        var plume=new DronePlume(level,center,normal,scale,seed,active.size()>=7 ? 4 : detail,textures);
+        active.addLast(plume);
+        Minecraft.getInstance().particleEngine.add(plume);
+    }
+
+    private DronePlume(ClientLevel level,Vec3 center,Vec3 normal,float scale,long seed,int detail,SpriteSet textures) {
+        super(level,center.x,center.y,center.z);
+        this.center=center;
+        this.scale=scale;
+        this.detail=detail;
+        hasPhysics=false;
+        lifetime=LIFE;
+        style=PlumeDeck.SMOKE.draw(random);
+        var profile=style.shape();
+        var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L ^ BlockPos.containing(center).asLong());
+        boolean ground=normal.y>.85;
+        int spokes=detail==1 ? 12 : detail==2 ? 8 : 5;
+        float angle=rng.nextFloat()*Mth.TWO_PI;
+        float axis=angle;
+        add(Layer.CORE,normal.scale(.55),1.38f,9,13,rng,textures);
+        add(Layer.SOOT,normal.scale(.32),1.19f,12,LIFE,rng,textures);
+        for (int i=0;i<spokes;i++) {
+            angle+=2.399963f;
+            double y=1-2*(i+rng.nextDouble())/spokes;
+            double r=Math.sqrt(1-y*y);
+            float reach=profile.forks()==0 ? 1 : 1+.34f*Mth.cos(profile.forks()*(angle-axis));
+            double spread=reach*profile.spread()*r;
+            var dir=new Vec3(Math.cos(angle)*spread+profile.bias()*Mth.cos(axis),
+                    y*profile.height(),Math.sin(angle)*spread+profile.bias()*Mth.sin(axis));
+            if (dir.dot(normal)<.05) dir=dir.add(normal.scale(.11-1.65*dir.dot(normal))).normalize();
+            var arm=dir.scale(.86+rng.nextDouble()*.86);
+            float hot=(7.5f+5.0f*rng.nextFloat())*style.finish().cooling();
+            add(Layer.FLAME,arm.scale(.82),.62f+.43f*rng.nextFloat(),hot,hot+3,rng,textures);
+            add(Layer.SOOT,arm.scale(1.13),.62f+.51f*rng.nextFloat(),hot*.82f,240+rng.nextInt(161),rng,textures);
+            if (i%3!=1)
+                add(Layer.CORE,arm.scale(.65),.51f+.43f*rng.nextFloat(),hot*.85f,hot+1,rng,textures);
+        }
+        // Irregular fingers of thrown earth follow independent inclined paths.
+        if (ground) for(int i=0;i<(detail==1 ? 5 : 3);i++) {
+            angle+=2.399963f;
+            var jet=new Vec3(Mth.cos(angle)*profile.spread(),(.26+rng.nextDouble()*.83)*profile.height(),
+                    Mth.sin(angle)*profile.spread()).scale(1.6+rng.nextDouble());
+            for (int j=1;j<=4;j++) add(Layer.DIRT,jet.scale(.26*j),.66f-.083f*j,0,19+rng.nextInt(17),rng,textures);
+        }
+    }
+
+    private void add(Layer type,Vec3 push,float radius,float cooling,float life,RandomSource rng,SpriteSet textures) {
+        var flow=new BlastFlow(center,rng.nextBoolean());
+        int frame=rng.nextInt(5);
+        if (type==Layer.DIRT && rng.nextBoolean()) frame=12+rng.nextInt(10);
+        if (type==Layer.CORE && radius<.85 && rng.nextBoolean()) frame=24;
+        lobes.add(new Lobe(flow,type,push.scale(scale),textures.get(frame,PlumeDeck.LAST_FRAME),
+                radius*scale*style.shape().width(),
+                rng.nextFloat()*Mth.TWO_PI,.018f+.026f*rng.nextFloat(),cooling,life));
+    }
+
+    @Override public void tick() {
+        if (++age>=lifetime) { remove(); return; }
+        var wind=BlastFlow.wind().scale(style.finish().drift()*age/(age+16.0));
+        float surge=.29f*(float)Math.exp(-.34f*(age-1));
+        for (var l:lobes) {
+            if (age>l.life) continue;
+            boolean dirt=l.layer==Layer.DIRT;
+            float spin=l.phase+age*.053f*style.shape().spin();
+            float rise=dirt ? .015f-.0017f*age : l.lift*style.shape().height()*(.78f+1.23f/(1+.06f*age));
+            Vec3 delta=l.push.scale(surge).add(wind).add(.009*Mth.cos(spin),rise,.009*Mth.sin(spin));
+            // Keep the collision core stable as the visual volume expands.
+            // Growing it into a wall would start the next sweep inside solid rock.
+            l.flow.smoke(level,delta,Math.min(.27,l.radius*.27));
+        }
+    }
+
+    @Override public void remove() {
+        active.remove(this);
+        super.remove();
+    }
+    @Override public ParticleRenderType getRenderType() { return SkyParticles.SMOKE; }
+    @Override public AABB getRenderBoundingBox(float partial) { return SkyEffectView.bounds(center,42); }
+
+    static int temperature(float heat) {
+        float h=Mth.clamp(heat,0,1);
+        int red=Math.min(255,126+(int)(h*410));
+        int green=20+(int)(225*h*h);
+        float h4=h*h*h*h;
+        int blue=5+(int)(130*h4*h4);
+        return red<<16 | green<<8 | blue;
+    }
+
+    @Override public void render(VertexConsumer out,Camera camera,float partial) {
+        if (!isAlive()) return;
+        var eye=camera.getPosition();
+        double distance=eye.distanceTo(center);
+        float perspective=SkyEffectView.depthScale(distance);
+        if (perspective<1 && sightline.blocked(eye,center,distance,perspective)) return;
+        float t=age+partial;
+        float expand=1-(float)Math.exp(-t*.52f);
+        float unit=perspective*Math.max(1,5*SkyEffectView.pixelSize(distance)*Mth.sqrt(SkyOptics.zoom(partial))/scale);
+        Vec3 origin=center.subtract(eye).scale(perspective);
+        int ambient=VoxyView.loaded(level,x,z) ? super.getLightColor(partial) : LightTexture.pack(0,15);
+        int half=detail==1 && distance<48 && t<25 ? 3 : detail<4 && t<95 ? 2 : 1;
+        for (var l:lobes) {
+            if (t>=l.life) continue;
+            var p=l.flow.previous.lerp(l.flow.position,partial).subtract(center).scale(unit).add(origin);
+            float spin=l.phase+(.25f*expand+.013f*t)*style.shape().spin();
+            float radius=l.radius*(.34f+.79f*expand)*unit;
+            int rgb,light;
+            float density;
+            if (l.layer==Layer.DIRT) {
+                radius*=1+.042f*t;
+                density=1.32f*expand*(1-t/l.life)*style.finish().density();
+                rgb=style.finish().soil();
+                light=ambient;
+            } else if (l.layer==Layer.SOOT) {
+                float heat=Math.max(0,1-t/l.cooling);
+                int grey=(int)(style.finish().ash()+14*Mth.sin(l.phase)+Math.min(t*.22f,47));
+                rgb=(grey+(int)(heat*155))<<16 | (grey+(int)(heat*38))<<8 | grey;
+                light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(15*heat)),LightTexture.sky(ambient));
+                radius*=.76f+.57f*t/(t+17)+1.08f*t/(t+116);
+                density=(.10f+1.97f*(1-heat)*(1-heat))*(1-t/l.life)*style.finish().density();
+            } else {
+                float heat=Mth.clamp(1-(t-4.0f)/l.cooling,0,1);
+                if (l.layer==Layer.FLAME) heat*=.73f+.18f*Mth.cos(l.phase+t*.46f);
+                else heat=Math.min(1,heat*(1.1f+.13f*Mth.sin(l.phase)));
+                rgb=temperature(heat);
+                light=LightTexture.FULL_BRIGHT;
+                float f=t/l.life;
+                density=(l.layer==Layer.CORE ? 5.4f : 3.5f)*(1-f*f);
+                radius*=1-.38f*f*f;
+                // A hotter pocket inside each flame keeps detail through
+                // the orange outer layer from every viewing direction.
+                if (l.layer==Layer.FLAME && heat>.22f)
+                    SkyDust.volume(out,camera,l.cluster,(float)p.x,(float)p.y,(float)p.z,radius*.68f,
+                            1.08f,-spin,1,density,temperature(Math.min(1,heat*1.29f)),light);
+            }
+            SkyDust.volume(out,camera,l.cluster,(float)p.x,(float)p.y,(float)p.z,radius,
+                    1+.13f*Mth.sin(l.phase),spin,half,density,rgb,light);
+        }
+    }
+}

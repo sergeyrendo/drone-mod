@@ -1,41 +1,66 @@
-Flight audio for KVN, Swift FPV, Hornet and Mavic
-Edited mono recordings, 48 kHz Ogg Vorbis. Engine loops use equal-power crossfades.
-The locator is an original synthesized three-pulse tone.
-All _far cues are filtered mixes of the corresponding near recordings below.
-They use frequency-dependent attenuation, short reflections and diffuse decay.
-Loop lengths are matched sample for sample.
-Explosion and Hornet debris effects
-Original effects generated with OpenAI Sound for this project, using separate
-close explosion takes for Hornet, Swift FPV and KVN, an outdoor echo, aircraft
-breakup Foley, and rushing air. Trimmed, layered and equalized with individual
-early reflections and diffuse tails. Two matching near/far takes per aircraft.
-Hornet breakup, pass, two panel contacts and three chip contacts use their own cues.
+KVN field audio | Flight, explosions, debris and Igla
+Edited and mixed from recordings. Aircraft voices are approximations for the game.
+Edits include filtering, time and pitch changes, looping, fades and layering.
+The existing locator is a synthesized game cue. Igla indicators use filtered rotor audio.
+See SOUND_CREDITS.md in the release for usage, excerpts and filenames.
+Sources (including the separate reserve bank) from Freesound.
+All recordings below are CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 
-Freesound recordings released under CC0
-https://creativecommons.org/publicdomain/zero/1.0/
-
-KVN and FPV
-qubodup, Quadcopter Drone Stalking Hovering 1
+qubodup - Quadcopter Drone Stalking Hovering 1
 https://freesound.org/people/qubodup/sounds/854353/
-DCPoke, UAS Drone Hover 01
+qubodup - Quadcopter Drone Stalking Hovering 2
+https://freesound.org/people/qubodup/sounds/854354/
+qubodup - Quadcopter Drone Start Launch Flying Away 1
+https://freesound.org/people/qubodup/sounds/854355/
+qubodup - Quadcopter Drone Start Launch Flying Away 2
+https://freesound.org/people/qubodup/sounds/854356/
+qubodup - Big Slow Heavy Drone Hovering Idle Loop
+https://freesound.org/people/qubodup/sounds/854382/
+qubodup - FPV Drone Flight 1
+https://freesound.org/people/qubodup/sounds/854464/
+DCPoke - UAS Drone Hover 01.wav
 https://freesound.org/people/DCPoke/sounds/387985/
-Sadiquecat, Tiny Hawk 2 short flight
+Sadiquecat - Tiny Hawk 2 short flight.wav
 https://freesound.org/people/Sadiquecat/sounds/677833/
-
-Hornet
-Mozfoo, Prop Plane
+Sadiquecat - Dji Mavic Mini 2 descent and landing
+https://freesound.org/people/Sadiquecat/sounds/683297/
+Sadiquecat - Dji Mavic Mini 2 hover above ground UP-DOWN XY mic placement Zoom H5.wav
+https://freesound.org/people/Sadiquecat/sounds/683298/
+Sadiquecat - Dji Mavic Mini 2 propeller start-up
+https://freesound.org/people/Sadiquecat/sounds/683299/
+Lukzus - Drone / Multicopter Flyby Mavic 2 Pro
+https://freesound.org/people/Lukzus/sounds/522673/
+5deMayo - Quadcopter Flyby (Multiple)
+https://freesound.org/people/5deMayo/sounds/524331/
+Mozfoo - Prop Plane
 https://freesound.org/people/Mozfoo/sounds/440163/
-rcEyeSoar, rc plane fly-by 2
+rcEyeSoar - rc plane fly-by 2.wav
 https://freesound.org/people/rcEyeSoar/sounds/176973/
-DCPoke, UAS Drone Hover 01 (quiet upper layer)
-
-Mavic
-Sadiquecat, DJI Mavic Mini 2 field recordings
-Start https://freesound.org/people/Sadiquecat/sounds/683299/
-Hover https://freesound.org/people/Sadiquecat/sounds/683298/
-Landing https://freesound.org/people/Sadiquecat/sounds/683297/
-
-Airframe hit
-qubodup, Fast Collision Reverb
+Uganda - WIND Wind through Wheatfield
+https://freesound.org/people/Uganda/sounds/38976/
+craigsmith - G09-19-Jet Engine Starts and Stops
+https://freesound.org/people/craigsmith/sounds/437911/
+qubodup - Rocket Launch.flac
+https://freesound.org/people/qubodup/sounds/182794/
+qubodup - Explosive.flac
+https://freesound.org/people/qubodup/sounds/189778/
+qubodup - Windy Explosion.flac
+https://freesound.org/people/qubodup/sounds/182797/
+qubodup - Distant Explosion of Propelled Grenade
+https://freesound.org/people/qubodup/sounds/162363/
+qubodup - Fast Collision Reverb
 https://freesound.org/people/qubodup/sounds/332057/
-The airframe hit uses transients from this recording with damped resonances.
+sidohzen - Explosion with debris - authentic. 4kg TNT
+https://freesound.org/people/sidohzen/sounds/165808/
+julujanus - 2024-11-16 0750 — Czestochowa power plant chimney demolition
+https://freesound.org/people/julujanus/sounds/768370/
+modusmogulus - Real explosion recording (new year's eve, no effects)
+https://freesound.org/people/modusmogulus/sounds/784163/
+rsellick - briefcase latch open close click
+https://freesound.org/people/rsellick/sounds/545521/
+mm4wood - Metal Latch
+https://freesound.org/people/mm4wood/sounds/760626/
+SamsterBirdies - Scrap metal dropping / crashing
+https://freesound.org/people/SamsterBirdies/sounds/587443/
+Sheyvan - Gravel Stone Dirt Debris Falling Small 1 2
+https://freesound.org/people/Sheyvan/sounds/569735/
