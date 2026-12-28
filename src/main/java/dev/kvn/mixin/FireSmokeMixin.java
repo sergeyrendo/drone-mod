@@ -1,6 +1,7 @@
 package dev.kvn.mixin;
 
 import dev.kvn.client.FireDetail;
+import dev.kvn.client.GasSpace;
 import dev.kvn.client.SkyParticles;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
@@ -10,6 +11,7 @@ import net.minecraft.client.particle.ParticleRenderType;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import ru.player.firesystem.client.particle.FireRenderTypes;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -30,6 +32,20 @@ abstract class FireSmokeMixin extends TextureSheetParticle {
         super(level,x,y,z);
     }
 
+    @Inject(method="findEscape",at=@At("HEAD"),cancellable=true)
+    private void kvn$noVent(CallbackInfoReturnable<net.minecraft.core.Direction> result) {
+        result.setReturnValue(null);
+    }
+
+    @Inject(method="tick0",at=@At("RETURN"))
+    private void kvn$walls(CallbackInfo ci) {
+        if (removed) return;
+        var at=GasSpace.constrain(level,new Vec3(xo,yo,zo),new Vec3(x,y,z));
+        x=at.x;
+        y=at.y;
+        z=at.z;
+    }
+
     @Override public int getLightColor(float partial) {
         return FireDetail.smokeLight(super.getLightColor(partial),glow,age+partial,y-originY);
     }
@@ -38,14 +54,14 @@ abstract class FireSmokeMixin extends TextureSheetParticle {
         if (getRenderType()==SkyParticles.SMOKE) {
             float time=age+partial;
             var at=new Vec3(Mth.lerp(partial,xo,x),Mth.lerp(partial,yo,y),Mth.lerp(partial,zo,z));
-            float lift=Mth.clamp((float)(at.y-originY)/2.4f,0,1);
-            float fade=Math.min(1,time/24)*(.05f+.95f*lift*lift);
+            float lift=Mth.clamp((float)(at.y-originY)/3.4f,0,1);
+            float fade=Math.min(1,time/30)*(.018f+.982f*lift*lift*(3-2*lift));
             float warmth=(1-lift)*Math.min(1,glow);
             int rgb=Math.min(255,(int)(255*rCol+125*warmth))<<16 |
                     Math.min(255,(int)(255*gCol+46*warmth))<<8 | (int)(255*bCol);
             int seed=System.identityHashCode(this)&1023;
-            if (SkyParticles.fireSmoke(out,camera,at,getQuadSize(partial)*1.34f,seed+time*.009f,
-                    alpha*fade*.54f,seed%5,rgb,getLightColor(partial))) return;
+            if (SkyParticles.fireSmoke(out,camera,at,getQuadSize(partial)*1.04f,seed+time*.009f,
+                    alpha*fade*.33f,seed%5,rgb,getLightColor(partial))) return;
         }
         super.render(out,camera,partial);
     }

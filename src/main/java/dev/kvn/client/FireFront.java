@@ -17,21 +17,24 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import ru.player.firesystem.api.client.FireClientHooks;
+import ru.player.firesystem.client.BlockFireClient;
+import ru.player.firesystem.client.FireSites;
 import ru.player.firesystem.client.particle.AttachedFlameParticle;
 
-/** AFS controls each source and its lifetime. Nearby sources share a single
- * continuous field. Keep the pre-integrated atlas for distant and thermal views. */
+/** AFS controls each source and its lifetime. Adjacent sources share a continuous
+ * field. Keep the pre-integrated atlas for thermal views and overflow. */
 public final class FireFront extends TextureSheetParticle {
     private static final ResourceLocation FRONT = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/front");
     private static final ResourceLocation VOLUME = ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"burn/volume");
     private static final Long2ObjectOpenHashMap<FireFront> LIVE = new Long2ObjectOpenHashMap<>(256);
-    final Vec3 base;
+    Vec3 base;
+    private boolean remote;
     boolean integrated;
     private static TextureAtlasSprite atlas, volume;
     private final long id;
     private final int phase;
     private final float scale;
-    private final AABB bounds;
+    private AABB bounds;
     Vec3 direction, wind;
     float size, intensity, breadth;
     private int layers;
@@ -101,13 +104,55 @@ public final class FireFront extends TextureSheetParticle {
         if (++stale>5) {
             remove();
             LIVE.remove(id,this);
-        } else if (stale<=2 && (age+phase)%7==0) {
-            SmokeVent.feed(level,base.add(direction.scale(.12)),intensity,false);
         }
     }
 
     public static void connect(Vec3 eye) {
+        var mc=Minecraft.getInstance();
+        if (eye==null || mc.level==null || mc.isPaused()) return;
+        if (VoxyView.active() && atlas!=null) {
+            for (var site:FireSites.far(eye,20)) {
+                if (site.pos().distanceToSqr(eye)>dev.kvn.SkyBurst.VIEW_RANGE*dev.kvn.SkyBurst.VIEW_RANGE) continue;
+                // AFS reports a weighted centre per 8x8x8 region. Prefer real
+                // faces when the camera receives both representations.
+                boolean detailed=false;
+                for (var f:LIVE.values()) {
+                    if (!f.remote && f.stale<=1 && f.base.distanceToSqr(site.pos())<36) {
+                        detailed=true;
+                        break;
+                    }
+                }
+                if (!detailed) distant(mc,site);
+            }
+        }
         FireVolume.collect(LIVE.values(),eye);
+    }
+
+    private static void distant(Minecraft mc,FireSites.Site site) {
+        var pos=site.pos().add(0,-.48,0);
+        long group=BlockPos.asLong(Mth.floor(pos.x)>>3,Mth.floor(pos.y)>>3,Mth.floor(pos.z)>>3);
+        long key=group^0x6253B8A93228E5F1L;
+        var f=LIVE.get(key);
+        if (f==null || !f.isAlive() || f.level!=mc.level) {
+            f=new FireFront(mc.level,key,pos);
+            f.remote=true;
+            LIVE.put(key,f);
+            mc.particleEngine.add(f);
+        }
+        f.stale=0;
+        Vec3 next=f.base.lerp(pos,.18);
+        f.bounds=f.bounds.move(next.subtract(f.base));
+        f.base=next;
+        f.setPos(next.x,next.y,next.z);
+        f.direction=new Vec3(0,1,0);
+        f.wind=BlockFireClient.wind().scale(.42);
+        float root=Mth.sqrt(site.power());
+        float heat=Math.min(1,site.power());
+        float height=FireDetail.flameHeight(.5f+.73f*Math.min(2,root),heat);
+        f.size=f.age==0 ? height : Mth.lerp(.2f,f.size,height);
+        f.breadth=Math.min(1.86f,.8f+root*.3f);
+        f.intensity=Mth.lerp(.35f,f.intensity,heat);
+        f.layers=4;
     }
 
     float opacity(float partial) {

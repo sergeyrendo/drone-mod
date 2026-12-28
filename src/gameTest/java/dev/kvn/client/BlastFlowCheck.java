@@ -7,33 +7,17 @@ import net.minecraft.world.phys.Vec3;
 /** Check the same collision shapes as the visible LANCET scene. */
 public final class BlastFlowCheck {
     public static void vents(ClientLevel level,BlockPos source,boolean sealed) {
-        var paths=SmokeVent.routes(level,Vec3.atCenterOf(source));
-        boolean window=false,roof=false,slab=false;
-        for (var path:paths) {
-            var end=BlockPos.containing(path.path().getLast());
-            if (end.getX()<=source.getX()-3)
-                throw new AssertionError("Smoke went through a closed door "+path);
-            if (end.equals(source.east(3))) window=true;
-            if (end.equals(source.above(3))) roof=true;
-            if (end.equals(source.north(3))) slab=true;
-            if (end.equals(source.east(3)) || end.equals(source.above(3)) || end.equals(source.north(3))) {
-                var probe=new SmokeVent(level,Vec3.atCenterOf(source),path,1,true);
-                boolean escaped=false;
-                for (int i=0;i<24 && probe.isAlive();i++) {
-                    probe.tick();
-                    if (probe.getBoundingBox().inflate(.15).contains(Vec3.atCenterOf(end))) {
-                        escaped=true;
-                        break;
-                    }
-                }
-                if (!escaped) throw new AssertionError("Wisp did not pass "+path);
-                probe.remove();
+        for (var direction:java.util.List.of(net.minecraft.core.Direction.EAST,net.minecraft.core.Direction.UP,
+                net.minecraft.core.Direction.NORTH,net.minecraft.core.Direction.WEST)) {
+            var step=Vec3.atLowerCornerOf(direction.getNormal());
+            var flow=new BlastFlow(Vec3.atCenterOf(source),true);
+            for (int i=0;i<12;i++) {
+                flow.smoke(level,step.scale(.21),.23);
+                if (flow.position.subtract(Vec3.atCenterOf(source)).dot(step)>=1.5)
+                    throw new AssertionError("Smoke leaked through "+direction+", sealed="+sealed);
             }
         }
-        if (window==sealed || roof==sealed || slab==sealed)
-            throw new AssertionError("Air paths mismatch, sealed="+sealed+" window="+window+" roof="+roof+" slab="+slab);
-        com.mojang.logging.LogUtils.getLogger().info("Vent check passed, sealed={} window={} roof={} slab={} door closed",
-                sealed,window,roof,slab);
+        com.mojang.logging.LogUtils.getLogger().info("Smoke stayed inside, sealed={}",sealed);
     }
 
     public static void run(ClientLevel level,BlockPos origin) {

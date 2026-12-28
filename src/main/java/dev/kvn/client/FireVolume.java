@@ -28,7 +28,7 @@ import java.util.*;
  * determines the silhouette, so a camera turn never reveals cards or seams. */
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class FireVolume {
-    private static final int SIDE=512, GRID=5;
+    private static final int SIDE=768, GRID=5;
     private static final List<FireVolume> fields=new ArrayList<>();
     private static ShaderInstance shader;
     private static DynamicTexture fuel,noise;
@@ -61,13 +61,13 @@ public final class FireVolume {
         var pending=new ArrayList<FireFront>();
         for (var f:live) {
             f.integrated=false;
-            if (shader!=null && f.isAlive() && eye.distanceToSqr(f.base)<36*36
+            if (shader!=null && f.isAlive()
                     && !hooks.thermalFlame() && hooks.drawFlame(f)) pending.add(f);
         }
         // Prefer entire near fires if a very large forest fire exhausts the atlas.
         pending.sort(Comparator.comparingDouble(f->-eye.distanceToSqr(f.base)));
         int nextRow=0;
-        while (!pending.isEmpty() && fields.size()<16) {
+        while (!pending.isEmpty() && fields.size()<32 && SIDE-nextRow>=16) {
             var volume=new FireVolume();
             volume.sources.add(pending.removeLast());
             for (int i=0;i<volume.sources.size();i++) {
@@ -78,6 +78,13 @@ public final class FireVolume {
                 }
             }
             int end=volume.layout(nextRow);
+            // A connected fire can span an entire house. Keep as much of
+            // the nearest connected region as fits before trying the rest.
+            while (end>SIDE && volume.sources.size()>1) {
+                int keep=(volume.sources.size()+1)/2;
+                while (volume.sources.size()>keep) pending.add(volume.sources.removeLast());
+                end=volume.layout(nextRow);
+            }
             if (end>SIDE) continue;
             nextRow=end;
             fields.add(volume);
@@ -92,16 +99,18 @@ public final class FireVolume {
     }
 
     private static Vec3 rise(FireFront f) {
-        double height=Math.clamp(f.size*1.34+.28, .45,3.7);
+        double height=Math.clamp(f.size*1.07+.14, .42,3.0);
         return f.direction.add(f.wind.scale(.48)).normalize().scale(height);
     }
 
     private int layout(int first) {
         row=first;
+        bounds=null;
         for (var f:sources) {
             var a=start(f);
             var b=a.add(rise(f));
-            var box=new AABB(a,b).inflate(1.55,.42,1.55).expandTowards(0,2.0,0);
+            double reach=Math.max(1.62,f.breadth*1.44);
+            var box=new AABB(a,b).inflate(reach,.42,reach).expandTowards(0,2.0,0);
             bounds=bounds==null ? box : bounds.minmax(box);
         }
         // Anchor the lattice to the world as neighbours appear or burn out.
@@ -128,7 +137,8 @@ public final class FireVolume {
             double length=axis.length();
             if (length<.01) continue;
             var up=axis.scale(1/length);
-            double radius=Math.clamp(f.breadth*.99,.86,1.23);
+            double radius=Math.clamp(f.breadth*.91,.72,1.72);
+            double spread=Math.max(1.52,1.48*radius);
             double opacity=f.opacity(.5f);
             double heat=.82+.18*f.intensity;
             int y0=Math.max(0,Mth.floor((base.y+Math.min(axis.y,0)-1)*GRID));
@@ -138,7 +148,7 @@ public final class FireVolume {
                 double dy=(double)y/GRID-base.y;
                 if (source.y+dy<limits.minY || source.y+dy>limits.maxY) continue;
                 double t=up.y>.45 ? Math.clamp(dy/up.y,0,length) : length*.5;
-                double span=up.y>.45 ? 1.52 : length*.5+1.52;
+                double span=up.y>.45 ? spread : length*.5+spread;
                 int left=Math.max(0,Mth.floor((base.x+up.x*t-span)*GRID));
                 int right=Math.min(width,Mth.ceil((base.x+up.x*t+span)*GRID));
                 int back=Math.max(0,Mth.floor((base.z+up.z*t-span)*GRID));
@@ -153,14 +163,24 @@ public final class FireVolume {
                     double rx=(dx-up.x*along)/(f.wallX?.67:1),rz=(dz-up.z*along)/(f.wallZ?.67:1);
                     double ry=dy-up.y*along;
                     double r2=(rx*rx+ry*ry+rz*rz)/(radius*radius);
-                    double hot=heat*Math.max(0,1.18-h)*Math.exp(-2.76*r2);
-                    double soot=Math.clamp((dy-.22*length)*1.4,0,1)
-                            *Math.clamp((length+1.8-dy)*.68,0,1)*Math.exp(-1.69*r2);
+                    if (r2>2.16) continue;
+                    double margin=Math.min(limits.maxY-source.y-dy,Math.min(
+                            Math.min(source.x+dx-limits.minX,limits.maxX-source.x-dx),
+                            Math.min(source.z+dz-limits.minZ,limits.maxZ-source.z-dz)));
+                    double edge=Math.clamp(margin*3.4,0,1);
+                    double hot=edge*heat*Math.max(0,1.12-h)*Math.exp(-(2.28+h)*r2);
+                    double soot=edge*Math.clamp((dy-.52*length)*1.25,0,1)
+                            *Math.clamp((length+1.8-dy)*.64,0,1)*Math.exp(-1.82*r2);
                     if (hot+soot<.006) continue;
                     int old=image.getPixelRGBA(ox+x,oz+z);
-                    int red=Math.min(255,(old&255)+(int)(hot*229));
-                    int green=Math.max((old>>8)&255,(int)(255*Math.clamp(h,0,1)));
-                    int blue=Math.min(255,((old>>16)&255)+(int)(soot*168));
+                    // A faint old tip should not determine lift or saturate the
+                    // colour of a much hotter source that starts above it.
+                    int prev=old&255,add=Math.min(255,(int)(hot*239));
+                    int red=prev+add*(255-prev)/255;
+                    int green=(old>>8)&255;
+                    if (prev+add>0) green=(int)((prev*green+add*255*Math.clamp(h,0,1))/(prev+add));
+                    else green=255;
+                    int blue=Math.max((old>>16)&255,(int)(soot*115));
                     int alpha=Math.max(old>>>24,(int)(opacity*255));
                     image.setPixelRGBA(ox+x,oz+z,red|green<<8|blue<<16|alpha<<24);
                 }

@@ -113,8 +113,6 @@ final class DronePlume extends TextureSheetParticle {
 
     @Override public void tick() {
         if (++age>=lifetime) { remove(); return; }
-        if (lifetime==LIFE && age<84 && age%6==1)
-            SmokeVent.feed(level,center,1-age/96f,true);
         var wind=BlastFlow.wind().scale(style.finish().drift()*age/(age+16.0));
         float surge=.26f*(float)Math.exp(-.25f*(age-1));
         for (var l:lobes) {

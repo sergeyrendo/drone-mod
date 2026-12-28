@@ -21,6 +21,7 @@
     "VoxyRenderMixin",
     "BlockFireMixin",
     "FireLightingMixin",
+    "FireGridMixin",
     "FireShadowMixin",
     "FireSmokeMixin",
     "SmokeSortMixin",

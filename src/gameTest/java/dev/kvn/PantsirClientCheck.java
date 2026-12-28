@@ -103,6 +103,10 @@ public final class PantsirClientCheck {
         }
         if (VOXY) {
             mc.options.hideGui=true;
+            if (tick>=181 && tick<=212) {
+                for (var key:mc.options.keyMappings) if (key.getName().equals("justzoom.keybinds.keybind.zoom"))
+                    key.setDown(tick>=191 && tick<210);
+            }
             if (Boolean.getBoolean("kvn.plume.frames")) {
                 mc.getEntityRenderDispatcher().setRenderHitBoxes(false);
                 // Hold the repeatable wide shots steady in the recording world.
@@ -121,6 +125,15 @@ public final class PantsirClientCheck {
             if (!third && !mc.options.getCameraType().isFirstPerson())
                 mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             if (capture!=null && capture.startsWith("heat-")) {
+                var actor=new net.minecraft.world.entity.monster.Zombie(mc.level);
+                actor.setPos(8,90,0);
+                actor.xo=6;
+                actor.yo=90;
+                actor.zo=0;
+                for (int i=0;i<=4;i++) {
+                    double head=dev.kvn.client.FireHeat.shadow(actor,i*.25f).getFirst().getCenter().x;
+                    if (Math.abs(head-(6+i*.5))>1e-5) throw new AssertionError("Shadow jumped at "+i+": "+head);
+                }
                 var shadows=dev.kvn.client.FireHeat.shadow(mc.player);
                 int fires=ru.player.firesystem.client.BlockFireClient.fireLights().size();
                 if (fires==0 || shadows==null || shadows.size()!=6) throw new AssertionError(
@@ -233,6 +246,10 @@ public final class PantsirClientCheck {
                     level.setBlockAndUpdate(BlockPos.containing(p.x+range,y-1,p.z),Blocks.STONE.defaultBlockState());
                 }
                 case 65 -> capture="voxy-192.png";
+                case 105 -> {
+                    var fire=ru.player.firesystem.fire.WorldFire.get(level);
+                    for (int i=0;i<4;i++) fire.igniteSurface(level,truck.blockPosition().offset(6,0,9+i),140,(byte)0);
+                }
                 case 69,143 -> truck.salvo(level,player,4,null);
                 case 70 -> capture="voxy-guns.png";
                 case 78,150 -> truck.launch(player);
@@ -240,7 +257,15 @@ public final class PantsirClientCheck {
                 case 97 -> capture="voxy-blast.png";
                 case 140 -> capture="voxy-544.png";
                 case 160 -> capture="voxy-trail.png";
-                case 201 -> capture="voxy-1024.png";
+                case 124,180,201 -> {
+                    var hit=new SkyBurst(SkyBurst.key(truck,-4000-tick),SkyBurst.Kind.MISSILE_BLAST,
+                            p.add(0,18,tick==201 ? -10 : 10),new Vec3(1,0,0));
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,hit);
+                    if (tick==201) capture="voxy-1024.png";
+                }
+                case 128 -> capture="wave-544.png";
+                case 184 -> capture="wave-1024.png";
+                case 205 -> capture="wave-zoom.png";
                 case 212 -> {
                     truck.discard();
                     remoteSky.discard();
@@ -425,6 +450,8 @@ public final class PantsirClientCheck {
                 }
                 case 855 -> capture="house-flash.png";
                 case 913 -> capture="house-fire.png";
+                case 915 -> player.teleportTo(level,pad.getX()+9.5,97,pad.getZ()+.5,50,27);
+                case 931 -> capture="house-above.png";
                 case 935 -> player.teleportTo(level,pad.getX()+7.2,91,pad.getZ()+11.5,115,-2);
                 case 985 -> capture="house-close.png";
                 case 1000 -> {

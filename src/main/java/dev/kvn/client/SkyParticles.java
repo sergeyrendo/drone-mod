@@ -146,7 +146,6 @@ public final class SkyParticles {
     static void clear() {
         FireFront.clear();
         GasSpace.clear();
-        SmokeVent.clear();
         FireAudio.clear();
         tracers.clear();
         powder.clear();

@@ -120,8 +120,6 @@ final class SkyBlast extends TextureSheetParticle {
             flash.tick();
             if (!flash.isAlive()) flash=null;
         }
-        if (age==2 || missile && age<75 && age%6==2)
-            SmokeVent.feed(level,center,missile ? 1-age/90f : .42f,true);
         // Retire spent cells once per tick, outside the depth-slice loop.
         if (age==FIRE_TICKS || !missile && age>=lifetime-SMOKE_VARIATION) {
             int live=0;

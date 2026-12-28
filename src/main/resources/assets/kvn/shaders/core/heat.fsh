@@ -33,11 +33,11 @@ vec2 column(vec4 source, vec3 ray, float depth) {
 // Distance to a spherical front along the visible part of each pixel ray.
 // At grazing angles the refractive rim is strongest. At contact with terrain
 // the same shell sweeps across the surface, including banks and steps.
-vec3 pressure(vec4 wave, float gain, vec3 ray, float depth, vec3 right, vec3 up) {
+vec3 pressure(vec4 wave, float gain, vec3 ray, float depth, vec3 right, vec3 up, float pixel) {
     if (gain <= 0.0) return vec3(0.0);
     float radius = wave.w;
     float along = dot(wave.xyz, ray);
-    float width = 0.13 + 0.068*radius;
+    float width = max(0.13 + 0.068*radius,1.55*along*pixel);
     if (along < 0.0 || along - radius > depth + width) return vec3(0.0);
     float separation = length(ray*min(along,depth)-wave.xyz);
     float x = (separation-radius)/width;
@@ -47,9 +47,12 @@ vec3 pressure(vec4 wave, float gain, vec3 ray, float depth, vec3 right, vec3 up)
     float surface = exp(-contact*contact*1.45);
     vec2 dir = -vec2(dot(right,wave.xyz),dot(up,wave.xyz));
     dir /= max(0.04,length(dir));
-    float fade = gain * min(1.0,24.0/max(1.0,along)) * smoothstep(0.0,0.45,radius);
+    float farMix = smoothstep(40.0,160.0,along);
+    float fade = gain*smoothstep(0.0,0.45,radius);
     float bend = rim - 0.58*wake + 0.52*surface;
-    return vec3(dir*bend,0.072*rim + 0.042*surface - 0.047*wake)*fade;
+    float contrast = mix(1.0,3.2,farMix);
+    float refraction = max(0.36,min(1.0,24.0/max(1.0,along)));
+    return vec3(dir*bend*refraction,(0.072*rim + 0.042*surface - 0.047*wake)*contrast)*fade;
 }
 
 void main() {
@@ -63,14 +66,15 @@ void main() {
     vec3 shock = vec3(0.0);
     if (WaveGain.x > 0.0) {
         vec3 right = normalize(dFdx(ray)), up = normalize(dFdy(ray));
-        shock = pressure(Wave0,WaveGain.x,ray,depth,right,up)
-              + pressure(Wave1,WaveGain.y,ray,depth,right,up);
+        float pixel = length(dFdy(ray));
+        shock = pressure(Wave0,WaveGain.x,ray,depth,right,up,pixel)
+              + pressure(Wave1,WaveGain.y,ray,depth,right,up,pixel);
         offset += clamp(shock.xy,vec2(-1.25),vec2(1.25))*vec2(Heat.w,1.0)*0.013*Heat.z;
     }
     vec2 sampleUv = clamp(uv+offset,vec2(0.0),vec2(1.0));
     if (texture(Sampler1,sampleUv).r < z-0.005) sampleUv = uv;
     vec4 scene = texture(Sampler0,sampleUv);
-    scene.rgb += (vec3(0.78,0.76,0.70)-scene.rgb)*shock.z*Heat.z;
+    scene.rgb += (vec3(0.97,0.96,0.91)-scene.rgb)*shock.z*Heat.z;
     vec2 edge = 2.0*uv-1.0;
     float pulse = 0.93+0.05*sin(Heat.x*5.7)+0.02*sin(Heat.x*11.1);
     float heat = Heat.y*Heat.z*pulse*(0.16+0.84*smoothstep(0.20,1.72,dot(edge,edge)));

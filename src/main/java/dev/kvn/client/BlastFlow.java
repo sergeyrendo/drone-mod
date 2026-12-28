@@ -91,6 +91,6 @@ final class BlastFlow {
             var turn=along.normalize().scale(side).add(0,blocked*.42,0);
             allowed=allowed.add(Entity.collideBoundingBox(null,turn,box.move(allowed),level,List.of()));
         }
-        position=position.add(allowed);
+        position=GasSpace.constrain(level,position,position.add(allowed));
     }
 }

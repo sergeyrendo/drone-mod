@@ -8,6 +8,8 @@ import dev.kvn.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.core.BlockPos;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -28,11 +30,14 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import ru.player.firesystem.client.FireLighting.Light;
+import ru.player.firesystem.client.BlockFireClient.FireLight;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.lwjgl.opengl.GL30.*;
 
@@ -47,6 +52,13 @@ public final class FireHeat {
     private static TextureTarget copy;
     private static List<Light> visible=List.of();
     private static long litTick;
+    private static final Map<Long,FireLight> previous=new HashMap<>();
+    private static final Map<Long,FireLight> current=new HashMap<>();
+    private static long sampledAt=Long.MIN_VALUE;
+    private static BlockPos grid;
+    private static long dirty;
+    private static final List<Caster> casters=new ArrayList<>();
+    private record Caster(Entity entity,List<AABB> custom) {}
 
     @SubscribeEvent public static void register(RegisterShadersEvent e) throws IOException {
         e.registerShader(new ShaderInstance(e.getResourceProvider(),
@@ -64,6 +76,12 @@ public final class FireHeat {
         flashes.clear();
         impacts.clear();
         visible=List.of();
+        previous.clear();
+        current.clear();
+        casters.clear();
+        sampledAt=Long.MIN_VALUE;
+        grid=null;
+        dirty=0;
         if (copy!=null) {
             copy.destroyBuffers();
             copy=null;
@@ -94,6 +112,40 @@ public final class FireHeat {
             if (f.start==now && f.position.distanceToSqr(pos)<2.25 && f.energy>=energy) return;
         if (flashes.size()>=12) flashes.removeFirst();
         flashes.add(new Flash(pos,now,energy,radius,life));
+    }
+
+    // AFS groups nearby flames by a stable cell key. The sorted light order
+    // can change as the camera moves and must not be used for interpolation.
+    public static List<FireLight> smooth(List<FireLight> sources,float partial) {
+        long tick=Minecraft.getInstance().level.getGameTime();
+        if (tick!=sampledAt) {
+            previous.clear();
+            if (tick==sampledAt+1) previous.putAll(current);
+            current.clear();
+            for (var light:sources) current.put(light.key(),light);
+            sampledAt=tick;
+        }
+        var result=new ArrayList<FireLight>(sources.size());
+        for (var light:sources) {
+            var old=previous.get(light.key());
+            result.add(old==null ? light : new FireLight(light.key(),old.pos().lerp(light.pos(),partial),
+                    Mth.lerp(partial,old.energy(),light.energy()),Mth.lerp(partial,old.radius(),light.radius())));
+        }
+        return result;
+    }
+
+    public static void markChanged(BlockPos pos) {
+        if (grid==null) return;
+        int x=pos.getX()-grid.getX(), y=pos.getY()-grid.getY(), z=pos.getZ()-grid.getZ();
+        if (x>=0 && x<96 && y>=0 && y<48 && z>=0 && z<96) dirty|=1L<<y;
+    }
+
+    public static int nextChanged(BlockPos origin) {
+        if (!origin.equals(grid)) { grid=origin; dirty=0; }
+        if (dirty==0) return -1;
+        int y=Long.numberOfTrailingZeros(dirty);
+        dirty&=dirty-1;
+        return y;
     }
 
     public static List<Light> lights(List<Light> fire,Vec3 eye,float partial) {
@@ -142,15 +194,41 @@ public final class FireHeat {
         return false;
     }
 
+    // Keep the entity query and third-party hooks at tick rate. Reproject
+    // only the nearby casters at the same partial tick as their actual models.
+    public static void beginCasters() { casters.clear(); }
+
+    public static List<AABB> remember(Entity e,List<AABB> custom) {
+        if (custom!=null || e instanceof LivingEntity || e instanceof SkyRanger || e instanceof Drone || e.isMultipartEntity())
+            casters.add(new Caster(e,custom));
+        return custom!=null ? custom : shadow(e);
+    }
+
+    public static List<AABB> frameBoxes(ClientLevel level) {
+        var boxes=new ArrayList<AABB>(64);
+        for (var c:casters) {
+            Entity e=c.entity;
+            if (e.isRemoved() || e.level()!=level) continue;
+            var shape=c.custom!=null ? c.custom : shadow(e);
+            if (shape!=null) boxes.addAll(shape);
+            if (boxes.size()>=64) break;
+        }
+        return boxes;
+    }
+
     /** AFS accepts up to 64 world-space boxes shared by all nearby casters.
      * Use only the major body panels, with separate shoulders and moving feet. */
     public static List<AABB> shadow(Entity e) {
+        return shadow(e,Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
+    }
+
+    public static List<AABB> shadow(Entity e,float partial) {
         if (e.isInvisible() || e.isSpectator()) return List.of();
         if (e instanceof SkyRanger sky) {
             var boxes=new ArrayList<AABB>(20);
             var wheels=new ArrayList<AABB>(8);
             int lastWheel=-1;
-            for (var b:new SkyArmor(sky,1).boxes()) {
+            for (var b:new SkyArmor(sky,partial).boxes()) {
                 double volume=8*b.half.x*b.half.y*b.half.z;
                 // The three collision chords of a tyre share a single silhouette.
                 if (b.part==OrientedBox.Part.TRACK && sky instanceof Pantsir) {
@@ -173,15 +251,17 @@ public final class FireHeat {
             if (boxes.size()>24) boxes.subList(24,boxes.size()).clear();
             return boxes;
         }
-        if (e instanceof Drone drone) return List.of(new Airframe(drone,1).bounds());
+        if (e instanceof Drone drone) return List.of(new Airframe(drone,partial).bounds());
+        Vec3 p=e.getPosition(partial);
         if (!(e instanceof LivingEntity living) || !(e instanceof Player || e instanceof Zombie || e instanceof AbstractSkeleton)
-                || e.isPassenger() || e.getBbHeight()<e.getBbWidth()*1.8f) return null;
-        Vec3 p=e.position();
-        float yaw=living.yBodyRot*Mth.DEG_TO_RAD;
+                || e.isPassenger() || e.getBbHeight()<e.getBbWidth()*1.8f)
+            return e instanceof LivingEntity || e.isMultipartEntity() ?
+                    List.of(e.getBoundingBox().move(p.subtract(e.position()))) : null;
+        float yaw=Mth.rotLerp(partial,living.yBodyRotO,living.yBodyRot)*Mth.DEG_TO_RAD;
         double w=e.getBbWidth(),h=e.getBbHeight();
         var across=new Vec3(Mth.cos(yaw),0,Mth.sin(yaw));
         var ahead=new Vec3(-across.z,0,across.x);
-        float stride=Mth.cos(living.walkAnimation.position()*.6662f)*living.walkAnimation.speed();
+        float stride=Mth.cos(living.walkAnimation.position(partial)*.6662f)*living.walkAnimation.speed(partial);
         Vec3 bend=ahead.scale(e.isCrouching()?.24*w:0);
         var boxes=new ArrayList<AABB>(6);
         boxes.add(AABB.ofSize(p.add(bend).add(0,h*.86,0),.83*w,.28*h,.83*w));
@@ -217,21 +297,27 @@ public final class FireHeat {
         float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         float best=0;
         Vec3 centre=null;
+        double focal=Math.max(1,Math.abs(event.getProjectionMatrix().m11())*mc.getMainRenderTarget().height*.5);
+        var look=new Vec3(camera.getLookVector());
         Wave first=null,second=null;
         for (var f:impacts) {
             float age=now-f.start+partial;
             Vec3 point=f.position.add(0,Math.min(age,18)*.048,0);
             Vec3 delta=point.subtract(eye);
             double distance=delta.length();
-            if (distance>240 || delta.dot(new Vec3(camera.getLookVector()))<0) continue;
+            if (distance>SkyBurst.VIEW_RANGE || delta.dot(look)<0) continue;
             float pulse=FireDetail.impactFade(age,f.life);
-            float strength=(float)(pulse*f.energy/(1+distance*distance/3600));
-            float gain=FireDetail.waveGain(age,f.energy)*FireDetail.fade(distance*distance,100);
+            float strength=distance<=240 ? (float)(pulse*f.energy/(1+distance*distance/3600)) : 0;
+            float gain=FireDetail.waveGain(age,f.energy);
             if (strength<=best && (gain<=0 || second!=null && gain<=second.gain)) continue;
-            if (mc.level.clip(new ClipContext(eye,f.position,ClipContext.Block.VISUAL,
+            double reach=Math.min(distance,mc.gameRenderer.getRenderDistance());
+            Vec3 end=reach<distance ? eye.lerp(f.position,reach/distance) : f.position;
+            if (mc.level.clip(new ClipContext(eye,end,ClipContext.Block.VISUAL,
                     ClipContext.Fluid.NONE,mc.player)).getType()!=HitResult.Type.MISS) continue;
             if (gain>0) {
-                var wave=new Wave(f.position.subtract(eye),FireDetail.waveRadius(age,f.energy),gain);
+                float projection=SkyEffectView.depthScale(distance);
+                float size=FireDetail.waveScale(f.energy,(float)(distance/focal));
+                var wave=new Wave(f.position.subtract(eye).scale(projection),FireDetail.waveRadius(age,size)*projection,gain);
                 if (first==null || gain>first.gain) { second=first; first=wave; }
                 else if (second==null || gain>second.gain) second=wave;
             }
@@ -267,7 +353,7 @@ public final class FireHeat {
     private static void apply(RenderLevelStageEvent event,List<Light> lights,Vec3 burst,float energy,Wave first,Wave second) {
         var mc=Minecraft.getInstance();
         float gain=mc.options.screenEffectScale().get().floatValue();
-        if (shader==null || mc.player==null || (lights.isEmpty() && burst==null) || gain<=0 ||
+        if (shader==null || mc.player==null || (lights.isEmpty() && burst==null && first==null) || gain<=0 ||
                 event.getCamera().getFluidInCamera()!=FogType.NONE || mc.options.particles().get()==ParticleStatus.MINIMAL) return;
         Vec3 eye=event.getCamera().getPosition();
         float warmth=0;
@@ -283,7 +369,7 @@ public final class FireHeat {
             shader.safeGetUniform("Source"+count).set((float)delta.x,(float)delta.y,(float)delta.z,power);
             if (++count==4) break;
         }
-        if (count==0 && burst==null) return;
+        if (count==0 && burst==null && first==null) return;
         waveUniform("Wave0",first);
         waveUniform("Wave1",second);
         shader.safeGetUniform("WaveGain").set(first==null ? 0f : first.gain,second==null ? 0f : second.gain);

@@ -156,6 +156,10 @@ public final class NativeClientTest {
         assert FireDetail.flashFade(0,8)==1 && FireDetail.flashFade(1,8)==1;
         assert FireDetail.impactFade(0,26)==1 && FireDetail.impactFade(26,26)==0;
         assert FireDetail.impactFade(4,26)>.2f && FireDetail.impactFade(12,26)<.1f;
+        assert FireDetail.waveScale(.38f,.03f)==.38f;
+        assert FireDetail.waveScale(1.62f,.12f)==1.62f;
+        assert FireDetail.waveRadius(4,FireDetail.waveScale(1.62f,2.7f))/2.7f>7;
+        assert FireDetail.waveRadius(3,FireDetail.waveScale(.38f,2.7f))/2.7f>2;
         for (float s:new float[]{.38f,.43f,SkyParticles.MISSILE_SCALE,SkyParticles.AIRFRAME_BLAST_SCALE}) {
             assert FireDetail.waveRadius(0,s)==0 && FireDetail.waveGain(0,s)==0;
             float speed=Float.MAX_VALUE;

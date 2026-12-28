@@ -33,6 +33,12 @@ public final class FireDetail {
 
     static int waveTicks(float size) { return size<.55f ? 5 : 10; }
 
+    // Stay readable even if the whole front would be smaller than a few pixels.
+    // The actual projection includes the zoom of scopes and camera mods.
+    static float waveScale(float size,float blocksPerPixel) {
+        return Math.max(size,blocksPerPixel*Math.min(1.4f,(float)Math.sqrt(size)));
+    }
+
     public static float soundGain(double power) {
         return (float)Math.sqrt(power/(1.3+power));
     }

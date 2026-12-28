@@ -13,7 +13,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Local limits of a parcel of gas. Moving centres slide along the surface.
  * Their cross sections must stop at the same wall even when seen edge-on. */
-final class GasSpace {
+public final class GasSpace {
     private static final int REACH=10;
     private static final Long2ObjectOpenHashMap<AABB> cache=new Long2ObjectOpenHashMap<>();
     private static long tick=Long.MIN_VALUE;
@@ -86,8 +86,23 @@ final class GasSpace {
         return !state.isAir() && state.isCollisionShapeFullBlock(world,pos);
     }
 
-    // A wide cloud cannot stretch its far edge through a pinhole. Once a
-    // moving centre reaches the opening it is clipped by the jambs instead.
+    // Keep the centre of the plume on the same side of a narrow opening
+    // as its clipped outer layers. Only check faces crossed on this tick.
+    public static Vec3 constrain(ClientLevel world,Vec3 from,Vec3 to) {
+        int x=Mth.floor(from.x), y=Mth.floor(from.y), z=Mth.floor(from.z);
+        int tx=Mth.floor(to.x), ty=Mth.floor(to.y), tz=Mth.floor(to.z);
+        if (x==tx && y==ty && z==tz || !VoxyView.loaded(world,to.x,to.z)) return to;
+        double px=to.x,py=to.y,pz=to.z;
+        if (y!=ty && blocked(world,new BlockPos(x,ty,z),Direction.Axis.Y)) py=from.y;
+        if (x!=tx && blocked(world,new BlockPos(tx,Mth.floor(py),z),Direction.Axis.X)) px=from.x;
+        if (z!=tz && blocked(world,BlockPos.containing(px,py,pz),Direction.Axis.Z)) pz=from.z;
+        return new Vec3(px,py,pz);
+    }
+
+    private static boolean blocked(ClientLevel world,BlockPos pos,Direction.Axis axis) {
+        return spans(world.getBlockState(pos).getCollisionShape(world,pos),axis) || neck(world,pos,axis);
+    }
+
     private static boolean neck(ClientLevel world,BlockPos pos,Direction.Axis axis) {
         return axis!=Direction.Axis.Y && solid(world,pos.below()) && solid(world,pos.above())
                 || axis!=Direction.Axis.X && solid(world,pos.west()) && solid(world,pos.east())

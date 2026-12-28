@@ -7,6 +7,7 @@ import dev.kvn.client.FireFront;
 import dev.kvn.client.FireOrder;
 import dev.kvn.client.FireScorch;
 import dev.kvn.client.SkyParticles;
+import dev.kvn.client.VoxyView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -64,7 +65,7 @@ abstract class BlockFireMixin {
         kvn$depth = FireDetail.budget(kvn$quality, 192);
         kvn$embers = FireDetail.budget(kvn$quality, 4);
         kvn$eye = Display.fireEye(mc);
-        kvn$radius = Math.min(144, mc.options.getEffectiveRenderDistance() * 16);
+        kvn$radius = VoxyView.active() ? 192 : Math.min(192, mc.options.getEffectiveRenderDistance() * 16);
         // Upstream returns early without retiring lights when the last fire goes out.
         if (BlockFireClient.cells().isEmpty() || mc.level == null) BlockFireClient.fireLights().clear();
     }
@@ -97,6 +98,13 @@ abstract class BlockFireMixin {
     private static double kvn$cellRadius(double original) {
         return kvn$radius * kvn$radius;
     }
+
+    // The first 64 is the side-face cutoff. Leave the smoke emission LOD alone.
+    @ModifyConstant(method = "tick0", constant = @Constant(doubleValue = 64.0, ordinal = 0))
+    private static double kvn$sideFaces(double original) { return kvn$radius; }
+
+    @ModifyConstant(method = "tick0", constant = @Constant(floatValue = 1.35f, ordinal = 0))
+    private static float kvn$naturalHeight(float original) { return 1; }
 
     @ModifyConstant(method = "tick0", constant = @Constant(intValue = 1200))
     private static int kvn$cells(int original) {
@@ -138,11 +146,11 @@ abstract class BlockFireMixin {
                                  float height, float heat, int count, float blaze) {
         if (kvn$flames == 0) return;
         double distance = base.distanceToSqr(kvn$eye);
-        float fade = FireDetail.fade(distance, kvn$radius);
+        float fade = VoxyView.active() ? 1 : FireDetail.fade(distance, kvn$radius);
         if (fade <= 0.01f) return;
         int emit = FireDetail.layers(distance,kvn$depth);
         kvn$flames--;
         kvn$depth-=emit-1;
-        FireFront.attach(key, base, footprint, axis, bend, height * fade, heat * fade, emit, blaze);
+        FireFront.attach(key, base, footprint, axis, bend, height, heat * fade, emit, blaze);
     }
 }

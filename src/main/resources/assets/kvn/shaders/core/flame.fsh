@@ -38,40 +38,40 @@ void main() {
     float lo = max(0.02,max(nearFace.x,max(nearFace.y,nearFace.z)));
     float hi = min(depth,min(farFace.x,min(farFace.y,farFace.z)));
     if (hi<=lo) discard;
-    float stepSize = max((hi-lo)/52.0,min(0.19,0.072+lo*0.004));
+    float stepSize = max((hi-lo)/64.0,0.078);
     // Integrate the final partial step up to the terrain. Jitter inside
     // the interval so grazing views have no contour bands at the contact.
     float jitter = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.005837))));
     float t = lo;
     vec3 radiance = vec3(0.0);
     float through = 1.0;
-    for (int i=0;i<52;++i,t+=stepSize) {
+    for (int i=0;i<64;++i,t+=stepSize) {
         if (t>=hi || through<0.01) break;
         float segment = min(stepSize,hi-t);
-        vec3 p = ray*(t+segment*(0.20+0.60*jitter));
+        vec3 p = ray*(t+segment*(0.34+0.32*jitter));
         vec3 local = p-Origin.xyz;
         vec4 raw = field(local);
         if (raw.r+raw.b<0.012) continue;
         // Stretch the moving eddies vertically. Faster, smaller curls split
         // the top into tongues while the foot remains continuous and anchored.
         vec3 q = p+Flow.xyz;
-        vec2 roll = eddy(q*vec3(2,1,2)-Flow.w*vec3(0.18,1.86,-0.17));
-        vec3 adv = q+vec3(roll.x,0.0,roll.y)*(0.08+0.19*raw.g);
-        vec2 curl = eddy(adv*vec3(4,2,4)-Flow.w*vec3(-0.42,4.8,0.35));
-        vec2 fine = eddy(adv*vec3(11,6,11)-Flow.w*vec3(0.76,13.1,0.0));
-        local.xz += (roll*0.40+curl*0.19+fine*0.075)*(0.13+raw.g);
-        local.y -= raw.g*(0.31*roll.y+0.16*curl.x);
+        vec2 roll = eddy(q*vec3(1.36,.82,1.36)-Flow.w*vec3(.18,1.62,-.17));
+        vec3 adv = q+vec3(roll.x,0.0,roll.y)*(.10+.23*raw.g);
+        vec2 curl = eddy(adv*vec3(3.9,1.8,3.9)-Flow.w*vec3(-.42,4.1,.35));
+        vec2 fine = eddy(adv*vec3(8,4,8)-Flow.w*vec3(.76,9.8,0.0));
+        local.xz += (roll*.34+curl*.16+fine*.045)*(.14+raw.g);
+        local.y -= raw.g*(.35*roll.y+.15*curl.x);
         vec4 gas = field(local);
-        float turbulence = 0.40*roll.x+0.36*curl.y+0.22*fine.x;
-        float temp = gas.r*(1.0+turbulence*(0.50+1.95*gas.g));
-        float hot = smoothstep(0.275,0.47,temp);
-        float burn = (1.0+8.6*temp)*hot;
-        float smoke = gas.b*max(0.0,0.83+0.88*roll.y+0.65*curl.x+0.36*fine.y)*(1.0-hot);
-        float density = (burn+smoke)*min(gas.a,raw.a);
+        float turbulence = .46*roll.x+.36*curl.y+.18*fine.x;
+        float temp = gas.r*(1.0+turbulence*(.38+1.83*gas.g));
+        float hot = smoothstep(.19,.44,temp);
+        float burn = (.72+5.4*temp)*hot;
+        float smoke = gas.b*max(0.0,.72+.61*roll.y+.43*curl.x+.19*fine.y)*(1.0-hot);
+        float density = (burn+smoke)*min(gas.a,raw.a)*smoothstep(.012,.085,raw.r+raw.b);
         if (density<0.002) continue;
-        vec3 flame = mix(vec3(1.23,0.063,0.009),vec3(1.88,0.52,0.029),smoothstep(0.27,0.59,temp));
-        flame += vec3(0.28,0.88,0.60)*smoothstep(0.55,0.93,temp);
-        vec3 ash = vec3(0.073,0.064,0.060)+vec3(0.57,0.18,0.046)*(1.0-gas.g)*gas.b;
+        vec3 flame = mix(vec3(1.02,.12,.018),vec3(1.52,.65,.071),smoothstep(.2,.54,temp));
+        flame += vec3(.20,.61,.58)*smoothstep(.46,.88,temp);
+        vec3 ash = vec3(.165,.148,.14)+vec3(.58,.23,.053)*(1.0-gas.g)*gas.b;
         vec3 color = mix(ash,flame,burn/max(0.0001,smoke+burn));
         float opacity = 1.0-exp(-density*segment);
         radiance += color*through*opacity;
