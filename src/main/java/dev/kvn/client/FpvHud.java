@@ -88,14 +88,15 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
             if (stack.getItem() instanceof Launcher.Item) {
                 event.getToolTip().add(Component.translatable("hint.kvn.launcher.aircraft").withStyle(ChatFormatting.AQUA));
-            } else {
-                if (!stack.is(KvnMod.HORNET.get()))
-                    event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
+            } else if (!stack.is(KvnMod.HORNET.get())) {
+                event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.camera", DroneInput.OBSERVE.getTranslatedKeyMessage(),
-                        DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
+                        DroneInput.IR.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.attack", DroneInput.ATTACK.getTranslatedKeyMessage())
                         .withStyle(ChatFormatting.GRAY));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.lock").withStyle(ChatFormatting.GOLD));
+            } else {
+                event.getToolTip().add(Component.translatable("hint.kvn.hornet.control").withStyle(ChatFormatting.GRAY));
             }
             if (stack.is(KvnMod.LAPTOP.get())) {
                 event.getToolTip().add(Component.translatable("hint.kvn.video.place").withStyle(ChatFormatting.AQUA));
@@ -207,7 +208,14 @@ public final class FpvHud {
         } else if (screen == 0 && drone != null) {
             // The camera is live immediately. Fade in just the instruments as the radio rises.
             float opacity = Mth.clamp((ticks + partial) / HUD_FADE_TICKS, 0f, 1f);
-            float pitch = FpvAttitude.pitch(drone.orientation(partial));
+            var attitude = drone.orientation(partial);
+            float pitch = FpvAttitude.pitch(attitude);
+            RenderSystem.setShaderColor(1, 1, 1, opacity);
+            g.pose().pushPose();
+            g.pose().translate(width * .5f / scale, height * .5f / scale, 0);
+            g.pose().scale(HEIGHT / 1536f, HEIGHT / 1536f, 1);
+            SwiftHud.horizon(g, FpvAttitude.horizon(attitude), 0, 0);
+            g.pose().popPose();
             // Offset a dark copy for readability against the sky and snow.
             for (int pass = 0; pass < 2; pass++) {
                 g.pose().pushPose();

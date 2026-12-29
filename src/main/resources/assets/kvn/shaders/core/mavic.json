@@ -3,5 +3,8 @@
   "fragment": "kvn:mavic",
   "attributes": ["Position", "UV0"],
   "samplers": [{"name": "Sampler0"}, {"name": "Sampler1"}],
-  "uniforms": [{"name": "SensorSize", "type": "float", "count": 2, "values": [427.0, 240.0]}]
+  "uniforms": [
+    {"name": "SensorSize", "type": "float", "count": 2, "values": [427.0, 240.0]},
+    {"name": "WingSensor", "type": "float", "count": 1, "values": [0.0]}
+  ]
 }

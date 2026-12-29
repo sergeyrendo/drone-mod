@@ -116,7 +116,7 @@ public final class SwiftHud {
         g.blit(PANEL, x, y + 99 - fill, 68, fill + 3, 1564, 1214, 68, 37, WIDTH, HEIGHT);
     }
 
-    private static void horizon(GuiGraphics g, FpvAttitude.Horizon line, int cx, int cy) {
+    static void horizon(GuiGraphics g, FpvAttitude.Horizon line, int cx, int cy) {
         g.pose().pushPose();
         g.pose().translate(cx, cy, 0);
         g.pose().mulPose(Axis.ZP.rotation(line.rotation()));

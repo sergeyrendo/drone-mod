@@ -29,6 +29,7 @@ public final class Hornet extends Drone {
     public static final int RANGE = 15_000;
     public static final int LOCK_RANGE = 192;
     public static final int OBSERVE_MODE = 1;
+    public static final int DETONATE_MODE = 2;
     public static final int START_TICKS = 24;
     public static final double PIVOT = WingVariant.HORNET.pivot();
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
@@ -54,6 +55,7 @@ public final class Hornet extends Drone {
     }
 
     public WingVariant variant() { return variant; }
+    public boolean hasObservationCamera() { return variant != WingVariant.HORNET; }
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
@@ -194,7 +196,11 @@ public final class Hornet extends Drone {
 
     @Override void controls(FlightControl.Keys packet) {
         super.controls(packet);
+        if (!hasObservationCamera()) return;
         if (packet.mode() == OBSERVE_MODE) clearCourse();
+        // The secondary action is a laptop command only after rail release.
+        if (packet.drop() && packet.mode() == DETONATE_MODE && flightTicks() >= 7 && level() instanceof ServerLevel server)
+            detonate(server, 0, position().add(0, variant.pivot(), 0), null);
     }
 
     @Override void steer(ServerPlayer player, int power, int yaw, float pitch, float roll) {
@@ -204,7 +210,7 @@ public final class Hornet extends Drone {
         yawInput = Integer.signum(yaw);
         pitchInput = Mth.clamp(pitch, -1, 1);
         rollInput = Mth.clamp(roll, -1, 1);
-        if (hasCourse()
+        if (hasObservationCamera() && hasCourse()
                 && (yawInput != 0 || Math.abs(pitchInput) > .05f || Math.abs(rollInput) > .05f)) clearCourse();
     }
 
@@ -218,11 +224,11 @@ public final class Hornet extends Drone {
     }
 
     public boolean canLock(SkyRanger sky) {
-        if (flightTicks() < 0 || damaged() || sky == null
+        if (!hasObservationCamera() || flightTicks() < 0 || damaged() || sky == null
                 || sky.level() != level() || !sky.isAlive() || sky.isInvisible()) return false;
         Vec3 eye = lens(1), point = targetCenter(sky);
         Vec3 delta = point.subtract(eye);
-        return delta.lengthSqr() <= LOCK_RANGE * LOCK_RANGE && delta.dot(getLookAngle()) > 0
+        return delta.lengthSqr() <= LOCK_RANGE * LOCK_RANGE
                 && SkyRadar.clearSight(this, eye, point, false);
     }
 
@@ -268,7 +274,8 @@ public final class Hornet extends Drone {
         if (!controlledBy(player) || !available(player) || damaged()) return;
         Vec3 delta = point.subtract(position().add(0, variant.pivot(), 0));
         if (!Double.isFinite(delta.lengthSqr()) || delta.lengthSqr() < 1e-6
-                || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)) return;
+                || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)
+                || !hasObservationCamera() && delta.dot(getLookAngle()) <= 0) return;
         setWaypoint(point);
     }
 

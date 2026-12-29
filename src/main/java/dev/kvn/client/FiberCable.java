@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.kvn.Airframe;
 import dev.kvn.Drone;
 import dev.kvn.KvnMod;
+import dev.kvn.SkyBurst;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -198,15 +199,24 @@ public final class FiberCable {
         // A subpixel strip breaks up on grass. Project a little over one pixel across
         // at the current FOV, keeping the close-up diameter at six millimetres.
         double pixel = 1.12 / (mc.getWindow().getHeight() * Math.abs(event.getProjectionMatrix().m11()));
-        var view = new CableView(eye, event.getPoseStack().last().pose(), pixel, false);
-        draw(mc, mc.renderBuffers().bufferSource(), view, event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        var view = new CableView(eye, event.getPoseStack().last().pose(), pixel, false, VoxyView.active());
+        var buffers = mc.renderBuffers().bufferSource();
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        if (view.distant) {
+            // Flush other entity draws under their own fog settings. Keep the real
+            // camera-relative positions so Voxy's terrain depth still occludes the line.
+            buffers.endBatch();
+            VoxyView.draw(() -> draw(mc, buffers, view, partial));
+        } else draw(mc, buffers, view, partial);
     }
 
     static void drawThermal(Minecraft mc, MultiBufferSource.BufferSource buffers, Vec3 eye, float partial, Matrix4f projection) {
         if (!hasCables()) return;
         // Terrain can clip half of a resting strip. Keep over one sensor sample on each side.
         double pixel = 2.5 / (MavicHud.SENSOR_HEIGHT * Math.abs(projection.m11()));
-        draw(mc, buffers, new CableView(eye, new Matrix4f(), pixel, true), partial);
+        var view = new CableView(eye, new Matrix4f(), pixel, true, VoxyView.active());
+        if (view.distant) VoxyView.draw(() -> draw(mc, buffers, view, partial));
+        else draw(mc, buffers, view, partial);
     }
 
     private static void draw(Minecraft mc, MultiBufferSource.BufferSource buffers, CableView view, float t) {
@@ -216,7 +226,8 @@ public final class FiberCable {
             var fiber = entry.getValue();
             fiber.drawLaid(mc, buffers, view, t);
             var pivot = drone.getPosition(t).add(0, Drone.SCALE * 0.5, 0);
-            if (pivot.distanceToSqr(view.eye) > 256 * 256) continue;
+            if (pivot.distanceToSqr(view.eye) > view.rangeSquared(256)
+                    && (!view.distant || fiber.point(0,t).distanceToSqr(view.eye) > view.rangeSquared(256))) continue;
             Quaternionf rotation = drone.orientation(t);
             Vec3 tail = local(pivot, rotation, 0, 10.65f, -40.75f);
             var vertices = buffers.getBuffer(RenderType.leash());
@@ -260,11 +271,16 @@ public final class FiberCable {
         // Cull runs of about 32 m together. End a triangle strip before skipping terrain.
         for (int first = 0; first < laid.size(); first += 64) {
             Vec3 from = sample(first, partial);
-            if (from.distanceToSqr(view.eye) > 192 * 192) continue;
+            int last = Math.min(first + 64, laid.size());
+            double distance = from.distanceToSqr(view.eye);
+            if (distance > view.rangeSquared(192)
+                    && (!view.distant || sample(last,partial).distanceToSqr(view.eye) > view.rangeSquared(192))) continue;
+            // Retain both ends of every run, including the join with the live solver.
+            int stride = !view.distant || distance < 192*192 ? 1 : distance < 512*512 ? 2 : 4;
             var vertices = buffers.getBuffer(RenderType.leash());
             int light = view.light(mc, BlockPos.containing(from));
-            for (int i = first + 1; i <= Math.min(first + 64, laid.size()); i++) {
-                Vec3 to = sample(i, partial);
+            for (int i = first; i < last; i += stride) {
+                Vec3 to = sample(Math.min(i+stride,last), partial);
                 view.segment(vertices, light, from, to);
                 from = to;
             }
@@ -272,9 +288,16 @@ public final class FiberCable {
         }
     }
 
-    private record CableView(Vec3 eye, Matrix4f pose, double pixel, boolean thermal) {
+    private record CableView(Vec3 eye, Matrix4f pose, double pixel, boolean thermal, boolean distant) {
+        int rangeSquared(int vanilla) {
+            int range = distant ? SkyBurst.VIEW_RANGE : vanilla;
+            return range * range;
+        }
+
         int light(Minecraft mc, BlockPos pos) {
-            return thermal ? LightTexture.FULL_BRIGHT : LevelRenderer.getLightColor(mc.level, pos);
+            if (thermal) return LightTexture.FULL_BRIGHT;
+            if (distant && !VoxyView.loaded(mc.level,pos.getX(),pos.getZ())) return LightTexture.pack(0,15);
+            return LevelRenderer.getLightColor(mc.level, pos);
         }
 
         void segment(VertexConsumer vertices, int light, Vec3 start, Vec3 end) {
@@ -284,7 +307,7 @@ public final class FiberCable {
             for (int i = 0; i < 2; i++) {
                 Vec3 point = i == 0 ? a : b;
                 double radius = Math.max(point.length() * pixel, 0.003);
-                Vec3 edge = normal.scale(thermal ? radius : Math.min(radius, 0.035));
+                Vec3 edge = normal.scale(thermal || distant ? radius : Math.min(radius, 0.035));
                 // The normal view uses silver edges. The heat mask reads only their alpha.
                 vertices.addVertex(pose, (float)(point.x-edge.x), (float)(point.y-edge.y), (float)(point.z-edge.z))
                         .setColor(153, 170, 164, 255).setLight(light);

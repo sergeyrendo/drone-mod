@@ -181,7 +181,7 @@ public final class Display {
             if (drone instanceof Hornet hornet) {
                 setPosition(hornet.lens(partial));
                 var controls = DroneInput.wingControls(hornet);
-                if (controls != null) controls.orient(attitude, hornet, getPosition(), partial);
+                if (controls != null) zoom = controls.orient(attitude, hornet, getPosition(), partial, zoom);
             } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));
@@ -446,7 +446,8 @@ public final class Display {
                 target.bindWrite(true);
             } else if (thermal || analog) {
                 target.bindWrite(true);
-                if (thermal) MavicHud.thermal(main.getColorTextureId(), heatMask, (float) width / height);
+                if (thermal) MavicHud.thermal(main.getColorTextureId(), heatMask, (float) width / height,
+                        drone instanceof Hornet wing && wing.hasObservationCamera());
                 else SwiftHud.video(main.getColorTextureId(),loss,(mc.level.getGameTime()%24000+partial)*.05f,
                         (float)width/height);
                 if (!lcd) {

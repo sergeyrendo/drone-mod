@@ -25,11 +25,13 @@ public final class MavicHud {
                 ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "mavic"), DefaultVertexFormat.POSITION_TEX), s -> shader = s);
     }
 
-    static void thermal(int texture, int heatMask, float aspect) {
+    static void thermal(int texture, int heatMask, float aspect, boolean wing) {
         RenderSystem.disableDepthTest();
         RenderSystem.disableBlend();
         RenderSystem.setShader(() -> shader);
-        shader.safeGetUniform("SensorSize").set((float) Math.round(SENSOR_HEIGHT * aspect), (float) SENSOR_HEIGHT);
+        int height = wing ? 480 : SENSOR_HEIGHT;
+        shader.safeGetUniform("SensorSize").set((float) Math.round(height * aspect), (float) height);
+        shader.safeGetUniform("WingSensor").set(wing ? 1f : 0f);
         RenderSystem.setShaderTexture(0, texture);
         RenderSystem.setShaderTexture(1, heatMask);
         var b = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);

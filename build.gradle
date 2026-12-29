@@ -36,9 +36,10 @@ def launchingClient = 'runClient' in runTasks
 def pantsirBench = project.hasProperty('pantsirBench')
 def soundBench = project.hasProperty('soundBench')
 def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench')
-def voxyFpv = project.hasProperty('flightBench') && project.hasProperty('fpvCheck') && project.hasProperty('voxyBench')
+def voxyFpv = project.hasProperty('flightBench') && (project.hasProperty('fpvCheck') || project.hasProperty('fiberCheck')) && project.hasProperty('voxyBench')
 def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
-def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
+def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
+        voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
         project.hasProperty('wingCheck') ? 'build/wingClient' : 'build/flightClient')
 def gameRun = runTasks.find { it in ['runClient', 'runGameTestServer', 'runServer'] }
 if (gameRun) {
@@ -73,6 +74,7 @@ neoForge {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                     systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
+                    systemProperty 'kvn.flight.stopCheck', project.hasProperty('flightStopCheck').toString()
                 }
                 programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
             }
@@ -160,7 +162,16 @@ soundCategory_ambient:0.0
             }
         }
     }
-    tasks.named('runClient') { dependsOn setupFlightBench }
+    tasks.named('runClient') {
+        dependsOn setupFlightBench
+        if (project.hasProperty('flightBench')) {
+            def failure = new File(benchDir,'flight-failure.txt')
+            doFirst { failure.text = '' }
+            doLast {
+                if (failure.text) throw new GradleException(failure.text)
+            }
+        }
+    }
 }
 
 repositories {

@@ -60,6 +60,10 @@ final class HornetHud {
     }
 
     static Aim aim(Hornet craft) {
+        return aim(craft,hovered);
+    }
+
+    static Aim aim(Hornet craft, int hovered) {
         if (entity != craft.getId() || eye == null) return null;
         if (hovered >= 0 && craft.level().getEntity(hovered) instanceof SkyRanger sky && craft.canLock(sky)) {
             return new Aim(Hornet.targetCenter(sky), sky.getId());
@@ -81,6 +85,8 @@ final class HornetHud {
             }
         }
         // Up close, the vehicle can extend beyond its on-screen selection box.
+        if (craft.hasObservationCamera() && block.getType() == HitResult.Type.MISS
+                && point.distanceToSqr(eye) > 256 * 256) return null;
         return new Aim(point, vehicle != null && craft.canLock(vehicle) ? vehicle.getId() : -1);
     }
 
@@ -104,16 +110,22 @@ final class HornetHud {
 
         int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
         if (craft.variant() == WingVariant.HORNET) {
+            hovered = -1;
             gui.pose().pushPose();
             gui.pose().translate(-9, H-330, 0);
             gui.pose().scale(0.65f,0.65f,1);
             XaeroDisplay.draw(gui,craft);
             gui.pose().popPose();
             PANEL.draw(gui,changed,g -> instruments(g,craft));
+            Vec3 point = craft.waypoint();
+            Point p = point == null ? null : project(point);
+            if (p != null) lock(gui,Mth.clamp(p.x,30,W-30),Mth.clamp(p.y,30,H-30));
+        } else {
+            hovered = WingHud.draw(gui,craft,changed,x,y);
         }
-        hovered = WingHud.draw(gui,craft,changed,x,y);
         // The middle cross already marks the exact click point at rest.
-        if (craft.variant() == WingVariant.HORNET || x != CX || y != CY) {
+        var controls = DroneInput.wingControls(craft);
+        if (!craft.hasObservationCamera() || controls != null && controls.cursor()) {
             gui.pose().pushPose();
             gui.pose().translate(x-1,y-1,0);
             CURSOR.draw(gui, false, HornetHud::drawArrow);
@@ -132,7 +144,7 @@ final class HornetHud {
         g.draw(arrow);
     }
 
-    static void lock(GuiGraphics gui, int x, int y) {
+    private static void lock(GuiGraphics gui, int x, int y) {
         for (int i=0; i<2; i++) {
             int color = i==0 ? 0xb3083910 : 0xff44f34c, w = i==0 ? 3 : 1;
             for (int sx=-1; sx<=1; sx+=2) for (int sy=-1; sy<=1; sy+=2) {

@@ -3,23 +3,88 @@ package dev.kvn.client;
 import dev.kvn.Hornet;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
-/** Per-link flight sticks and independent search camera on the laptop. */
+/** Lancet and Bulava laptop state. The cursor, camera and flight command are independent. */
 final class WingControls {
-    private boolean observing;
+    enum Mode { SEARCH, ACQUIRE, LOCKED, ATTACK, LOST }
+    private Mode mode = Mode.SEARCH;
+    private HornetHud.Aim mark;
+    private int pending, lostTicks;
+    private boolean cancel, bodyView;
     private float elevator, bank;
+    private final WingCamera camera = new WingCamera();
 
-    boolean observing() { return observing; }
+    Mode mode() { return mode; }
+    HornetHud.Aim marked() { return mark; }
+    boolean observing() { return mode == Mode.ACQUIRE || mode == Mode.LOCKED; }
+    boolean cursor() { return observing() || mode == Mode.ATTACK; }
+    boolean freeLook() { return mode == Mode.ACQUIRE && !bodyView; }
+    void changeCamera() { bodyView = !bodyView; }
 
     void observe(boolean enabled) {
-        observing = enabled;
+        cancel |= mode == Mode.ATTACK;
+        mode = enabled ? Mode.ACQUIRE : Mode.SEARCH;
+        mark = null;
+        pending = lostTicks = 0;
+        bodyView = false;
+        camera.centre();
         elevator = bank = 0;
     }
 
+    void select(HornetHud.Aim aim) {
+        if (aim == null) {
+            lost();
+            return;
+        }
+        observe(true);
+        mark = aim;
+        mode = Mode.LOCKED;
+    }
+
+    void confirm(Hornet craft) {
+        if (mode == Mode.ATTACK) {
+            mode = Mode.LOCKED;
+            pending = 0;
+            return;
+        }
+        if (mode != Mode.LOCKED) return;
+        if (!mark.valid(craft)) {
+            lost();
+            return;
+        }
+        mode = Mode.ATTACK;
+        cancel = false;
+        pending = 20;
+        mark.send(craft);
+    }
+
+    private void lost() {
+        observe(false);
+        mode = Mode.LOST;
+        lostTicks = 20;
+    }
+
+    void update(Hornet craft) {
+        if (mode == Mode.LOST && --lostTicks <= 0) mode = Mode.SEARCH;
+        if (mark == null) return;
+        if (!mark.valid(craft)) {
+            lost();
+        } else if (mode == Mode.ATTACK) {
+            // Keep the same world-space focus across the server round trip.
+            if (craft.waypoint() != null) pending = 0;
+            else if (pending == 0 || --pending == 0) lost();
+        }
+    }
+
+    boolean holdHeading() {
+        boolean hold = observing() || cancel;
+        cancel = false;
+        return hold;
+    }
+
     void move(float dx, float dy, float zoom) {
-        if (observing) return;
-        // Accumulate render-frame deltas before sampling the virtual stick at 20 Hz.
+        if (freeLook()) camera.pan(dx,dy,zoom);
+        if (cursor()) return;
         bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
         elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
     }
@@ -36,25 +101,9 @@ final class WingControls {
     float bank() { return bank; }
     float elevator() { return elevator; }
 
-    void orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial) {
-        var mark = DroneInput.markedPoint(craft);
-        Vec3 point = observing ? (mark == null ? null : mark.focus(craft, partial)) : craft.waypoint();
-        var vehicle = observing ? null : craft.lockedTarget();
-        if (vehicle != null) {
-            point = point.add(vehicle.getPosition(partial).subtract(vehicle.position()));
-        }
-        orient(attitude, eye, point);
-    }
-
-    void orient(Quaternionf attitude, Vec3 eye, Vec3 point) {
-        if (point != null) {
-            // Recompute from the moving lens, never from the pilot's yaw or the cursor.
-            Vec3 delta = point.subtract(eye);
-            attitude.rotationY((float) Math.atan2(delta.x, delta.z))
-                    .rotateX((float) -Math.atan2(delta.y, delta.horizontalDistance()));
-        } else if (observing) {
-            Vector3f forward = attitude.transformPositiveZ(new Vector3f());
-            attitude.rotationY((float) Math.atan2(forward.x, forward.z));
-        }
+    float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
+        Vec3 point = mark == null ? null : mark.focus(craft, partial);
+        double now = (craft.tickCount + (double)partial) / 20.;
+        return camera.mount(attitude, eye, point, mode, bodyView, zoom, now);
     }
 }

@@ -8,7 +8,6 @@ import dev.kvn.KvnMod;
 import dev.kvn.StackData;
 import dev.kvn.Handheld;
 import dev.kvn.Hornet;
-import dev.kvn.WingVariant;
 import dev.kvn.VideoDevice;
 import dev.kvn.Mavic;
 import dev.kvn.Swift;
@@ -57,9 +56,11 @@ public final class DroneInput {
     private boolean thermal;
     private float zoom = 1;
     private WingControls wing;
-    private HornetHud.Aim marked;
     static final KeyMapping OBSERVE = key("wing.observe", GLFW.GLFW_KEY_X);
     static final KeyMapping ATTACK = key("wing.attack", GLFW.GLFW_KEY_Z);
+    static final KeyMapping IR = key("wing.thermal", GLFW.GLFW_KEY_R);
+    static final KeyMapping CAMERA = key("wing.camera", GLFW.GLFW_KEY_C);
+    static final KeyMapping DETONATE = key("wing.detonate", GLFW.GLFW_KEY_F);
     static final KeyMapping THERMAL = key("thermal", GLFW.GLFW_KEY_V);
     static final KeyMapping MODE = key("mode", GLFW.GLFW_KEY_F6);
     static final KeyMapping TELEMETRY = key("telemetry", GLFW.GLFW_KEY_F7);
@@ -77,9 +78,11 @@ public final class DroneInput {
             public boolean isActive() { return wingPilot(); }
             public boolean conflicts(IKeyConflictContext other) { return this == other; }
         };
-        OBSERVE.setKeyConflictContext(laptop);
-        ATTACK.setKeyConflictContext(laptop);
-        for (var key : new KeyMapping[]{THERMAL, MODE, TELEMETRY, FORWARD, BACK, RIGHT, LEFT, OBSERVE, ATTACK})
+        for (var key : new KeyMapping[]{OBSERVE, ATTACK, IR, CAMERA, DETONATE}) {
+            key.setKeyConflictContext(laptop);
+            event.register(key);
+        }
+        for (var key : new KeyMapping[]{THERMAL, MODE, TELEMETRY, FORWARD, BACK, RIGHT, LEFT})
             event.register(key);
     }
 
@@ -108,7 +111,8 @@ public final class DroneInput {
     }
 
     static HornetHud.Aim markedPoint(Hornet craft) {
-        return wingControls(craft) == null ? null : active.marked;
+        var controls = wingControls(craft);
+        return controls == null ? null : controls.marked();
     }
 
     private static boolean wingPilot() {
@@ -118,36 +122,39 @@ public final class DroneInput {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void laptopKey(InputEvent.Key event) {
-        if (event.getAction() == GLFW.GLFW_RELEASE || !wingPilot()
-                || !ATTACK.matches(event.getKey(), event.getScanCode())) return;
+        if (event.getAction() == GLFW.GLFW_RELEASE || !wingPilot()) return;
+        int code = event.getKey(), scan = event.getScanCode();
+        if (!(ATTACK.matches(code, scan) || IR.matches(code, scan) || DETONATE.matches(code, scan)
+                || CAMERA.matches(code, scan) || OBSERVE.matches(code, scan))) return;
         for (var key : Minecraft.getInstance().options.keyMappings) {
-            if (key.getName().equals("justzoom.keybinds.keybind.zoom")
-                    && key.matches(event.getKey(), event.getScanCode())) {
-                key.setDown(false);
-                while (key.consumeClick()) {}
-            }
+            if (key.getName().startsWith("key.kvn.") || !key.matches(code, scan)) continue;
+            key.setDown(false);
+            while (key.consumeClick()) {}
         }
     }
 
-    private void select(Hornet craft, boolean attack) {
-        if (!pilot || wing == null) return;
-        if (!attack) {
-            marked = HornetHud.aim(craft);
-            if (wing.observing()) look[CURSOR_X] = look[CURSOR_Y] = 0;
+    private void switchMode() {
+        wing.observe(wing.mode() != WingControls.Mode.ACQUIRE);
+        look[CURSOR_X] = look[CURSOR_Y] = 0;
+    }
+
+    private void select(Hornet craft) {
+        if (!pilot) return;
+        if (!craft.hasObservationCamera()) {
+            var aim = HornetHud.aim(craft);
+            if (aim != null) aim.send(craft);
             return;
         }
-        var aim = marked;
-        if (aim == null) return;
-        marked = null;
-        if (!aim.valid(craft)) return;
-        wing.observe(false);
-        look[CURSOR_X] = look[CURSOR_Y] = 0;
-        aim.send(craft);
+        if (wing == null || !wing.cursor()) return;
+        if (WingHud.attackButton(wing)) wing.confirm(craft);
+        else wing.select(HornetHud.aim(craft));
     }
 
     private boolean cursor() {
-        return drone instanceof Hornet h && (h.variant() == WingVariant.HORNET || wing != null && wing.observing());
+        return hornet && (wing == null || wing.cursor());
     }
+
+    private void adjustZoom(float steps) { zoom = Mth.clamp(zoom + steps * .5f, 1, wing == null ? 8 : 10); }
 
     private boolean optics() { return mavic || hornet; }
 
@@ -160,8 +167,7 @@ public final class DroneInput {
         }
         if (active == null || !active.optics() || !active.live(Minecraft.getInstance())) return;
         event.setCanceled(true);
-        int max = active.drone instanceof Hornet h && h.variant() != WingVariant.HORNET ? 10 : 8;
-        active.zoom = Mth.clamp(active.zoom + (float) event.getScrollDeltaY() * 0.5f, 1, max);
+        active.adjustZoom((float) event.getScrollDeltaY());
     }
 
     private DroneInput(LocalPlayer player, Drone drone, int id, boolean pilot) {
@@ -171,7 +177,7 @@ public final class DroneInput {
         var radio = VideoDevice.controls(player);
         mavic = drone instanceof Mavic || drone == null && radio.is(KvnMod.RC_PRO.get());
         hornet = drone instanceof Hornet || drone == null && radio.is(KvnMod.LAPTOP.get());
-        if (drone instanceof Hornet) wing = new WingControls();
+        if (drone instanceof Hornet h && h.hasObservationCamera()) wing = new WingControls();
         mode = drone == null ? -1 : drone.defaultFlightMode();
         pilotYaw = player.getYRot();
         pilotPitch = Mth.clamp(player.getXRot(), -75, 75);
@@ -223,7 +229,7 @@ public final class DroneInput {
         event.setCanceled(true);
         if (event.isAttack() && active != null && active.drone != null && active.optics() && active.live(mc) && !active.attackHeld) {
             active.attackHeld = true;
-            if (active.drone instanceof Hornet craft) active.select(craft, false);
+            if (active.drone instanceof Hornet craft) active.select(craft);
             else active.drop = true;
         }
         if (!event.isUseItem() || event.getHand() != InteractionHand.MAIN_HAND || pressed) return;
@@ -256,11 +262,12 @@ public final class DroneInput {
             active = new DroneInput(player, drone, id, radioLink);
         } else {
             active.drone = drone;
-            if (active.wing == null && drone instanceof Hornet) active.wing = new WingControls();
+            if (active.wing == null && drone instanceof Hornet h && h.hasObservationCamera()) active.wing = new WingControls();
             if (active.mode < 0 && drone != null) active.mode = drone.defaultFlightMode();
             if (active.live(mc)) {
                 float dx = player.getYRot() - active.pilotYaw, dy = player.getXRot() - active.pilotPitch;
-                if (active.wing != null && !active.cursor()) active.wing.move(dx, dy, active.zoom);
+                if (active.wing != null && (!active.cursor() || active.wing.freeLook()))
+                    active.wing.move(dx, dy, active.zoom);
                 else NativeClient.routeLook(active.look, dx, dy, active.zoom, active.hornet);
             }
         }
@@ -292,14 +299,19 @@ public final class DroneInput {
         ChuykaModel.tick(mc);
         if (!mc.options.keyUse.isDown()) pressed = false;
         while (OBSERVE.consumeClick()) {
-            if (wingPilot()) {
-                active.wing.observe(!active.wing.observing());
-                active.marked = null;
-                active.look[CURSOR_X] = active.look[CURSOR_Y] = 0;
-            }
+            if (wingPilot()) active.switchMode();
         }
         while (ATTACK.consumeClick()) {
-            if (wingPilot()) active.select((Hornet) active.drone, true);
+            if (wingPilot()) active.wing.confirm((Hornet) active.drone);
+        }
+        while (IR.consumeClick()) {
+            if (wingPilot()) active.thermal = !active.thermal;
+        }
+        while (CAMERA.consumeClick()) {
+            if (wingPilot()) active.wing.changeCamera();
+        }
+        while (DETONATE.consumeClick()) {
+            if (wingPilot() && ((Hornet)active.drone).flightTicks() >= 7) active.drop = true;
         }
         while (THERMAL.consumeClick()) {
             if (active != null && active.optics() && active.live(mc)) active.thermal = !active.thermal;
@@ -314,7 +326,7 @@ public final class DroneInput {
             }
         }
         if (active == null || mc.isPaused()) return;
-        if (active.marked != null && active.drone instanceof Hornet h && !active.marked.valid(h)) active.marked = null;
+        if (active.wing != null && active.drone instanceof Hornet h) active.wing.update(h);
         active.sendControls(mc);
     }
 
@@ -335,7 +347,12 @@ public final class DroneInput {
             if (forward != 0) pitch = forward;
             if (right != 0) roll = right;
         }
-        boolean observing = wing != null && wing.observing();
+        int throttle = live ? axis(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0;
+        if (wing != null) {
+            if (wing.mode() == WingControls.Mode.ATTACK && live && (forward != 0 || right != 0
+                    || keys.keyLeft.isDown() || keys.keyRight.isDown())) wing.observe(false);
+        }
+        boolean observing = wing != null && wing.holdHeading();
         float pitchInput = hornet ? forward : live ? look[PITCH] : 0;
         float rollInput = hornet ? right : live ? look[ROLL] : 0;
         if (observing) {
@@ -348,11 +365,12 @@ public final class DroneInput {
             }
         }
         var sample = new FlightControl.Keys(false, false,
-                live ? axis(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0,
+                throttle,
                 live && !observing ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0,
                 pitchInput, rollInput,
                 live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && drop,
-                observing ? Hornet.OBSERVE_MODE : mode >= 0 ? mode : (mavic ? 4 : 0),
+                wing != null && drop ? Hornet.DETONATE_MODE :
+                        observing ? Hornet.OBSERVE_MODE : mode >= 0 ? mode : (mavic ? 4 : 0),
                 analog ? sticks[0] : -2, yaw, pitch, roll, tuning.deadzone, tuning.expo,
                 tuning.ratePitch, tuning.rateYaw, tuning.rateRoll);
         if (pilot && drone != null) drone.predict(sample);

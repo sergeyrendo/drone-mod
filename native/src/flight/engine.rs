@@ -121,11 +121,9 @@ impl Aircraft {
             .wing
             .and_then(|w| w.speed_range)
             .map(|[min, max]| min + (max - min) * selection);
-        let observing = fixed && v[2] == 1. && c.armed;
-        // Hornet flies a fixed waypoint on its own control surfaces, including
-        // the original dive and pull-out. Search and vehicle tracking are shared.
-        let point_attack = fixed && model != HORNET && v[25] == 1.;
-        let tracking = fixed && (observing || point_attack || v[25] == 2.) && !rail && !net;
+        let camera_wing = fixed && model != HORNET;
+        let observing = camera_wing && v[2] == 1. && c.armed;
+        let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
         let destination = if observing {
             // Hold the aircraft's heading on the horizon. Camera angles stay client-side.
             let forward = b.q * DVec3::Z;
@@ -167,10 +165,10 @@ impl Aircraft {
             }
             if let Some(wing) = f.spec.wing.filter(|_| !net) {
                 let p = destination - b.position;
-                // A point picked at the edge of the camera may already be abeam
-                // when the server receives the click. Allow the initial turn.
+                // The laptop can look behind the aircraft. Keep both kinds of
+                // marker while the airframe is still turning to face them.
                 let passed =
-                    p.dot(b.q * DVec3::Z) <= 0. && (!point_attack || p.length_squared() < 16.);
+                    p.dot(b.q * DVec3::Z) <= 0. && (!camera_wing || p.length_squared() < 16.);
                 if !observing && v[25] != 0. && (p.length_squared() < 0.25 || passed) {
                     release = true;
                 }

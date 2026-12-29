@@ -131,6 +131,13 @@ public class WingGameTests {
             test.assertTrue(wing.waypoint() != null, variant + " missed normal waypoint");
             wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false,
                     Hornet.OBSERVE_MODE, -2, 0, 0, 0, 0, 0, 1, 1, 1));
+            if (variant == WingVariant.HORNET) {
+                wing.steer(player, 0, 0, .3f, 0);
+                test.assertTrue(wing.waypoint() != null && ahead.distanceToSqr(wing.waypoint()) < 1e-6,
+                        "Hornet lost its original click course");
+                wing.discard();
+                continue;
+            }
             test.assertTrue(wing.waypoint() == null, variant + " kept old course in observation");
             wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false));
             Vec3 side = wing.position().add(100, -3, -1);
@@ -166,6 +173,12 @@ public class WingGameTests {
                 test.assertTrue(craft.lockedTarget() == null, variant + " locked through a wall");
                 level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
                 craft.lock(player, sky);
+                if (variant == WingVariant.HORNET) {
+                    test.assertTrue(craft.lockedTarget() == null && craft.waypoint() == null, "Hornet took a vehicle lock");
+                    craft.discard();
+                    sky.discard();
+                    continue;
+                }
                 test.assertTrue(craft.lockedTarget() == sky, variant + " failed to lock visible SkyRanger");
                 var before = craft.waypoint();
                 sky.setDeltaMovement(.3, 0, 0);

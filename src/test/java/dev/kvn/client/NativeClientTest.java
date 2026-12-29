@@ -602,23 +602,44 @@ public final class NativeClientTest {
         assert wing.bank() == .5f && wing.elevator() == -.25f;
         var view = new Quaternionf().rotationZ(.45f);
         var lens = new net.minecraft.world.phys.Vec3(1024, 20, 256);
-        wing.orient(view,lens,null);
+        var camera = new WingCamera();
+        camera.mount(view,lens,null,WingControls.Mode.SEARCH,false,1,0);
         assert view.equals(new Quaternionf().rotationZ(.45f), 1e-6f);
         wing.observe(true);
         wing.move(120, 0, 1);
-        wing.orient(view,lens,lens.add(-10,0,0));
         assert wing.bank() == 0 && wing.elevator() == 0;
-        assert view.transformPositiveZ(new Vector3f()).distance(-1, 0, 0) < .0001f;
-        wing.move(-200, 0, 1);
-        wing.orient(view.identity(),lens,lens.add(10,0,0));
-        assert view.transformPositiveZ(new Vector3f()).distance(1, 0, 0) < .0001f;
-        wing.observe(true);
-        wing.move(0, 100, 10);
-        var mark = lens.add(5,-10,20);
-        for (int tick=0;tick<10;tick++) {
-            var eye=lens.add(0,0,tick);
-            wing.orient(view.identity(),eye,mark);
-            assert view.transformPositiveZ(new Vector3f()).distance(mark.subtract(eye).normalize().toVector3f()) < .0001;
+        float mag = 1;
+        for (int frame=1;frame<=210;frame++) {
+            var before = new Quaternionf(view);
+            var point = lens.add(frame<=90?-10:10,0,0);
+            mag = camera.mount(view.identity(),lens,point,WingControls.Mode.LOCKED,false,10,frame/60.);
+            assert Math.abs(before.dot(view)) >= Math.cos(Math.toRadians(3.11)/2);
+            if (frame==1) assert mag>1 && mag<3;
+            if (frame==90) assert view.transformPositiveZ(new Vector3f()).distance(-1,0,0)<.0001f;
+            var again = new Quaternionf();
+            assert camera.mount(again,lens,point,WingControls.Mode.LOCKED,false,10,frame/60.) == mag;
+            assert view.equals(again,1e-6f);
+        }
+        assert mag==10 && view.transformPositiveZ(new Vector3f()).distance(1,0,0)<.0001f;
+        var pan = new WingCamera();
+        pan.mount(view.identity(),lens,null,WingControls.Mode.SEARCH,false,1,0);
+        pan.pan(400,0,1);
+        for (int i=1;i<=120;i++)
+            pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,i/60.);
+        assert view.transformPositiveZ(new Vector3f()).distance(0,0,-1)<.0001f;
+        pan.centre();
+        pan.pan(-180,0,2);
+        for (int i=121;i<=240;i++)
+            pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,2,i/60.);
+        assert view.transformPositiveZ(new Vector3f()).distance(1,0,0)<.0001f;
+        for (int fps : new int[]{30,60,144}) {
+            var check = new WingCamera();
+            check.mount(view.identity(),lens,null,WingControls.Mode.SEARCH,false,1,0);
+            for (int i=1;i<=fps/6;i++) {
+                check.mount(view.identity(),lens,lens.add(1,0,10),WingControls.Mode.LOCKED,false,1,i/(double)fps);
+            }
+            double wanted = Math.atan(.1)*(1-Math.exp(-1/(6*.072)));
+            assert Math.abs(view.transformPositiveZ(new Vector3f()).x-Math.sin(wanted))<.0001;
         }
         float[] normal = new float[4], zoom = new float[4];
         NativeClient.lens(0, 0, 0, 1, 1, normal);
