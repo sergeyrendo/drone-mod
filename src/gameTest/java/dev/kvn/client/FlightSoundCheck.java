@@ -36,6 +36,7 @@ import java.util.HashMap;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class FlightSoundCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.sound.benchmark");
+    private static final boolean DEPARTURE=Boolean.getBoolean("kvn.sound.departure");
     private static final HashMap<String,Integer> starts=new HashMap<>();
     private static boolean driving;
     private static final IglaView.Signal signal=new IglaView.Signal();
@@ -43,6 +44,8 @@ public final class FlightSoundCheck {
     private static Drone[] fleet;
     private static IglaMissile missile;
     private static int clock;
+    private static final int[] DISTANCES={3,128,256,512,1024};
+    private static int beforeRange;
     private static long deadline;
 
     @SubscribeEvent public static void played(PlaySoundEvent event) {
@@ -53,8 +56,9 @@ public final class FlightSoundCheck {
             throw new AssertionError("Wrong mixer category for "+key);
         // A real player may also fly a KVN in this test world. Only measure the
         // scripted sources, plus the one sound scheduled via playDelayed.
-        if (driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
-                || (key.getPath().equals("flight_kvn_blast_far") && clock>=581 && clock<=590)
+        if (DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
+                || ((key.getPath().equals("flight_kvn_blast_far") || key.getPath().equals("flight_blast_echo"))
+                    && clock>=581 && clock<=590)
                 || (clock>=1580 && key.getPath().startsWith("flight_"))) {
             starts.merge(key.getPath(),1,Integer::sum);
             System.out.println("SOUND_START "+clock+" "+key.getPath());
@@ -77,6 +81,12 @@ public final class FlightSoundCheck {
                     var data=stream.readAll();
                     if (!data.hasRemaining() || stream.getFormat().getChannels()!=1 ||
                             stream.getFormat().getSampleRate()!=48000) throw new AssertionError(file.getPath());
+                    if (id.getPath().equals("flight_blast_echo")) {
+                        double tail=0;
+                        if (data.remaining()<48000*6) throw new AssertionError("Short echo "+id);
+                        for (int j=96000;j<120000;j++) tail+=Math.pow(data.getShort(j*2),2);
+                        if (Math.sqrt(tail/24000)<350) throw new AssertionError("Silent echo "+id);
+                    }
                     if (id.getPath().matches("flight_.*_(fly|fly_far|air|low|high|frame)|igla_(search|locked|motor)")) {
                         double diff=0;
                         int n=data.remaining()/2;
@@ -113,9 +123,43 @@ public final class FlightSoundCheck {
         if (mc.level==null || mc.player==null || mc.getOverlay()!=null || (clock==0 && mc.screen!=null)) return;
         driving=true;
         try {
-            scenario(mc);
+            if (DEPARTURE) departure(mc);
+            else scenario(mc);
         } finally {
             driving=false;
+        }
+    }
+
+    // One continuous trip, including the change from a tracked entity to
+    // sparse engine packets. There should only ever be one far motor loop.
+    private static void departure(Minecraft mc) {
+        int t=clock++;
+        if (t==0) {
+            fleet=new Drone[]{KvnMod.SWIFT_ENTITY.get().create(mc.level)};
+            System.out.println("DEPARTURE_BEGIN");
+        }
+        var swift=fleet[0];
+        double speed=Math.clamp((t-60)/20.,0,1)*1.65;
+        double travel=Math.clamp(t-60,0,20);
+        double distance=3+travel*(travel+1)*1.65/40+Math.max(t-80,0)*1.65;
+        var point=mc.player.getEyePosition().add(0,1,distance);
+        int rpm=t<28 ? 4600 : 14800;
+        if (distance>=64 && distance<FlightNoise.Source.SWIFT.radius()+32 && t%FlightNoise.INTERVAL==0)
+            DroneAudio.receive(new FlightNoise.Engine(swift.getId(),FlightNoise.Source.SWIFT,point,rpm));
+        if (t<190) update(swift,point,speed,rpm);
+        if (t==190) {
+            swift.setRemoved(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+            DroneAudio.leave(new EntityLeaveLevelEvent(swift,mc.level));
+        }
+        for (int d:DISTANCES) if (distance>=d && distance-speed<d)
+            System.out.println("DEPARTURE_DISTANCE "+t+" "+d);
+        if (t==1090) {
+            if (starts.getOrDefault("flight_fpv_fly_far",0)!=1 ||
+                    starts.getOrDefault("flight_fpv_air",0)!=1 ||
+                    starts.getOrDefault("flight_fpv_start",0)!=1)
+                throw new AssertionError("Loop interrupted during departure "+starts);
+            System.out.println("DEPARTURE_OK "+starts);
+            mc.stop();
         }
     }
 
@@ -146,6 +190,14 @@ public final class FlightSoundCheck {
             System.out.println("SOUND_LOCAL_SIGNALS_OK");
         }
         int t=clock++;
+        // A pass dips below five blocks briefly. The far loop should fade
+        // there without restarting, then a separate remote ID starts once.
+        if (t==1579 || t==1761) {
+            int expected=t==1579 ? 1 : 2;
+            for (String motor:new String[]{"flight_kvn_fly_far","flight_hornet_fly_far"})
+                if (starts.getOrDefault(motor,0)!=expected)
+                    throw new AssertionError("Distant loop starts at "+t+" "+motor+" "+starts);
+        }
         if (t==355) signal.update(mc,mc.player,new ItemStack(KvnMod.IGLA.get()),true);
         if (t==390) signal.update(mc,mc.player,tube,true);
         if (t==430) signal.clear(mc);
@@ -220,6 +272,7 @@ public final class FlightSoundCheck {
                 if (starts.getOrDefault("flight_"+id,0)!=1) throw new AssertionError(id);
             if (starts.getOrDefault("flight_blast_soil",0)!=4 || starts.getOrDefault("flight_blast_stone",0)!=2)
                 throw new AssertionError("Unexpected surface layer count");
+            if (starts.getOrDefault("flight_blast_echo",0)!=15) throw new AssertionError("Missing or duplicated returns");
             if (starts.keySet().stream().anyMatch(k->k.endsWith("_frame")))
                 throw new AssertionError("Unexpected sound from drone camera");
             for (String id:new String[]{"flight_hornet_flyby","flight_bulava_flyby","flight_lancet_flyby",
@@ -230,8 +283,6 @@ public final class FlightSoundCheck {
             }
             if (starts.getOrDefault("flight_kvn_low",0)!=2 || starts.getOrDefault("flight_fpv_low",0)!=2)
                 throw new AssertionError("Unwanted restart during steady hover");
-            if (starts.getOrDefault("flight_kvn_fly_far",0)<3 || starts.getOrDefault("flight_hornet_fly_far",0)<3)
-                throw new AssertionError("Missing distant engine");
             fleet[1]=KvnMod.SWIFT_ENTITY.get().create(mc.level);
             System.out.println("SOUND_SOLO_FPV "+clock);
         } else if (t>2060 && t<2300) {
@@ -244,6 +295,21 @@ public final class FlightSoundCheck {
                     dt>76 && dt<=182 ? .5 : 0,17300*load);
         } else if (t==2300) {
             remove(fleet[1]);
+            System.out.println("SOUND_RETURNS "+clock);
+        } else if (t==2310 || t==2390 || t==2470) {
+            DroneAudio.explosion(mc,t==2310 ? KvnMod.FPV_BLAST : t==2390 ? KvnMod.KVN_BLAST :
+                    KvnMod.HORNET_BLAST,p,1,false);
+        } else if (t>=2550 && t<2550+DISTANCES.length*60) {
+            // Exercise the actual remote path and shared voice with constant
+            // RPM. Hold each sample long enough to measure settled loudness.
+            int i=(t-2550)/60;
+            if (t==2550) beforeRange=starts.getOrDefault("flight_fpv_fly_far",0);
+            if ((t-2550)%60==0) System.out.println("SOUND_DISTANCE "+clock+" "+DISTANCES[i]);
+            if (t%FlightNoise.INTERVAL==0) DroneAudio.receive(new FlightNoise.Engine(-102,FlightNoise.Source.SWIFT,
+                    mc.player.getEyePosition().add(0,1,DISTANCES[i]),14800));
+        } else if (t==2880) {
+            if (starts.getOrDefault("flight_fpv_fly_far",0)!=beforeRange+1)
+                throw new AssertionError("Distant Swift loop missing or restarted");
             System.out.println("SOUND_BENCH_OK "+clock);
             mc.stop();
         }

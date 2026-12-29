@@ -13,9 +13,13 @@ final class FlightMix {
     // Filter both demand and rotor speed. A one-tick stick movement must not
     // jump straight from the low recording to the high recording.
     void updateFpv(float rpm, float velocity, double range) {
-        load+=(rpm-load)*(rpm>load ? .34f : .28f);
-        update(load,velocity,range,load>drive ? .30f : .26f);
+        load+=Math.clamp((rpm-load)*.24f,-.048f,.042f);
+        update(load,velocity,range,.235f);
     }
+
+    // Continuous sweep. The three loops have different fundamental
+    // frequencies, so DroneAudio tunes each one to the same rotating shaft.
+    float rotorPitch() { return .76f+drive*(.46f+.24f*drive); }
 
     void update(float rpm, float velocity, double range, float response) {
         double delta=initialized ? range-lastDistance : 0;
@@ -42,13 +46,13 @@ final class FlightMix {
         if (transientWait>0) transientWait--;
         if (initialized && transientWait==0 && rpm>.04f && reference>.06f && Math.abs(rpm-reference)>.105f) {
             surge=rpm>reference ? 1 : -1;
-            transientWait=9;
+            transientWait=20;
             reference=rpm;
         }
         reference=initialized ? reference+.22f*(rpm-reference) : rpm;
         initialized=true;
         // Equal power across three overlapping motor bands.
-        float u=Math.clamp((Math.abs(drive-.53f)-.035f)/.31f,0,1);
+        float u=Math.clamp(Math.abs(drive-.53f)/.41f,0,1);
         float side=(float)Math.sin(Math.PI*.5*u*u*(3-2*u));
         low=drive<.53f ? side : 0;
         high=drive>.53f ? side : 0;
@@ -66,11 +70,11 @@ final class FlightMix {
         return (float)(edge(blocks,radius)/Math.pow(1+distance*distance,.36));
     }
 
-    static float fpvGain(double blocks,int radius) {
-        // The near-field propeller sound drops first. Keep a quieter, more
-        // gradual tail for the motor tone, continuous through ten blocks.
-        double d=blocks/5.0;
-        return gain(blocks,radius)*(.48f+.52f/(float)(1+d*d));
+    static float droneGain(double blocks,int radius) {
+        // Near prop wash and the longer carrying motor tone share a smooth
+        // envelope. Leave headroom beyond 1024 before the final fade.
+        double near=blocks/9, far=blocks/102;
+        return (float)(edge(blocks,radius)*(.23/(1+near*near)+.77/Math.pow(1+far*far,.40)));
     }
 
     static float blastGain(double blocks,int radius) {

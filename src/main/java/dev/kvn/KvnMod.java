@@ -48,12 +48,13 @@ public final class KvnMod {
                     racing ? new Thrust(name,radius) : null,maxRpm,radius);
         }
     }
-    public static final Motor KVN_MOTOR = new Motor("kvn",11600,768,true);
-    public static final Motor FPV_MOTOR = new Motor("fpv",17300,640,true);
-    public static final Motor HORNET_MOTOR = new Motor("hornet",9700,1024,false);
-    public static final Motor LANCET_MOTOR = new Motor("lancet",9400,1024,false);
-    public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,1024,false);
-    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,384,false);
+    public static final int DRONE_AUDIO_RANGE = 1536;
+    public static final Motor KVN_MOTOR = new Motor("kvn",11600,DRONE_AUDIO_RANGE,true);
+    public static final Motor FPV_MOTOR = new Motor("fpv",17300,DRONE_AUDIO_RANGE,true);
+    public static final Motor HORNET_MOTOR = new Motor("hornet",9700,DRONE_AUDIO_RANGE,false);
+    public static final Motor LANCET_MOTOR = new Motor("lancet",9400,DRONE_AUDIO_RANGE,false);
+    public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,DRONE_AUDIO_RANGE,false);
+    public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,DRONE_AUDIO_RANGE,false);
     public static final FlightSound LOCATOR = new FlightSound("locator",48);
     public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);
     public static final FlightSound KVN_BLAST = new FlightSound("kvn_blast",3072);
@@ -72,7 +73,7 @@ public final class KvnMod {
     public static final Supplier<SoundEvent> BLAST_SOIL = rangedSound("flight_blast_soil",48);
     public static final Supplier<SoundEvent> BLAST_STONE = rangedSound("flight_blast_stone",48);
     public static final Supplier<SoundEvent> BLAST_METAL = rangedSound("flight_blast_metal",48);
-    public static final Supplier<SoundEvent> BLAST_ECHO = rangedSound("flight_blast_echo",512);
+    public static final Supplier<SoundEvent> BLAST_ECHO = rangedSound("flight_blast_echo",3072);
     public static final FlightSound HORNET_BREAK = new FlightSound("hornet_break",52);
     public static final FlightSound HORNET_PASS = new FlightSound("hornet_pass",16);
     public static final FlightSound HORNET_PANEL = new FlightSound("hornet_panel",26);

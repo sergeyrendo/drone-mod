@@ -175,6 +175,16 @@ def motor_load():
             save(assets/(key+'.ogg'),x,'-c:a','libvorbis','-q:a','6')
 
 def surface(kind,i):
+    if kind=='echo':
+        # A common clock with the direct sound: keep the initial silence,
+        # then let the actual mountain reflections carry the late decay.
+        x=np.zeros(round((3.28+.13*i)*R))
+        first=cut(251401,.206+.036*i,3.98,[1.02,.955,.90][i],65,1890)
+        place(x,fade(first.copy(),.095,.24),.093+.023*i,1)
+        # Lower, more diffuse returns, without replaying the detonation.
+        late=cut(251401,.47+.077*i,3.54,.83+.043*i,54,910)
+        place(x,fade(late.copy(),.21,.34),.52+.048*i,.46)
+        return fade(unit(x)*.56,.004,.68)
     x=np.zeros(round((1.16+i*.11)*R))
     if kind=='soil':
         for j,t in enumerate([.095,.283+.068*i,.68+.09*i]):
@@ -186,25 +196,36 @@ def surface(kind,i):
             place(x,cut(569743,a,a+.145,1.23+.07*j,570,9600),t,[.56,.31,.19][j])
     if kind=='metal':
         place(x,cut(272065,.03,.81,.67+.08*i,287,7800),.102+.018*i,.52,3.8)
-    if kind=='echo':
-        # Diffuse return only, with no second attack.
-        place(x,fade(cut(251401,.32+i*.17,2.66,.91+.042*i,79,1270).copy(),.17,.22),.08,.48,2.65)
     return fade(unit(x)*.51,.004,.18)
+
+def comparison():
+    # Render the in-game open-air balance from the shipped first takes.
+    demo=[]
+    for name in ('vog','fpv','kvn','lancet','hornet','bulava'):
+        for far in ([False,True] if name=='kvn' else [False]):
+            key=name+'_blast'+('_far' if far else '')
+            x=read(assets/(key+'.ogg'))
+            echo=read(assets/'blast_echo.ogg')
+            scene=np.zeros(max(len(x),len(echo)))
+            place(scene,x,0,1)
+            place(scene,echo,0,(.52 if far else .43)*(.66 if name=='vog' else 1))
+            if not far and name in ('vog','fpv','kvn'):
+                place(scene,read(assets/'blast_soil.ogg'),0,.13 if name=='fpv' else .23)
+            demo.append(scene)
+    levels=[rms(band(y[:R//2],95,8000)) for y in demo]
+    target=min(.74*l/peak(y) for y,l in zip(demo,levels))
+    seq=np.concatenate([np.r_[y*target/l,np.zeros(R//3)] for y,l in zip(demo,levels)])
+    save(studio/'Comparison.wav',seq,'-c:a','pcm_s16le')
+    save(studio/'Comparison.mp3',seq,'-c:a','libmp3lame','-b:a','192k')
 
 def main():
     motor_load()
-    demo=[]
     for name,args in profiles.items():
         for i in range(3):
             key=name+'_blast'+('' if not i else str(i+1))
             near,far=(fpv_mix if name.startswith('fpv') or name=='kvn' else mix)(args,i)
-            x=export(key,near)
-            y=export(key+'_far',far)
-            if name in ('vog','fpv','kvn','lancet','hornet','bulava') and i==0:
-                scene=x.copy()
-                place(scene,surface('soil',i),0,.13 if name=='fpv' else .23)
-                demo.append(scene)
-                if name=='kvn': demo.append(y)
+            export(key,near)
+            export(key+'_far',far)
     for kind in ('soil','stone','metal','echo'):
         for i in range(3):
             export('blast_'+kind+('' if not i else str(i+1)),surface(kind,i))
@@ -222,11 +243,6 @@ def main():
         w=csv.writer(f)
         w.writerow(['file','seconds','peak dBFS','RMS dBFS','180-5200 Hz RMS dBFS'])
         w.writerows(stats)
-    # Match short-window perceived levels, including for the distant perspective.
-    levels=[rms(band(y[:R//2],95,8000)) for y in demo]
-    target=min(.74*l/peak(y) for y,l in zip(demo,levels))
-    seq=np.concatenate([np.r_[y*target/l,np.zeros(R//3)] for y,l in zip(demo,levels)])
-    save(studio/'Comparison.wav',seq,'-c:a','pcm_s16le')
-    save(studio/'Comparison.mp3',seq,'-c:a','libmp3lame','-b:a','192k')
+    comparison()
     print(len(stats),'decoded. Peak',max(row[2] for row in stats),'dBFS')
 if __name__=='__main__': main()

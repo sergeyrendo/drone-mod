@@ -17,11 +17,13 @@ vec2 eddy(vec3 p) {
 
 vec4 field(vec3 p) {
     vec3 q = clamp(p*Origin.w,vec3(0.0),Grid.xyz-1.001);
-    float columns = floor(float(textureSize(Sampler0,0).x)/Grid.x);
-    vec2 h = floor(q.y)+vec2(0.0,1.0);
-    vec2 row = floor(h/columns);
-    vec2 x = (h-columns*row)*Grid.x+q.x+0.5;
-    vec2 y = row*Grid.z+q.z+Grid.w+0.5;
+    // Match FireVolume.fill exactly, even at a row boundary. A rounded
+    // float quotient can repeat a burning slice in the empty sky above it.
+    int columns = textureSize(Sampler0,0).x/int(Grid.x);
+    ivec2 h = int(q.y)+ivec2(0,1);
+    ivec2 row = h/columns;
+    vec2 x = vec2(h-columns*row)*Grid.x+q.x+0.5;
+    vec2 y = vec2(row)*Grid.z+q.z+Grid.w+0.5;
     vec2 unit = 1.0/vec2(textureSize(Sampler0,0));
     return mix(textureLod(Sampler0,vec2(x.x,y.x)*unit,0.0),
                textureLod(Sampler0,vec2(x.y,y.y)*unit,0.0),fract(q.y));

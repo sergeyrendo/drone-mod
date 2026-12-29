@@ -91,25 +91,32 @@ public final class NativeClientTest {
         assert passes==3;
         var fpv=new FlightMix();
         for (int i=0;i<40;i++) fpv.updateFpv(0,0,3);
-        for (int i=0;i<30;i++) {
+        for (int i=0;i<50;i++) {
             float before=fpv.drive;
+            float pitch=fpv.rotorPitch();
             fpv.updateFpv(1,0,3);
-            assert fpv.drive>before && fpv.drive-before<.15f;
-            if (i==0) assert fpv.drive<.11f;
-            if (i==9) assert fpv.drive>.84f && fpv.drive<.96f;
+            assert fpv.drive>before && fpv.drive-before<.043f;
+            assert fpv.rotorPitch()>pitch && fpv.rotorPitch()/pitch<1.034f;
+            if (i==0) assert fpv.drive<.011f;
+            if (i==9) assert fpv.drive>.27f && fpv.drive<.32f;
+            if (i==27) assert fpv.drive>.91f && fpv.drive<.95f;
         }
-        for (int i=0;i<40;i++) {
+        for (int i=0;i<50;i++) {
             float before=fpv.drive;
             fpv.updateFpv(0,0,3);
-            assert fpv.drive<before && before-fpv.drive<.13f;
+            assert fpv.drive<before && before-fpv.drive<.049f;
         }
         assert fpv.drive<.001f;
-        for (int range:new int[]{640,768}) {
-            float gain=FlightMix.fpvGain(10,range);
-            assert gain>.50f && gain<.60f && FlightMix.fpvGain(500,range)>.03f;
-            assert FlightMix.fpvGain(9.99,range)-FlightMix.fpvGain(10.01,range)<.001f;
-            assert FlightMix.fpvGain(range,range)==0;
+        int limit=dev.kvn.KvnMod.DRONE_AUDIO_RANGE;
+        float prior=1;
+        for (int i=0;i<=limit*10;i++) {
+            float gain=FlightMix.droneGain(i*.1,limit);
+            assert gain>=0 && gain<=prior && prior-gain<.002f;
+            prior=gain;
         }
+        assert FlightMix.droneGain(10,limit)>.8f && FlightMix.droneGain(128,limit)>.5f;
+        assert FlightMix.droneGain(256,limit)>.33f && FlightMix.droneGain(512,limit)>.19f;
+        assert FlightMix.droneGain(1024,limit)>.11f && prior==0;
         assert DroneAudio.delay(1024)==60 && DroneAudio.delay(2048)==119;
         assert FlightMix.gain(500,768)>.09f && FlightMix.gain(850,1024)>.05f;
         assert FlightMix.blastGain(1024,3072)>.25f && FlightMix.blastGain(2048,3072)>.13f;

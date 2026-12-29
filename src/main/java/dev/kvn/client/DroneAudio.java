@@ -43,7 +43,8 @@ public final class DroneAudio {
     private static final RandomSource random=RandomSource.create();
     // Server world time is periodically corrected and may jump between client ticks.
     private static long clock;
-    private static final int HISTORY=64, MASK=HISTORY-1;
+    // 1536 blocks at 343 blocks/s need 90 ticks plus an interpolation sample.
+    private static final int HISTORY=128, MASK=HISTORY-1;
     private static final int TIMEOUT=FlightNoise.INTERVAL*3;
     private static final SoundSource CHANNEL=SoundSource.BLOCKS;
     private final FlightMix mix=new FlightMix();
@@ -128,7 +129,10 @@ public final class DroneAudio {
                 it.remove();
                 continue;
             }
-            var next=audio.remote.lerp(audio.goal,1.0/Math.max(1,FlightNoise.INTERVAL-age));
+            // clock increments before consuming a packet. The first sample
+            // therefore has age 1. Use all five ticks, without a parked tick
+            // at every packet boundary and a corresponding dip in airspeed.
+            var next=audio.remote.lerp(audio.goal,1.0/Math.max(1,FlightNoise.INTERVAL+1-age));
             float fade=Math.clamp((TIMEOUT-age)/(float)FlightNoise.INTERVAL,0,1);
             audio.mix(next,audio.remoteRpm,(float)next.distanceTo(audio.remote),fade,false);
             audio.remote=next;
@@ -137,7 +141,7 @@ public final class DroneAudio {
     }
 
     static float farMix(double range, int radius, float cover) {
-        float t=Math.clamp(((float)range-5)/(Math.min(radius,120)*.52f-5),0,1);
+        float t=Math.clamp(((float)range-5)/(Math.min(radius,260)*.52f-5),0,1);
         float blend=t*t*(3-2*t);
         return blend+(1-blend)*.95f*cover;
     }
@@ -250,9 +254,12 @@ public final class DroneAudio {
         // the crossover and only one clock schedules both perspectives.
         blast(mc,p,sound.near().get(),gain*(1-far),wave.pitch,take);
         blast(mc,p,sound.far().get(),gain*far,wave.pitch,take);
+        // Delay and diffusion are in the recording. Play one shared return
+        // per arrival, independent of the drone's lifetime and near/far mix.
+        float reflected=wall ? .62f : .43f+.09f*far;
+        if (sound==KvnMod.VOG_BLAST || sound==KvnMod.VOG17_BLAST) reflected*=.66f;
+        blast(mc,p,KvnMod.BLAST_ECHO.get(),gain*reflected,wave.pitch,take);
         if (sound==KvnMod.AIR_BLAST || sound==KvnMod.DROP_BLAST) return;
-        if (wall && distance<512)
-            blast(mc,p,KvnMod.BLAST_ECHO.get(),gain*.32f,wave.pitch,take);
         if (wall || distance>=48) return;
         var debris=switch (wave.material) {
             case WOOD,SOIL -> KvnMod.BLAST_SOIL;
@@ -373,12 +380,12 @@ public final class DroneAudio {
         }
         cover=Mth.lerp(observed?.21f:1f,cover,obstructed?1f:0f);
         float blend=farMix(range,motor.radius(),cover);
-        float distanceGain=bands!=null ? FlightMix.fpvGain(range,motor.radius()) : FlightMix.gain(range,motor.radius());
+        float distanceGain=FlightMix.droneGain(range,motor.radius());
         float gain=distanceGain*(1-.64f*cover)*signal;
         if (changed && (observed || justSpawned || target<.28f)) {
             var sample=running ? motor.start() : motor.stop();
             transition=replace(transition,(blend<.5f ? sample.near() : sample.far()).get(),
-                    (bands!=null ? .22f : running ? .48f : .42f)*gain,mix.rate*tuning);
+                    (bands!=null ? .075f : running ? .48f : .42f)*gain,mix.rate*tuning);
             if (running) started=ticks;
         }
         observed=true;
@@ -386,30 +393,33 @@ public final class DroneAudio {
             accent=replace(accent,motor.pass().get(),.26f*gain*mix.air,mix.rate);
         } else if (bands!=null && mix.surge!=0 && running && ticks-started>12 && blend<.75f) {
             accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),
-                    .22f*gain*(1-blend),mix.rate*tuning);
+                    .14f*gain*(1-blend),mix.rate*tuning);
         }
         // Obstruction and distance affect the wash before the motor tone.
         float air=.29f*mix.air;
         float rush=.83f+.31f*mix.air;
-        wind=layer(wind,motor.air().get(),air*gain*(1-.95f*blend),rush*mix.rate);
+        wind=layer(wind,motor.air().get(),air*gain*(1-blend),rush*mix.rate);
         if (!running && mix.drive<.026f) {
             stopMotor();
             return;
         }
         float fade=started==0 ? 1 : Mth.clamp((ticks-started+1)/10f,0,1);
         if (!running) fade*=Math.min(1,mix.drive*4);
-        float volume=(motor==KvnMod.MAVIC_MOTOR ? .42f : .62f)*(.28f+.72f*mix.drive)*fade*gain;
+        float volume=(motor==KvnMod.MAVIC_MOTOR ? .63f : .89f)*(.28f+.72f*mix.drive)*fade*gain;
         float pitch=motor==KvnMod.MAVIC_MOTOR ? .87f+.25f*mix.drive
-                : bands!=null ? .84f+.31f*mix.drive : .78f+.38f*mix.drive;
+                : bands!=null ? mix.rotorPitch() : .78f+.38f*mix.drive;
         float close=volume*Mth.sqrt(1-blend);
         float worldPitch=pitch*mix.rate*tuning;
         if (bands!=null) {
-            low=layer(low,bands.low().get(),close*mix.low,worldPitch*1.05f);
-            high=layer(high,bands.high().get(),close*mix.high,worldPitch*.96f);
+            // Match the recordings' principal tones at the crossovers
+            // (Swift 321/337/510 Hz, KVN 187/210/303 Hz).
+            boolean kvn=motor==KvnMod.KVN_MOTOR;
+            low=layer(low,bands.low().get(),close*mix.low,worldPitch*(kvn ? 210f/187 : 337f/321));
+            high=layer(high,bands.high().get(),close*mix.high,worldPitch*(kvn ? 210f/303 : 337f/510));
             close*=mix.mid;
         }
         near=layer(near,motor.flight().near().get(),close,worldPitch);
-        far=layer(far,motor.flight().far().get(),volume*Mth.sqrt(blend),worldPitch);
+        far=layer(far,motor.flight().far().get(),volume*1.16f*Mth.sqrt(blend),worldPitch);
     }
 
     private Voice replace(Voice old,SoundEvent sound,float gain,float pitch) {
@@ -423,6 +433,10 @@ public final class DroneAudio {
 
     private Voice layer(Voice voice,SoundEvent sound,float volume,float pitch) {
         if (volume<.0008f) {
+            if (voice!=null && voice.getVolume()>.001f) {
+                voice.set(0,pitch);
+                return voice;
+            }
             if (voice!=null) voice.finish();
             return null;
         }
@@ -482,6 +496,7 @@ public final class DroneAudio {
 
     private final class Voice extends AbstractTickableSoundInstance {
         private float targetGain,targetPitch;
+        private boolean primed;
         Voice(SoundEvent sound,boolean repeat) {
             super(sound,CHANNEL,SoundInstance.createUnseededRandom());
             looping=repeat;
@@ -490,7 +505,11 @@ public final class DroneAudio {
             position();
         }
         void set(float gain,float rate) {
-            if (targetGain==0) { volume=gain; pitch=rate; }
+            if (!primed) {
+                volume=looping ? gain*.25f : gain;
+                pitch=rate;
+                primed=true;
+            }
             targetGain=gain;
             targetPitch=rate;
         }
@@ -504,8 +523,8 @@ public final class DroneAudio {
         }
         @Override public void tick() {
             position();
-            volume=Mth.lerp(.58f,volume,targetGain);
-            pitch=Mth.lerp(.72f,pitch,targetPitch);
+            volume=Mth.lerp(looping ? .32f : .58f,volume,targetGain);
+            pitch=Mth.lerp(looping ? .44f : .72f,pitch,targetPitch);
         }
     }
 }

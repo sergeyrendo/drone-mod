@@ -25,6 +25,7 @@ import java.util.HashSet;
 public final class PantsirClientCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.pantsir.benchmark");
     private static final boolean VOXY=Boolean.getBoolean("kvn.voxy.benchmark");
+    private static final boolean ROOF=Boolean.getBoolean("kvn.roof.check");
     private static Drone remoteDrone;
     private static SkyRanger remoteSky;
     private static int flightFrames;
@@ -98,7 +99,7 @@ public final class PantsirClientCheck {
             for (var layer:java.util.List.of(KvnMod.BLAST_SOIL,KvnMod.BLAST_STONE,KvnMod.BLAST_METAL,KvnMod.BLAST_ECHO)) {
                 String name="kvn:flight/"+layer.get().getLocation().getPath().substring("flight_".length());
                 decode(mc,layer.get(),new HashSet<>(java.util.List.of(name,name+"2",name+"3")),
-                        layer==KvnMod.BLAST_ECHO ? 512 : 48);
+                        layer==KvnMod.BLAST_ECHO ? 3072 : 48);
             }
             checkFlight(mc,KvnMod.HORNET_BREAK,"hornet_break",1);
             checkFlight(mc,KvnMod.HORNET_PASS,"hornet_pass",1);
@@ -122,7 +123,7 @@ public final class PantsirClientCheck {
                     mc.player.xRotO=mc.player.getXRot();
                 }
             }
-            int fov=tick>=365 && tick<451 || tick>=548 ? 52 : tick>=212 ? 68 : 30;
+            int fov=ROOF ? 70 : tick>=365 && tick<451 || tick>=548 ? 52 : tick>=212 ? 68 : 30;
             if (mc.options.fov().get()!=fov) mc.options.fov().set(fov);
             boolean third=tick>=212 && tick<312 || tick>=487 && tick<548;
             if (third && mc.options.getCameraType()!=net.minecraft.client.CameraType.THIRD_PERSON_BACK)
@@ -193,6 +194,8 @@ public final class PantsirClientCheck {
             mc.player.setXRot(tick==289 ? 72 : tick<342 ? 41 : 34);
         }
         if (capture!=null) {
+            if (ROOF && ("roof-145.png".equals(capture) || "roof-166.png".equals(capture)))
+                checkRoof(mc,capture);
             var held=mc.player.getMainHandItem();
             if (("held-pantsir.png".equals(capture) && !held.is(KvnMod.PANTSIR.get())) ||
                     ("held-skyranger.png".equals(capture) && !held.is(KvnMod.SKYRANGER.get())))
@@ -215,6 +218,10 @@ public final class PantsirClientCheck {
                 || !server.getWorldPath(LevelResource.ROOT).normalize().getFileName().toString().equals("FlightBench")) return;
         var level=server.overworld();
         var player=server.getPlayerList().getPlayers().getFirst();
+        if (ROOF) {
+            roof(level,player);
+            return;
+        }
         if (tick==0) {
             player.stopRiding();
             for (var e:level.getAllEntities()) if (e instanceof Pantsir || e instanceof PantsirMissile) e.discard();
@@ -623,6 +630,73 @@ public final class PantsirClientCheck {
             case 365 -> {
                 player.stopRiding();
                 truck.discard();
+                done=true;
+            }
+        }
+    }
+
+    private static void checkRoof(Minecraft mc,String frame) {
+        // In the wide shot the top sixth is sky and smoke. Small embers
+        // are fine. The old shader put a whole extra sheet of fire here.
+        boolean collapsed=frame.equals("roof-166.png");
+        int hot=0,sky=0;
+        try (var shot=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            for (int y=0;y<shot.getHeight();y++) for (int x=0;x<shot.getWidth();x++) {
+                int c=shot.getPixelRGBA(x,y);
+                int r=c&255,g=(c>>8)&255,b=(c>>16)&255;
+                if (r>178 && r>g+26 && g>b+22) {
+                    hot++;
+                    if (y<shot.getHeight()/6) sky++;
+                }
+            }
+            int area=shot.getWidth()*shot.getHeight();
+            System.out.println("ROOF_CHECK "+frame+" hot="+hot+" sky="+sky);
+            if (collapsed ? hot>area/500 : hot<area/50 || sky>area/2000)
+                throw new AssertionError("Unexpected flame at "+frame+" hot="+hot+" sky="+sky);
+        }
+    }
+
+    // Exercise the underside of burning eaves against open sky, with
+    // adjacent fire sources on several levels and a partially collapsed roof.
+    private static void roof(net.minecraft.server.level.ServerLevel level,net.minecraft.server.level.ServerPlayer player) {
+        var base=new BlockPos(672,90,262);
+        var fire=ru.player.firesystem.fire.WorldFire.get(level);
+        switch (++tick) {
+            case 1 -> {
+                player.stopRiding();
+                level.setDayTime(2800);
+                level.setWeatherParameters(2000,0,false,false);
+                fire.clearNear(base,18);
+                for (int x=-7;x<=12;x++) for (int z=-10;z<=10;z++) {
+                    level.setBlock(base.offset(x,-1,z),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+                    for (int y=0;y<=12;y++) {
+                        var state=Blocks.AIR.defaultBlockState();
+                        if (x>=-5 && x<=0 && (x==0 || Math.abs(z)==4) && Math.abs(z)<=4 && y<4)
+                            state=Blocks.OAK_PLANKS.defaultBlockState();
+                        if (x>=-6 && x<=1 && Math.abs(z)<=5 && y==4+(5-Math.abs(z))/2)
+                            state=Blocks.OAK_PLANKS.defaultBlockState();
+                        level.setBlock(base.offset(x,y,z),state,2);
+                    }
+                }
+                player.setNoGravity(true);
+                player.teleportTo(level,base.getX()+7.5,91,base.getZ()+9.5,144,-15);
+            }
+            case 30 -> {
+                for (int x=-4;x<=1;x++) for (int z=0;z<=5;z++)
+                    fire.igniteBlock(level,base.offset(x,4+(5-z)/2,z),1);
+            }
+            case 70,85,107,126,145,166,182 -> capture="roof-"+tick+".png";
+            case 74 -> player.teleportTo(level,base.getX()+2.9,91,base.getZ()+6.6,145,-48);
+            case 96 -> player.teleportTo(level,base.getX()+1.6,91,base.getZ()+6.3,165,-60);
+            case 112 -> player.teleportTo(level,base.getX()+7.5,94,base.getZ()+8.5,128,-6);
+            case 132 -> player.teleportTo(level,base.getX()+5.5,96,base.getZ()+10.5,143,12);
+            case 150 -> {
+                for (int x=-5;x<=1;x++) for (int z=-1;z<=5;z++)
+                    for (int y=4;y<=6;y++) level.setBlock(base.offset(x,y,z),Blocks.AIR.defaultBlockState(),3);
+                player.teleportTo(level,base.getX()+2.9,91,base.getZ()+6.6,145,-48);
+            }
+            case 188 -> {
+                fire.clearNear(base,18);
                 done=true;
             }
         }
