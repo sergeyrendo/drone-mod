@@ -1,12 +1,9 @@
 package dev.kvn;
 
 import com.google.gson.Gson;
-import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.ArrayVoxelShape;
-import net.minecraft.world.phys.shapes.BitSetDiscreteVoxelShape;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Quaternionf;
 
@@ -443,46 +440,6 @@ public final class SkyArmor {
             return hit == null ? Optional.empty() : Optional.of(hit.point.add(offset));
         }
 
-        public VoxelShape shape() { return new Collision(this); }
-    }
-
-    // Preserve vanilla's axis ordering, step handling and sliding while testing
-    // each attempted player movement against the actual oriented surfaces.
-    private static final class Collision extends ArrayVoxelShape {
-        private final Target target;
-
-        Collision(Target target) {
-            this(target,stepLevels(target));
-        }
-
-        // Entity.collectCandidateStepUpHeights only tries the shape's Y coordinates.
-        // Give it one model pixel per trial so a player can follow a sloped plate,
-        // vent or rim. The sweep below still checks the actual geometry at each trial.
-        private static double[] stepLevels(Target target) {
-            int count=Mth.ceil(target.getYsize()*16);
-            double[] levels=new double[count+1];
-            for (int i=0;i<count;i++) levels[i]=target.minY+i/16.0;
-            levels[count]=target.maxY;
-            return levels;
-        }
-
-        private Collision(Target target,double[] levels) {
-            super(BitSetDiscreteVoxelShape.withFilledBounds(1,levels.length-1,1,0,0,0,1,levels.length-1,1),
-                    new double[]{target.minX,target.maxX}, levels, new double[]{target.minZ,target.maxZ});
-            this.target = target;
-        }
-
-        @Override public double collide(Direction.Axis axis, AABB mover, double delta) {
-            Vec3 travel = Vec3.ZERO.with(axis,delta);
-            AABB path = mover.move(target.offset.reverse()).expandTowards(travel).inflate(1e-6);
-            Vec3 reverse = travel.reverse();
-            double fraction = 1;
-            for (var box : target.armor.boxes) {
-                if (!box.bounds.intersects(path)) continue;
-                fraction = Math.min(fraction,box.contact(mover,target.offset,reverse));
-                if (fraction == 0) break;
-            }
-            return delta*fraction;
-        }
+        public VoxelShape shape() { return new ModelBounds.Collision(this,armor.boxes,offset); }
     }
 }

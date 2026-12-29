@@ -183,6 +183,7 @@ final class HornetHud {
     }
 
     static void pointer(GuiGraphics gui,boolean hover) {
+        if (Math.abs(mouseX*CX)<2 && Math.abs(mouseY*CY)<2) return;
         gui.pose().pushPose();
         gui.pose().translate(CX*(1+mouseX)-3,CY*(1+mouseY)-3,0);
         (hover ? HOVER : CURSOR).draw(gui,false,g -> {

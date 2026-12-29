@@ -151,20 +151,6 @@ public final class Swift extends Drone {
         GrenadeBurst.detonate(server, this, attacker, point, pod.kind);
     }
 
-    boolean fits() {
-        var hull = new Airframe(this, 1);
-        if (!level().getWorldBorder().isWithinBounds(hull.bounds())
-                || hull.bounds().maxY > level().getMaxBuildHeight()) return false;
-        for (var shape : level().getBlockCollisions(this, hull.bounds().deflate(1e-6))) {
-            for (var block : shape.toAabbs()) {
-                // The motor feet can touch a brick even when the pod extends below it.
-                var interior = block.deflate(1e-6);
-                for (var box : hull.boxes()) if (box.intersects(interior)) return false;
-            }
-        }
-        return true;
-    }
-
     private ItemStack storedBattery() {
         ItemStack stack = battery().copy();
         if (!stack.isEmpty() && flight.battery < 1) StackData.update(stack, tag -> tag.putDouble("Charge", flight.battery));

@@ -130,6 +130,14 @@ public final class Airframe {
     public List<OrientedBox> boxes() { return boxes; }
     public AABB bounds() { return bounds; }
 
+    static void mounted(List<OrientedBox> result,WingVariant wing,Vec3 pivot,Quaternionf q) {
+        double[] data=new double[STRIDE*MAX_PARTS];
+        int n=NativeCore.airframe(wing.model(),-1,0,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
+        Vec3 base=pivot.subtract(0,wing.pivot(),0);
+        for (int i=0;i<n*STRIDE;i+=STRIDE)
+            result.add(new OrientedBox(PARTS[(int)data[i]],(int)data[i+1],base,data,i+2));
+    }
+
     public static Hit pick(Player player, float partial) {
         Vec3 start = player.getEyePosition(partial);
         Vec3 end = player.pick(player.blockInteractionRange(), partial, false).getLocation();
@@ -185,16 +193,32 @@ public final class Airframe {
     }
 
     boolean hitsEntity(Drone drone, Vec3 travel) {
-        if (travel.lengthSqr() < 1e-12) return false;
-        for (var other : drone.level().getEntities(drone,bounds.expandTowards(travel),
+        return contactFraction(drone,travel,false)<1;
+    }
+
+    double contactFraction(Drone drone, Vec3 travel,boolean solidOnly) {
+        if (travel.lengthSqr() < 1e-12) return 1;
+        double first=1;
+        for (var other : drone.level().getEntities(drone,bounds.expandTowards(travel).inflate(1e-6),
                 e -> e.isAlive() && !e.isSpectator() && e.isPickable()
+                        && (!solidOnly || e.canBeCollidedWith() || e instanceof net.minecraft.world.entity.LivingEntity)
                         && !(drone instanceof Hornet hornet && hornet.leaving(e)))) {
+            var target=other.getBoundingBox();
+            var parts=target instanceof ModelBounds model ? model.boxes :
+                    other instanceof SkyRanger sky ? sky.armor().boxes() : null;
+            // The native sweep permits separation per part. Comparing whole-model
+            // centres here would miss a wing moving into a leg behind that centre.
             for (var box : boxes) {
                 if (box.part == SOCKET) continue;
-                if (other instanceof SkyRanger sky ? sky.armor().hits(box,travel)
-                        : box.contact(other.getBoundingBox(),Vec3.ZERO,travel) < 1) return true;
+                if (parts==null) first=Math.min(first,box.contact(target,Vec3.ZERO,travel));
+                else {
+                    var swept=box.bounds.expandTowards(travel).inflate(1e-6);
+                    for (var part:parts) if (part.part!=SOCKET && swept.intersects(part.bounds))
+                        first=Math.min(first,part.contact(box,travel.reverse()));
+                }
+                if (first==0) return 0;
             }
         }
-        return false;
+        return first;
     }
 }

@@ -324,6 +324,19 @@ public class Drone extends Entity {
         return new Airframe.Target(this, super.makeBoundingBox());
     }
 
+    @Override public boolean canBeCollidedWith() { return isAlive(); }
+
+    private void refreshHull() {
+        if (!isRemoved()) setBoundingBox(new ModelBounds(new Airframe(this,1).boxes()));
+    }
+
+    boolean fits() {
+        var hull=new ModelBounds(new Airframe(this,1).boxes());
+        if (!hull.fits(this)) return false;
+        setBoundingBox(hull);
+        return true;
+    }
+
     @Override
     public boolean hurt(DamageSource source, float amount) {
         if (!(level() instanceof ServerLevel server) || isRemoved() || isInvulnerableTo(source)
@@ -500,6 +513,7 @@ public class Drone extends Entity {
         super.tick();
         if (level().isClientSide) {
             updateClient();
+            refreshHull();
             return;
         }
         BlockPos anchor = cableAnchor().orElse(null);
@@ -525,11 +539,12 @@ public class Drone extends Entity {
         if (this instanceof Hornet h && h.flightTicks() < 0 && !netted()) {
             if (pilot == null && h.awaitingStart()) h.disconnect();
             if (!isRemoved()) h.idleOnRail();
+            refreshHull();
             return;
         }
         boolean entityHits = this instanceof Hornet || !(this instanceof Mavic)
                 && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED;
-        var hull = flight.contacts.capture(this, velocity, position(), entityHits);
+        var hull = flight.contacts.capture(this, velocity, position(), true);
         tickGeometry = flight.contacts.geometry();
         Vec3 next;
         try {
@@ -540,11 +555,24 @@ public class Drone extends Entity {
         var state = flight.out;
         Vec3 position = NativeFlight.vector(state, 31);
         Vec3 travel = position.subtract(position());
+        if (!entityHits && hull!=null && travel.lengthSqr()>1e-8) {
+            double limit=hull.contactFraction(this,travel,true);
+            if (limit<1) {
+                travel=travel.scale(Math.max(0,limit-1e-5));
+                position=position().add(travel);
+                next=Vec3.ZERO;
+                state[0]=state[1]=state[2]=0;
+                state[31]=position.x;
+                state[32]=position.y;
+                state[33]=position.z;
+            }
+        }
         horizontalCollision = state[42] != 0;
         verticalCollision = state[43] != 0;
         setOnGround(state[44] != 0);
         setPos(position);
         setDeltaMovement(next);
+        refreshHull();
         payOut(travel);
         if (cableAnchor().isPresent()) {
             if (serverFiber==null) serverFiber=new dev.kvn.client.FiberLine(fiberOutlet());

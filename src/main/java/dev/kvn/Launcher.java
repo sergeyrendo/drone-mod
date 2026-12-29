@@ -59,9 +59,7 @@ public final class Launcher extends Entity {
             frame.owner = player.getUUID();
             frame.setYRot(player.getDirection().toYRot());
             frame.setPos(pos.getX() + 0.5, context.getClickLocation().y, pos.getZ() + 0.5);
-            AABB area = frame.getBoundingBox();
-            if (area.maxY >= level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(area)
-                    || !level.noCollision(area) || !level.getEntitiesOfClass(Launcher.class, area).isEmpty()) {
+            if (!((ModelBounds)frame.getBoundingBox()).fits(frame)) {
                 player.displayClientMessage(Component.translatable("kvn.hornet.space"), true);
                 return InteractionResult.FAIL;
             }
@@ -72,10 +70,30 @@ public final class Launcher extends Entity {
         }
     }
 
+    private double carriage;
+    private WingVariant cargo;
+
+    @Override public boolean canBeCollidedWith() { return isAlive(); }
+
     @Override protected AABB makeBoundingBox() {
-        boolean eastWest = getDirection().getAxis() == Direction.Axis.X;
-        double x = eastWest ? 2.64 : 0.68, z = eastWest ? 0.68 : 2.64;
-        return new AABB(getX()-x,getY(),getZ()-z,getX()+x,getY()+2.3,getZ()+z);
+        return EquipmentBounds.launcher(this,carriage,cargo);
+    }
+
+    @Override public void tick() {
+        super.tick();
+        double next=slide(1);
+        if (next!=carriage) {
+            carriage=next;
+            setBoundingBox(makeBoundingBox());
+        }
+    }
+
+    @Override public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (AIRCRAFT.equals(key)) {
+            cargo=WingVariant.aircraft(aircraft());
+            setBoundingBox(makeBoundingBox());
+        }
     }
 
     @Override public void setYRot(float yaw) {
@@ -169,12 +187,13 @@ public final class Launcher extends Entity {
         Hornet craft = variant.aircraftType().create(level());
         if (craft == null) return;
         craft.mount(player, this);
-        var bounds = new Airframe(craft, 1).bounds();
-        if (!level().noCollision(bounds) || !level().getWorldBorder().isWithinBounds(bounds)
-                || bounds.maxY >= level().getMaxBuildHeight() || !level().getEntitiesOfClass(Drone.class, bounds).isEmpty()) {
+        var bounds = new ModelBounds(new Airframe(craft, 1).boxes());
+        // The waiting aircraft is already part of this frame's collision model.
+        if (!bounds.fits(this)) {
             player.displayClientMessage(Component.translatable("kvn.hornet.space"), true);
             return;
         }
+        craft.setBoundingBox(bounds);
         if (!level().addFreshEntity(craft)) return;
         entityData.set(AIRCRAFT, ItemStack.EMPTY);
         entityData.set(RIDER, craft.getId());

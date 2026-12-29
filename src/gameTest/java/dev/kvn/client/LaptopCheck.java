@@ -29,6 +29,11 @@ public final class LaptopCheck {
         System.out.println("LAPTOP pointer "+wing.variant()+" "+DroneInput.cursorX());
     }
 
+    public static void down(Minecraft mc,float degrees) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        DroneInput.wingControls(wing).move(0,degrees,1);
+    }
+
     public static void ground(Minecraft mc,float pitch) {
         var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
         moveTo(mc,wing.lens(1).add(Vec3.directionFromRotation(pitch,-4).scale(100)));

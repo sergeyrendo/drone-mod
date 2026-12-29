@@ -39,6 +39,7 @@ def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench
 def voxyFpv = project.hasProperty('flightBench') && (project.hasProperty('fpvCheck') || project.hasProperty('fiberCheck') || project.hasProperty('wingCheck')) && project.hasProperty('voxyBench')
 def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
 def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
+        voxyFpv && project.hasProperty('seamCheck') ? 'build/voxySeamClient' :
         voxyFpv && project.hasProperty('farCheck') ? 'build/voxyTerrainClient' :
         voxyFpv && project.hasProperty('wingCheck') ? 'build/voxyWingClient' :
         voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
@@ -81,6 +82,7 @@ neoForge {
                     systemProperty 'kvn.flight.farCheck', project.hasProperty('farCheck').toString()
                     systemProperty 'kvn.flight.terrainCheck', project.hasProperty('terrainCheck').toString()
                     systemProperty 'kvn.flight.stairCheck', project.hasProperty('stairCheck').toString()
+                    systemProperty 'kvn.flight.seamCheck', project.hasProperty('seamCheck').toString()
                     systemProperty 'kvn.flight.railCheck', project.hasProperty('railCheck').toString()
                     systemProperty 'kvn.flight.stopCheck', project.hasProperty('flightStopCheck').toString()
                 }
@@ -151,6 +153,16 @@ simulationDistance:5
 pauseOnLostFocus:false
 soundCategory_master:0.0
 '''
+            if (project.hasProperty('seamWide') && project.hasProperty('seamCheck')) {
+                def options = new File(dir,'options.txt')
+                options.text = options.text.replace('renderDistance:6','renderDistance:32')
+                def config = new File(dir,'config/voxy-config.json')
+                if (voxyFpv && config.exists()) {
+                    def settings = new groovy.json.JsonSlurper().parse(config)
+                    settings.section_render_distance = 64
+                    config.text = groovy.json.JsonOutput.toJson(settings)
+                }
+            }
             if (soundBench) {
                 new File(dir,'options.txt').text = """version:3955
 onboardAccessibility:false

@@ -81,6 +81,17 @@ public final class Display {
     }
     private static int rendererWidth, rendererHeight;
     private static volatile Thread captureThread;
+    private static float videoNear;
+
+    public static float videoNear(float normal) {
+        return capturing() ? videoNear : normal;
+    }
+
+    public static net.minecraft.world.phys.Vec3 streamingEye() {
+        var mc = Minecraft.getInstance();
+        return !capturing() && mc.level!=null && fireLevel.get()==mc.level && CAMERA.isInitialized()
+                && mc.level.getGameTime()-lastCapture<=1 ? CAMERA.getPosition() : null;
+    }
 
     public static boolean capturing() {
         return Thread.currentThread() == captureThread;
@@ -581,10 +592,11 @@ public final class Display {
                 : CAMERA.follow(drone, partial, perspective == 2);
         Matrix4f view = new Matrix4f().rotation(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
         if (perspective == 0 && drone instanceof Hornet) HornetHud.setFov(fov);
+        videoNear = optics || perspective != 0 ? 0.04f : drone instanceof Swift ? 0.069f : 0.45f * Drone.SCALE;
         Matrix4f projection = new Matrix4f().perspective(fov,
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
-                optics || perspective != 0 ? 0.04f : drone instanceof Swift ? 0.069f : 0.45f * Drone.SCALE,
+                videoNear,
                 Math.max(VoxyView.active() ? VoxyView.FAR : 128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         mc.getProfiler().push("kvn_camera");

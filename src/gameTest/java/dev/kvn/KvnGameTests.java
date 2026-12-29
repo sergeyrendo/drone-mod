@@ -1019,6 +1019,57 @@ public class KvnGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void modelContacts(GameTestHelper test) {
+        var frame=test.spawn(KvnMod.LAUNCHER_ENTITY.get(),7,2,7);
+        frame.setYRot(0);
+        var p=frame.position();
+        var bounds=frame.getBoundingBox();
+        var line=p.add(-1,1.55,0);
+        test.assertTrue(bounds.clip(line,line.add(2,0,0)).isPresent(),"rail ray");
+        test.assertTrue(bounds.clip(line.add(0,-1,0),line.add(2,-1,0)).isEmpty(),"air under rail");
+        var shape=net.minecraft.world.phys.shapes.Shapes.create(bounds);
+        var probe=new AABB(line,line).inflate(.08);
+        double distance=shape.collide(Direction.Axis.X,probe,2);
+        test.assertTrue(distance>.65 && distance<.9,"rail collision "+distance);
+        test.assertTrue(shape.collide(Direction.Axis.X,probe.move(0,-1,0),2)==2,"collision under rail");
+        var drone=KvnMod.MAVIC_ENTITY.get().create(test.getLevel());
+        drone.setPos(p.add(-1.6,1.43,0));
+        var travel=new Vec3(2.5,0,0);
+        var impact=new Airframe(drone,1).contactFraction(drone,travel,true);
+        test.assertTrue(impact>0 && impact<1,"slow contact with rail "+impact);
+        drone.setPos(p.add(-1.6,.35,0));
+        test.assertTrue(new Airframe(drone,1).contactFraction(drone,travel,true)==1,"fly under rail");
+        drone.setPos(p.add(0,.35,0));
+        test.assertTrue(drone.fits(),"place under rail");
+        drone.setPos(p.add(0,1.43,0));
+        test.assertTrue(!drone.fits(),"placement through rail");
+        frame.setYRot(90);
+        test.assertTrue(frame.getBoundingBox().getXsize()>4.8 && frame.getBoundingBox().getZsize()<1.5,"rotated frame");
+        for (var type:java.util.List.of(KvnMod.DESK_LAPTOP.get(),KvnMod.DESK_MONITOR.get())) {
+            var display=type.create(test.getLevel());
+            display.setPos(p);
+            var b=display.getBoundingBox();
+            test.assertTrue(display.canBeCollidedWith() && b.clip(p.add(0,.31,-1),p.add(0,.31,1)).isPresent(),"screen ray");
+            test.assertTrue(!b.contains(p.add(.25,.27,.11)),"air in front of display");
+        }
+        for (var type:java.util.List.of(KvnMod.FLYING_DRONE.get(),KvnMod.SWIFT_ENTITY.get(),
+                KvnMod.MAVIC_ENTITY.get(),WingVariant.LANCET.aircraftType(),WingVariant.BULAVA.aircraftType(),
+                WingVariant.HORNET.aircraftType())) {
+            var craft=type.create(test.getLevel());
+            craft.setPos(p);
+            var parts=new Airframe(craft,1).boxes();
+            var model=new ModelBounds(parts);
+            for (var part:parts) {
+                if (part.part==OrientedBox.Part.SOCKET) continue;
+                var a=part.center.add(0,1,0);
+                test.assertTrue(model.contains(part.center) && model.clip(a,a.add(0,-2,0)).isPresent(),"missed "+part.part);
+                test.assertTrue(model.move(3,0,0).contains(part.center.add(3,0,0)),"moved part");
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void fiberCut(GameTestHelper test) {
         var level=test.getLevel();
         var player=new FakePlayer(level,new GameProfile(UUID.randomUUID(),"wire-cut"));

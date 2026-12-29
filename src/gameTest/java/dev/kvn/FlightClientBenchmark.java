@@ -335,6 +335,7 @@ public final class FlightClientBenchmark {
             case 115,134 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
             case 140,200 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
             case 148 -> dev.kvn.client.LaptopCheck.ground(mc,0);
+            case 149 -> dev.kvn.client.LaptopCheck.down(mc,19);
             case 160 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 10, false, false, false, 0, 0));
             case 183 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
             case 204 -> mc.player.setYRot(mc.player.getYRot()-148);
@@ -348,6 +349,10 @@ public final class FlightClientBenchmark {
     private static void wingCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
         if (ticks==9 && !laptopReady) return;
+        if (Boolean.getBoolean("kvn.flight.seamCheck")) {
+            seamCheck(pilot);
+            return;
+        }
         if (STAIRS) {
             stairCheck(pilot);
             return;
@@ -516,6 +521,55 @@ public final class FlightClientBenchmark {
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
         ticks++;
+    }
+
+    // Prime a strip of ordinary superflat terrain, then fly across its chunk boundaries.
+    private static void seamCheck(net.minecraft.server.level.ServerPlayer pilot) {
+        var level=pilot.serverLevel();
+        ++ticks;
+        if (ticks==1) {
+            level.setDayTime(6000);
+            pilot.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            pilot.getAbilities().flying=true;
+            pilot.onUpdateAbilities();
+        }
+        if (ticks<=401 && ticks%50==1)
+            pilot.teleportTo(level,32.5,-15,1000-(ticks-1)/50*120,0,8);
+        switch (ticks) {
+            case 445 -> {
+                capture="plain.png";
+                var pad=new net.minecraft.world.phys.AABB(28,-17,49,37,-11,59);
+                for (var old:level.getEntitiesOfClass(Launcher.class,pad)) old.discard();
+                for (var old:level.getEntitiesOfClass(Hornet.class,pad)) old.discard();
+                rail = KvnMod.LAUNCHER_ENTITY.get().create(level);
+                for (int x=30;x<35;x++) for (int z=50;z<59;z++)
+                    level.setBlock(new BlockPos(x,-17,z),Blocks.STONE.defaultBlockState(),2);
+                rail.setPos(32.5,-16,54.);
+                level.addFreshEntity(rail);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(WingVariant.LANCET.aircraftItem()));
+                rail.interact(pilot,InteractionHand.MAIN_HAND);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+            }
+            case 465 -> {
+                var laptop = new ItemStack(KvnMod.LAPTOP.get());
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
+                rail.launch(pilot,laptop);
+                fpv=FlightControl.find(level,laptop);
+                if (fpv==null) throw new AssertionError("Failed to start seam flight");
+                new FlightControl.StartWing(fpv.getId()).handle(pilot);
+            }
+            case 480 -> wingInput=140;
+            case 490 -> wingInput=149;
+            case 615 -> wingInput=160;
+            case 825 -> pilot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+            case 849 -> capture="plain-after.png";
+            case 860 -> stopping=true;
+        }
+        if (ticks>=510 && ticks<825 && ticks%25==10) {
+            if (fpv.isRemoved()) throw new AssertionError("Flight ended early");
+            System.out.println("SEAM "+ticks+" "+fpv.position());
+            capture="seam-"+ticks+".png";
+        }
     }
 
     private static void stairCheck(net.minecraft.server.level.ServerPlayer pilot) {

@@ -63,20 +63,13 @@ public final class Handheld {
             }
             var type = this == KvnMod.DRONE_ITEM.get() ? KvnMod.FLYING_DRONE.get()
                     : this == KvnMod.SWIFT.get() ? KvnMod.SWIFT_ENTITY.get() : KvnMod.MAVIC_ENTITY.get();
-            var box = type.getDimensions().makeBoundingBox(base);
-            if (box.minY < level.getMinBuildHeight() || box.maxY > level.getMaxBuildHeight()
-                    || !level.getWorldBorder().isWithinBounds(box) || !level.noCollision(box)
-                    || !level.getEntitiesOfClass(Drone.class, box).isEmpty()) return InteractionResult.FAIL;
             if (!level.isClientSide) {
                 Drone drone = type.create(level);
                 if (drone == null) return InteractionResult.FAIL;
                 drone.place(player, base, onStand ? DroneStand.yaw(stand, player.getYRot()) : player.getYRot());
                 if (!(drone instanceof Swift)) drone.loadCharge(context.getItemInHand());
-                if (drone instanceof Swift swift && !swift.fits()) return InteractionResult.FAIL;
-                if (drone instanceof Mavic mavic) {
-                    mavic.loadItem(context.getItemInHand());
-                    if (!level.noCollision(mavic.getBoundingBox())) return InteractionResult.FAIL;
-                }
+                if (drone instanceof Mavic mavic) mavic.loadItem(context.getItemInHand());
+                if (!drone.fits()) return InteractionResult.FAIL;
                 if (addStand && !level.setBlockAndUpdate(pos, stand)) return InteractionResult.FAIL;
                 if (!level.addFreshEntity(drone)) {
                     if (addStand && level.getBlockState(pos) == stand) level.removeBlock(pos, false);

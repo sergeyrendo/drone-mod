@@ -7,6 +7,8 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -28,7 +30,8 @@ import java.util.LinkedHashMap;
 /** Import real section snapshots into the optional Voxy cache, never into the live client level. */
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class VoxyTerrain {
-    private static final LinkedHashMap<ChunkPos,Long> pending = new LinkedHashMap<>();
+    private record Pending(long readyAt,int retries) {}
+    private static final LinkedHashMap<ChunkPos,Pending> pending = new LinkedHashMap<>();
     private static Method worldId, ingest, ingestChunk;
     private static boolean unavailable;
 
@@ -86,8 +89,9 @@ public final class VoxyTerrain {
     @SubscribeEvent public static void loaded(ChunkEvent.Load event) {
         if (!(event.getLevel() instanceof ClientLevel level) || unavailable || !ModList.get().isLoaded("voxy")) return;
         var pos = event.getChunk().getPos();
-        pending.putIfAbsent(pos,level.getGameTime()+3);
-        if (pending.size()>768) pending.pollFirstEntry();
+        pending.remove(pos);
+        pending.put(pos,new Pending(level.getGameTime()+3,0));
+        if (pending.size()>6144) pending.pollFirstEntry();
     }
 
     @SubscribeEvent public static void unload(LevelEvent.Unload event) {
@@ -101,12 +105,21 @@ public final class VoxyTerrain {
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var level = Minecraft.getInstance().level;
         if (pending.isEmpty() || level == null || !ready()) return;
-        int budget=4;
-        while (budget>0 && !pending.isEmpty()) {
-            if (pending.firstEntry().getValue()>level.getGameTime()) break;
+        int budget=pending.size()>96 ? 9 : 5;
+        int scans=budget*3;
+        while (budget>0 && scans-->0 && !pending.isEmpty()) {
+            var work=pending.firstEntry().getValue();
+            if (work.readyAt()>level.getGameTime()) break;
             var pos = pending.pollFirstEntry().getKey();
             var chunk = level.getChunkSource().getChunkNow(pos.x,pos.z);
             if (chunk == null) continue;
+            // A chunk packet can arrive long before its light task runs. Ingesting
+            // it then persistently bakes a dark column into the distant terrain.
+            if (!lit(level,chunk)) {
+                // A missing layer in a custom dimension must not keep the queue busy forever.
+                if (work.retries()<40) pending.put(pos,new Pending(level.getGameTime()+3,work.retries()+1));
+                continue;
+            }
             budget--;
             try {
                 ingestChunk.invoke(null,chunk);
@@ -115,5 +128,18 @@ public final class VoxyTerrain {
                 return;
             }
         }
+    }
+
+    private static boolean lit(ClientLevel level, LevelChunk chunk) {
+        var sky=level.getLightEngine().getLayerListener(LightLayer.SKY);
+        var block=level.getLightEngine().getLayerListener(LightLayer.BLOCK);
+        var sections=chunk.getSections();
+        for (int i=0;i<sections.length;i++) {
+            if (sections[i].hasOnlyAir()) continue;
+            var pos=SectionPos.of(chunk.getPos(),level.getSectionYFromSectionIndex(i));
+            if (level.dimensionType().hasSkyLight() && sky.getDataLayerData(pos)==null) return false;
+            if (block.getDataLayerData(pos)==null) return false;
+        }
+        return true;
     }
 }

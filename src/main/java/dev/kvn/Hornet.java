@@ -368,9 +368,6 @@ public final class Hornet extends Drone {
                 dev.kvn.client.HornetDebris.trail(at,getDeltaMovement());
             }
         }
-        // A banking wing or a diving nose can extend above/below the nominal
-        // entity dimensions. Include it in projectile and frustum queries.
-        if (!isRemoved()) setBoundingBox(new Airframe.Target(this,new Airframe(this,1).bounds()));
     }
 
     // The synced setting selects speed on Lancet and Bulava, and throttle on Hornet.

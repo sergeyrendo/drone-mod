@@ -62,9 +62,7 @@ public final class VideoDevice extends Entity {
         unit.device = stack.copyWithCount(1);
         unit.setYRot(player.getDirection().getOpposite().toYRot());
         unit.setPos(pos.getX()+0.5, context.getClickLocation().y, pos.getZ()+0.5);
-        var box = unit.getBoundingBox();
-        if (!unit.supported() || !level.noCollision(box) || !level.getWorldBorder().isWithinBounds(box)
-                || box.maxY > level.getMaxBuildHeight() || !level.getEntitiesOfClass(VideoDevice.class, box).isEmpty()) {
+        if (!unit.supported() || !((ModelBounds)unit.getBoundingBox()).fits(unit)) {
             player.displayClientMessage(Component.translatable("kvn.video.space"),true);
             return InteractionResult.FAIL;
         }
@@ -84,12 +82,8 @@ public final class VideoDevice extends Entity {
         return new ItemStack(monitor() ? KvnMod.MONITOR.get() : KvnMod.LAPTOP.get());
     }
 
-    @Override protected AABB makeBoundingBox() {
-        boolean alongX = getDirection().getAxis() == Direction.Axis.X;
-        double w = getBbWidth()/2, d = monitor() ? 0.17 : 0.32;
-        double x = alongX ? d : w, z = alongX ? w : d;
-        return new AABB(getX()-x,getY(),getZ()-z,getX()+x,getY()+getBbHeight(),getZ()+z);
-    }
+    @Override public boolean canBeCollidedWith() { return isAlive(); }
+    @Override protected AABB makeBoundingBox() { return EquipmentBounds.device(this); }
 
     @Override public void setYRot(float yaw) {
         super.setYRot(yaw);
