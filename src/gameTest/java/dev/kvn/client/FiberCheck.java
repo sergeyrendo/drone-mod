@@ -5,10 +5,27 @@ import net.minecraft.client.Minecraft;
 
 public final class FiberCheck {
     public static void inspect(Minecraft mc,String capture,int droneId) {
+        if (capture.startsWith("fiber-rest-")) {
+            var line = FiberCable.fallen(droneId);
+            if (capture.equals("fiber-rest-2260.png")) {
+                if (line!=null) throw new AssertionError("Cable failed to expire");
+                System.out.println("FIBER expired after 90 seconds");
+                return;
+            }
+            if (line==null || line.size()<100) throw new AssertionError("Missing cable after explosion, nodes="+(line==null ? "none" : line.size()));
+            var tail = line.sample(line.size()-1,1);
+            if (Math.abs(tail.y-150.012)>.01) throw new AssertionError("Cable tail still airborne: "+tail);
+            System.out.println("FIBER "+capture+" nodes="+line.size()+" tail="+tail);
+            return;
+        }
         for (var e:mc.level.entitiesForRendering()) {
             if (!(e instanceof Drone drone) || drone.getId()!=droneId || drone.cableAnchor().isEmpty()) continue;
             var line=FiberCable.attached(drone);
             if (line==null) continue;
+            if (capture.equals("fiber-ready.png")) {
+                System.out.println("FIBER ready "+drone.getId()+" nodes="+line.size());
+                return;
+            }
             if (line.size() <= NativeClient.FIBER_NODES || line.sample(0,1).distanceToSqr(drone.fiberOutlet()) > 1e-8)
                 throw new AssertionError("Missing long cable or displaced plug at "+capture+" size="+line.size()+" pos="+drone.position());
             if (capture.equals("fiber-120.png") || capture.equals("fiber-150.png")) return;

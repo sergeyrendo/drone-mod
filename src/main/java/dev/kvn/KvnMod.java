@@ -161,6 +161,7 @@ public final class KvnMod {
                     .sized(0.86f * Drone.SCALE, 0.38f * Drone.SCALE).clientTrackingRange(32).updateInterval(1).build("kvn:drone"));
     // Keep previously placed blocks readable in existing saves.
     public static final Supplier<Block> DRONE = BLOCKS.register("drone", DroneBlock::new);
+    static final Supplier<Block> DRONE_STAND = BLOCKS.register("drone_stand", DroneStand::new);
     public static final Supplier<Block> ASH = BLOCKS.register("ash", AshLayer::new);
     public static final Supplier<Item> DRONE_ITEM = ITEMS.register("drone",
             () -> new Handheld.DroneItem(true));

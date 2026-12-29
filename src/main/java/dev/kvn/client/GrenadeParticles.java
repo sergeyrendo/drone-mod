@@ -34,6 +34,7 @@ public final class GrenadeParticles {
         if (mc.level == null) return;
         float scale=burst.kind().particleSize() / Grenade.Kind.OFSP_25.particleSize();
         if (burst.impact() != null) {
+            if (burst.origin()==GrenadeBurst.Origin.KVN) FiberCable.impact((int)burst.impact().round());
             var sound=FlightNoise.Blast.of(burst).sound();
             var point=burst.center().add(burst.impact().vector().scale(.08));
             DroneAudio.detonation(mc,sound,point,1,burst.impact().kind());

@@ -17,6 +17,8 @@
   ],
   "client": [
     "VoxyProjectionMixin",
+    "VoxyDetailMixin",
+    "VoxyStairsMixin",
     "VoxyEntityMixin",
     "VoxyRenderMixin",
     "BlockFireMixin",

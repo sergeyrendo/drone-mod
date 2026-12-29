@@ -498,7 +498,11 @@ public class Drone extends Entity {
             DroneView.loadFlightPath(this, velocity);
             return;
         }
-        if (this instanceof Hornet h && h.flightTicks() < 0 && !netted()) return;
+        if (this instanceof Hornet h && h.flightTicks() < 0 && !netted()) {
+            if (pilot == null && h.awaitingStart()) h.disconnect();
+            if (!isRemoved()) h.idleOnRail();
+            return;
+        }
         boolean entityHits = this instanceof Hornet || !(this instanceof Mavic)
                 && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED;
         var hull = flight.contacts.capture(this, velocity, position(), entityHits);
@@ -576,6 +580,13 @@ public class Drone extends Entity {
         entityData.set(POWER, (int) Math.round(state[47]));
         setYRot((float) state[10]);
         if (!(this instanceof Mavic)) setXRot((float) state[9]);
+        syncRotors();
+        afterFlight(state);
+        return NativeFlight.vector(state, 0).scale(.05);
+    }
+
+    final void syncRotors() {
+        double[] state = flight.out;
         long packed = 0;
         for (int i = 0; i < 4; i++) {
             long angle = Math.round(state[38 + i] * 256 / Mth.TWO_PI) & 255;
@@ -583,8 +594,6 @@ public class Drone extends Entity {
             packed |= (angle | rpm << 8) << (16 * i);
         }
         entityData.set(ROTOR, packed);
-        afterFlight(state);
-        return NativeFlight.vector(state, 0).scale(.05);
     }
 
     protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {

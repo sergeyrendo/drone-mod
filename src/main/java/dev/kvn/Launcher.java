@@ -30,6 +30,10 @@ public final class Launcher extends Entity {
             SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.ITEM_STACK);
     private UUID owner;
     private long busyUntil;
+    private static final EntityDataAccessor<Long> RELEASE =
+            SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Integer> RIDER =
+            SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.INT);
 
     Launcher(EntityType<? extends Launcher> type, Level level, WingVariant variant) {
         super(type, level);
@@ -105,6 +109,8 @@ public final class Launcher extends Entity {
             if (loaded()) entityData.set(AIRCRAFT, ItemStack.EMPTY);
             else discard();
         } else if (!loaded()) {
+            entityData.set(RELEASE, Long.MIN_VALUE);
+            entityData.set(RIDER, -1);
             entityData.set(AIRCRAFT, held.copyWithCount(1));
             if (!player.getAbilities().instabuild) held.shrink(1);
             player.displayClientMessage(Component.translatable("kvn.hornet.ready", aircraft().getHoverName()), true);
@@ -115,9 +121,12 @@ public final class Launcher extends Entity {
 
     void returnToFrame(WingVariant variant) {
         busyUntil = 0;
+        entityData.set(RELEASE, Long.MIN_VALUE);
+        entityData.set(RIDER, -1);
         entityData.set(AIRCRAFT, new ItemStack(variant.aircraftItem()));
         click();
     }
+
 
     static Launcher pick(ServerPlayer player, Vec3 end) {
         Vec3 start = player.getEyePosition();
@@ -155,13 +164,56 @@ public final class Launcher extends Entity {
         }
         if (!level().addFreshEntity(craft)) return;
         entityData.set(AIRCRAFT, ItemStack.EMPTY);
-        busyUntil = level().getGameTime() + Hornet.START_TICKS + 8;
+        entityData.set(RIDER, craft.getId());
+        busyUntil = level().getGameTime() + 40;
         StackData.update(laptop, tag -> tag.putUUID("Drone", craft.getUUID()));
         FlightControl.activate(player, laptop, craft);
         click();
     }
 
-    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(AIRCRAFT, ItemStack.EMPTY); }
+    boolean holding(Hornet craft) {
+        if (loaded() || entityData.get(RIDER) != craft.getId()
+                || craft.position().distanceToSqr(mountedPosition(craft)) > .04) return false;
+        busyUntil = level().getGameTime() + 40;
+        return true;
+    }
+
+    void release(long tick) {
+        entityData.set(RELEASE, tick);
+        busyUntil = tick + 24;
+        click();
+    }
+
+    private Vec3 mountedPosition(Hornet wing) {
+        return position().add(wing.variant().mount().yRot((float)-Math.toRadians(getYRot())))
+                .subtract(0,wing.variant().pivot(),0);
+    }
+
+    /** Travel along the inclined beam in model space, before rotating into the world. */
+    public double slide(float partial) {
+        long releaseTick = entityData.get(RELEASE);
+        if (releaseTick == Long.MIN_VALUE || loaded()) return 0;
+        double age = level().getGameTime()-releaseTick+partial;
+        if (age < 0 || age >= 24) return 0;
+        double stop = 2.39;
+        if (age < 10) {
+            // Use the interpolated aircraft itself, including network smoothing.
+            double travel = .0675*age*age;
+            if (level().getEntity(entityData.get(RIDER)) instanceof Hornet wing) {
+                Vec3 axis = Vec3.directionFromRotation(PITCH,getYRot());
+                travel = wing.getPosition(partial).subtract(mountedPosition(wing)).dot(axis);
+            }
+            return Math.clamp(travel,0,stop);
+        }
+        double t = (age-10)/14;
+        return stop * (1 - t*t*(3-2*t));
+    }
+
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(AIRCRAFT, ItemStack.EMPTY);
+        builder.define(RELEASE, Long.MIN_VALUE);
+        builder.define(RIDER, -1);
+    }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         if (loaded()) tag.put("Aircraft", aircraft().save(registryAccess()));

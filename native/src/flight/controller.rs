@@ -34,11 +34,11 @@ struct FpvInput {
 }
 
 impl FpvInput {
-    fn step(&mut self, axes: DVec3, power: f64, dt: f64) -> (DVec3, f64) {
+    fn step(&mut self, axes: DVec3, power: f64, dt: f64, swift: bool) -> (DVec3, f64) {
         // Filter the pilot's commands at the physics rate, never the measured attitude.
-        let blend = 1. - (-dt / 0.025).exp();
-        let ramp = 5. * dt;
-        let brake = 16. * dt;
+        let blend = 1. - (-dt / if swift { 0.046 } else { 0.025 }).exp();
+        let ramp = if swift { 3.4 } else { 5. } * dt;
+        let brake = if swift { 12. } else { 16. } * dt;
         for i in 0..3 {
             let current = self.axes[i];
             let delta = axes[i] - current;
@@ -55,9 +55,14 @@ impl FpvInput {
             };
         }
         // Keep the requested percentage intact for the HUD and next keyboard tick.
-        let throttle = self.throttle.get_or_insert(power);
+        let initial = if swift { power.min(0.5) } else { power };
+        let throttle = self.throttle.get_or_insert(initial);
         if power == 0. {
             *throttle = 0.;
+        } else if swift {
+            // Ease into a climb. Keep recovery from a descent and throttle cuts responsive.
+            let rise = if *throttle >= 0.5 && power > *throttle { 0.14 } else { 0.06 };
+            *throttle += (power - *throttle) * (1. - (-dt / rise).exp());
         } else {
             *throttle += (power - *throttle) * blend;
         }
@@ -127,7 +132,7 @@ impl Controller {
         }
         let yaw = b.angles().y;
         let (axes, power) = if matches!(f.model, 0 | SWIFT) {
-            self.fpv.step(c.axes, c.power, dt)
+            self.fpv.step(c.axes, c.power, dt, f.model == SWIFT)
         } else {
             (c.axes, c.power)
         };
@@ -229,26 +234,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fpv_ramps_brakes_and_preserves_small_inputs() {
+    fn swift_eases_into_climb_without_changing_kvn() {
+        for hz in [100, 200, 400, 500, 1000] {
+            let dt = 1. / hz as f64;
+            let mut swift = FpvInput::default();
+            let mut kvn = FpvInput::default();
+            swift.step(DVec3::ZERO, 0.5, dt, true);
+            kvn.step(DVec3::ZERO, 0.5, dt, false);
+            for _ in 0..hz / 20 {
+                swift.step(DVec3::X, 1., dt, true);
+                kvn.step(DVec3::X, 1., dt, false);
+            }
+            assert!((0.64..0.66).contains(&swift.throttle.unwrap()));
+            assert!((0.93..0.94).contains(&kvn.throttle.unwrap()));
+            assert!(swift.axes.x < kvn.axes.x);
+            for _ in 0..hz {
+                swift.step(DVec3::ZERO, 1., dt, true);
+            }
+            assert!(swift.throttle.unwrap() > 0.999);
+            assert_eq!(swift.step(DVec3::ZERO, 0., dt, true).1, 0.);
+        }
+    }
+
+    #[test]
+    fn kvn_ramps_brakes_and_preserves_small_inputs() {
         for hz in [100, 200, 400, 500, 1000] {
             let dt = 1. / hz as f64;
             let mut input = FpvInput::default();
-            input.step(DVec3::ZERO, 0.5, dt);
+            input.step(DVec3::ZERO, 0.5, dt, false);
             let target = DVec3::new(1., -1., 0.03);
             for _ in 0..hz / 20 {
-                input.step(target, 0.51, dt);
+                input.step(target, 0.51, dt, false);
             }
             assert!((input.axes.x - 0.25).abs() < 1e-8);
             assert_eq!(input.axes.y, -input.axes.x);
             assert!((0.025..0.03).contains(&input.axes.z));
             assert!((0.508..0.51).contains(&input.throttle.unwrap()));
             for _ in 0..hz / 4 {
-                input.step(target, 0.51, dt);
+                input.step(target, 0.51, dt, false);
             }
             assert!(input.axes.x > 0.99 && input.axes.z == target.z);
             for _ in 0..hz / 10 {
                 let prev = input.axes;
-                let (axes, power) = input.step(DVec3::NEG_Y, 0., dt);
+                let (axes, power) = input.step(DVec3::NEG_Y, 0., dt, false);
                 assert!(axes.x >= 0. && axes.x <= prev.x);
                 assert!(axes.y <= -0.99);
                 assert_eq!(power, 0.);
@@ -256,7 +284,7 @@ mod tests {
             assert!(input.axes.x < 0.05);
             for _ in 0..hz / 4 {
                 let prev = input.axes.y;
-                let (axes, _) = input.step(DVec3::Y, 0., dt);
+                let (axes, _) = input.step(DVec3::Y, 0., dt, false);
                 assert!(axes.y >= prev && axes.y <= 1.);
                 if prev <= 0. && axes.y > 0. {
                     assert!(axes.y <= 5. * dt);

@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "axis=z": { "model": "kvn:block/drone_stand" },
+    "axis=x": { "model": "kvn:block/drone_stand", "y": 90 }
+  }
+}

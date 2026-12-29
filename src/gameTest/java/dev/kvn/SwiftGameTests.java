@@ -54,9 +54,37 @@ public class SwiftGameTests {
         test.assertTrue(frame.isEmpty(), "Frame not placed");
         var craft = test.getLevel().getEntitiesOfClass(Swift.class, new AABB(floor.above())).getFirst();
         craft.tick();
+        test.assertTrue(test.getLevel().getBlockState(floor.above()).is(KvnMod.DRONE_STAND.get())
+                && Math.abs(craft.getY() - base.y - 3./16) < .01, "Swift is not on the bricks");
         test.assertTrue(craft.onGround() && !craft.signal() && craft.payload().isEmpty(), "Expected an empty frame");
         aim(player, craft);
         return craft;
+    }
+
+    @GameTest(template = "flight")
+    public static void droneBricksSupportAndReuse(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = pilot(test);
+        var first = place(test, player);
+        BlockPos pos = first.blockPosition();
+        var stand = level.getBlockState(pos);
+        test.assertTrue(stand.getCollisionShape(level, pos).toAabbs().size() == 2, "Expected two separate bricks");
+        first.setPos(first.position().add(0, 2, 0));
+        first.tick();
+        test.assertTrue(level.getBlockState(pos) == stand, "Bricks followed the aircraft");
+        var stack = new ItemStack(KvnMod.DRONE_ITEM.get());
+        player.setItemInHand(HAND, stack);
+        var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(.2, 3./16, 0), Direction.UP, pos, false);
+        stack.getItem().useOn(new UseOnContext(player, HAND, hit));
+        var kvn = level.getEntitiesOfClass(Drone.class, new AABB(pos)).getFirst();
+        for (int i=0; i<12; i++) kvn.tick();
+        test.assertTrue(stack.isEmpty() && !(kvn instanceof Swift) && kvn.onGround()
+                && Math.abs(kvn.getY()-hit.getLocation().y)<.01, "KVN could not reuse the bricks");
+        level.removeBlock(pos.below(), false);
+        test.assertTrue(level.isEmptyBlock(pos), "Bricks suspended in mid-air");
+        kvn.discard();
+        first.discard();
+        test.succeed();
     }
 
     @GameTest(template = "flight")

@@ -50,6 +50,13 @@ public class WingGameTests {
             var craft = FlightControl.find(test.getLevel(), laptop);
             test.assertTrue(!frame.loaded() && craft instanceof Hornet wing && wing.variant() == variant
                     && wing.controlledBy(player) && wing.flightTicks() < 0, variant + " launch failed");
+            var mounted = (Hornet)craft;
+            test.assertTrue(mounted.awaitingStart() && craft.power()==0, "Engine running before Y");
+            new FlightControl.StartWing(craft.getId()+1).handle(player);
+            test.assertTrue(mounted.awaitingStart(), "Wrong aircraft accepted Y");
+            new FlightControl.StartWing(craft.getId()).handle(player);
+            test.assertTrue(!mounted.awaitingStart() && mounted.flightTicks()==-Hornet.START_TICKS
+                    && craft.power()>0, variant + " did not accept Y");
             FlightControl.stop(laptop, test.getLevel());
             craft.tick();
             test.assertTrue(craft.isRemoved() && frame.readyFor(player), variant + " lost on cancellation");

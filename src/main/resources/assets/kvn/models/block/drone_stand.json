@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": { "particle": "minecraft:block/bricks", "brick": "minecraft:block/bricks" },
+  "elements": [
+    {
+      "from": [1, 0, 2], "to": [7, 3, 14],
+      "faces": {
+        "up":    { "texture": "#brick", "uv": [0, 4, 7, 7], "rotation": 90 },
+        "down":  { "texture": "#brick", "uv": [0, 4, 7, 7], "rotation": 90, "cullface": "down" },
+        "north": { "texture": "#brick", "uv": [4, 0, 8, 3] },
+        "south": { "texture": "#brick", "uv": [7, 0, 11, 3] },
+        "east":  { "texture": "#brick", "uv": [8, 4, 15, 7] },
+        "west":  { "texture": "#brick", "uv": [4, 8, 11, 11] }
+      }
+    },
+    {
+      "from": [9, 0, 2], "to": [15, 3, 14],
+      "faces": {
+        "up":    { "texture": "#brick", "uv": [8, 12, 15, 15], "rotation": 270 },
+        "down":  { "texture": "#brick", "uv": [8, 12, 15, 15], "rotation": 270, "cullface": "down" },
+        "north": { "texture": "#brick", "uv": [2, 12, 6, 15] },
+        "south": { "texture": "#brick", "uv": [9, 4, 13, 7] },
+        "east":  { "texture": "#brick", "uv": [4, 0, 11, 3] },
+        "west":  { "texture": "#brick", "uv": [0, 12, 7, 15] }
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/hornet_launcher.obj",
+  "visibility": { "carriage": false },
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": { "particle": "kvn:block/hornet_launcher" }
+}

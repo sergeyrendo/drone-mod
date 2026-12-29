@@ -38,6 +38,10 @@ public final class Hornet extends Drone {
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.VECTOR3);
     private static final EntityDataAccessor<Long> START =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Byte> GUST =
+            SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
+    private float lastSway, sway;
+    private double meanWind;
     private static final EntityDataAccessor<CompoundTag> DAMAGE =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.COMPOUND_TAG);
     private static final int FAILURE = 6;
@@ -62,6 +66,7 @@ public final class Hornet extends Drone {
         builder.define(LOCK, Optional.empty());
         builder.define(OFFSET, new Vector3f());
         builder.define(START, 0L);
+        builder.define(GUST, (byte)0);
         builder.define(DAMAGE, new CompoundTag());
         builder.define(TARGET, -1);
     }
@@ -140,12 +145,47 @@ public final class Hornet extends Drone {
         place(player, pivot.add(0, -variant.pivot(), 0));
         setYRot(frame.getYRot());
         setXRot(variant.pitch());
-        entityData.set(START, level().getGameTime() + START_TICKS);
+        entityData.set(START, Long.MAX_VALUE);
         updateRotation();
     }
 
+    public boolean awaitingStart() { return entityData.get(START) == Long.MAX_VALUE; }
+
+    private Launcher rail() {
+        return launcher != null && level() instanceof ServerLevel server && server.getEntity(launcher) instanceof Launcher frame
+                ? frame : null;
+    }
+
+    void ignite(ServerPlayer player) {
+        if (!awaitingStart() || !controlledBy(player) || damaged() || !signal()) return;
+        var frame = rail();
+        if (frame == null || !frame.holding(this)) return;
+        long release = level().getGameTime() + START_TICKS;
+        entityData.set(START, release);
+        entityData.set(POWER, 65);
+        frame.release(release);
+    }
+
+    void idleOnRail() {
+        if (awaitingStart()) {
+            var frame = rail();
+            if (frame == null || !frame.holding(this)) {
+                // A missing rail must never turn into an automatic start.
+                spawnAtLocation(getPickResult());
+                discard();
+            }
+            return;
+        }
+        // Integrate the speed ramp so the propeller accelerates continuously.
+        double age = Math.clamp(START_TICKS + flightTicks(), 0, START_TICKS);
+        flight.out[12] = 4120 * age / START_TICKS;
+        flight.out[38] = (age * flight.out[12] / 2400 % 1) * Mth.TWO_PI;
+        syncRotors();
+        FlightNoise.engines(this);
+    }
+
     public long flightTicks() {
-        return level().getGameTime() - entityData.get(START);
+        return awaitingStart() ? -START_TICKS : level().getGameTime() - entityData.get(START);
     }
 
     // Signed lateral component of the same world wind that drives the airframe.
@@ -178,7 +218,7 @@ public final class Hornet extends Drone {
         int setting = hasCourse() ? power() : 65;
         super.connect(player);
         settingInput = 0;
-        if (!damaged()) entityData.set(POWER, setting);
+        if (!damaged()) entityData.set(POWER, awaitingStart() ? 0 : setting);
     }
 
     @Override protected void disconnect() {
@@ -308,6 +348,10 @@ public final class Hornet extends Drone {
 
     @Override public void tick() {
         super.tick();
+        if (level().isClientSide) {
+            lastSway = sway;
+            sway += (entityData.get(GUST)/127f - sway)*.24f;
+        }
         if (level().isClientSide && burning() && !isRemoved()) {
             int[] cuts = holes();
             int i = cuts.length-4;
@@ -345,7 +389,17 @@ public final class Hornet extends Drone {
         if (!hasCourse()) input[25] = 0;
     }
 
+    public float sway(float partial) { return Mth.lerp(partial,lastSway,sway); }
+
     @Override protected void afterFlight(double[] state) {
+        // Use the simulation's changing wind, excluding the steady drift already
+        // included in the flight path. Observers receive the same gust as the pilot.
+        double side = crosswind();
+        if (flightTicks() <= 7) meanWind = side;
+        meanWind += (side-meanWind)*.052;
+        double gust = (side-meanWind)*1.35 + state[24]*2.4 + state[25]*.85;
+        double fade = Math.clamp((flightTicks()-7)/10., 0, 1);
+        entityData.set(GUST,(byte)Math.round(127 * fade * Math.tanh(gust)));
         if (state[46] != 0) clearCourse();
     }
 

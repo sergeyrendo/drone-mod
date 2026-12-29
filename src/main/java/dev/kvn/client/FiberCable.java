@@ -1,6 +1,8 @@
 package dev.kvn.client;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.kvn.Airframe;
 import dev.kvn.Drone;
 import dev.kvn.KvnMod;
@@ -25,6 +27,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +37,22 @@ import java.util.WeakHashMap;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class FiberCable {
     private static final Map<Drone, FiberCable> CABLES = new WeakHashMap<>();
+    private static final LinkedHashMap<Integer,FiberCable> FALLEN = new LinkedHashMap<>();
+    private static final Map<Integer,FiberCable> RECENT = new LinkedHashMap<>();
+    private static final int RETENTION = 90 * 20;
+    private int remaining;
+    private static final class LineType extends RenderType {
+        private LineType() {
+            super("kvn_fiber", DefaultVertexFormat.POSITION_COLOR_LIGHTMAP, VertexFormat.Mode.TRIANGLE_STRIP,
+                    1536, false, false, () -> {}, () -> {});
+        }
+        static final RenderType THIN = create("kvn_fiber", DefaultVertexFormat.POSITION_COLOR_LIGHTMAP,
+                VertexFormat.Mode.TRIANGLE_STRIP, 1536, CompositeState.builder()
+                        .setShaderState(RENDERTYPE_LEASH_SHADER).setTextureState(NO_TEXTURE)
+                        .setCullState(NO_CULL).setLightmapState(LIGHTMAP)
+                        .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                        .setWriteMaskState(COLOR_WRITE).createCompositeState(false));
+    }
     private static final double STEP = 0.5;
     private static final int LIMIT = NativeClient.FIBER_NODES;
     private final double[] nodes = new double[LIMIT * 6], floors = new double[LIMIT];
@@ -101,12 +120,13 @@ public final class FiberCable {
 
     private void settle(ClientLevel level) {
         // Recheck resting runs once a second for removed supports or reloaded chunks.
-        // Index zero is always the modem, even after it leaves the active buffer.
+        // Once the drone is gone, the plug can also fall if the modem is removed.
+        int first = count == 0 ? 0 : 1;
         for (int start = supportPhase * 32; start < laid.size(); start += 20 * 32) {
-            falling.set(Math.max(1, start), Math.min(start + 32, laid.size()));
+            falling.set(Math.max(first, start), Math.min(start + 32, laid.size()));
         }
         supportPhase = (supportPhase + 1) % 20;
-        for (int i = falling.nextSetBit(1); i >= 0; i = falling.nextSetBit(i + 1)) {
+        for (int i = falling.nextSetBit(first); i >= 0; i = falling.nextSetBit(i + 1)) {
             Released node = laid.get(i);
             Vec3 p = node.p;
             double floor = surface(level, p.x, p.y, p.z);
@@ -153,19 +173,74 @@ public final class FiberCable {
         NativeClient.fiber(nodes, floors, count, STEP);
     }
 
+    // The impact packet carries the entity id. Do not leave trails for ordinary
+    // disconnections, inventory pickups or entities leaving the tracking range.
+    static void impact(int id) {
+        var line = RECENT.remove(id);
+        var it = CABLES.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            if (entry.getKey().getId() != id) continue;
+            line = entry.getValue();
+            it.remove();
+            break;
+        }
+        if (line == null) return;
+        int offset = line.laid.size();
+        for (int i=0; i<line.count; i++)
+            line.laid.add(new Released(line.point(i,1), line.nodes[i*6+4]));
+        line.falling.set(offset, line.laid.size());
+        line.count = 0;
+        line.remaining = RETENTION;
+        FALLEN.put(id,line);
+        if (FALLEN.size()>16) FALLEN.pollFirstEntry();
+    }
+
+    // The remove packet may beat the visual impact packet. Keep only the
+    // geometry for a short grace period, without retaining a drone or a level.
+    @SubscribeEvent public static void leave(net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) {
+        if (!(event.getEntity() instanceof Drone drone) || !drone.level().isClientSide) return;
+        var line=CABLES.remove(drone);
+        if (line!=null) {
+            line.remaining=30;
+            RECENT.put(drone.getId(),line);
+        }
+    }
+
+    @SubscribeEvent public static void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ClientLevel) {
+            CABLES.clear();
+            FALLEN.clear();
+            RECENT.clear();
+        }
+    }
+
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.level == null) {
             CABLES.clear();
+            FALLEN.clear();
+            RECENT.clear();
             return;
         }
         if (mc.isPaused()) return;
+        RECENT.values().removeIf(line -> --line.remaining<=0);
+        var retired = FALLEN.values().iterator();
+        while (retired.hasNext()) {
+            var line = retired.next();
+            if (--line.remaining <= 0) retired.remove();
+            else line.settle(mc.level);
+        }
         CABLES.keySet().removeIf(d -> d.isRemoved() || d.level() != mc.level || d.cableAnchor().isEmpty());
         for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof Drone drone) || drone.cableAnchor().isEmpty()) continue;
+            if (!(entity instanceof Drone drone) || drone.cableAnchor().isEmpty() || FALLEN.containsKey(drone.getId())) continue;
             var fiber = CABLES.get(drone);
             Vec3 outlet = drone.fiberOutlet();
+            if (fiber == null) {
+                fiber=RECENT.remove(drone.getId());
+                if (fiber!=null) CABLES.put(drone,fiber);
+            }
             if (fiber == null || !fiber.outlet.equals(outlet)) {
                 fiber = new FiberCable(outlet);
                 CABLES.put(drone, fiber);
@@ -181,10 +256,11 @@ public final class FiberCable {
     }
 
     static boolean hasCables() {
-        return !CABLES.isEmpty();
+        return !CABLES.isEmpty() || !FALLEN.isEmpty();
     }
 
     static FiberCable attached(Drone drone) { return CABLES.get(drone); }
+    static FiberCable fallen(int id) { return FALLEN.get(id); }
     int size() { return laid.size() + count; }
     Vec3 sample(int index, float partial) {
         return index < laid.size() ? laid.get(index).at(partial) : point(index - laid.size(), partial);
@@ -196,10 +272,11 @@ public final class FiberCable {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || !hasCables() || ThermalMask.collecting()) return;
         Vec3 eye = event.getCamera().getPosition();
-        // A subpixel strip breaks up on grass. Project a little over one pixel across
-        // at the current FOV, keeping the close-up diameter at six millimetres.
+        // Keep the six-millimetre close-up diameter. Taper the screen-space
+        // minimum with distance so the cable doesn't turn into a bright ribbon.
         double pixel = 1.12 / (mc.getWindow().getHeight() * Math.abs(event.getProjectionMatrix().m11()));
-        var view = new CableView(eye, event.getPoseStack().last().pose(), pixel, false, VoxyView.active());
+        var view = new CableView(eye, event.getPoseStack().last().pose(), pixel, false, VoxyView.active(),
+                Math.max(1, Math.abs(event.getProjectionMatrix().m11()) / 1.43));
         var buffers = mc.renderBuffers().bufferSource();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         if (view.distant) {
@@ -214,12 +291,13 @@ public final class FiberCable {
         if (!hasCables()) return;
         // Terrain can clip half of a resting strip. Keep over one sensor sample on each side.
         double pixel = 2.5 / (MavicHud.SENSOR_HEIGHT * Math.abs(projection.m11()));
-        var view = new CableView(eye, new Matrix4f(), pixel, true, VoxyView.active());
+        var view = new CableView(eye, new Matrix4f(), pixel, true, VoxyView.active(), 1);
         if (view.distant) VoxyView.draw(() -> draw(mc, buffers, view, partial));
         else draw(mc, buffers, view, partial);
     }
 
     private static void draw(Minecraft mc, MultiBufferSource.BufferSource buffers, CableView view, float t) {
+        for (var line : FALLEN.values()) line.drawLaid(mc,buffers,view,t);
         for (var entry : CABLES.entrySet()) {
             Drone drone = entry.getKey();
             if (drone.level() != mc.level || drone.isRemoved() || drone.cableAnchor().isEmpty()) continue;
@@ -230,7 +308,7 @@ public final class FiberCable {
                     && (!view.distant || fiber.point(0,t).distanceToSqr(view.eye) > view.rangeSquared(256))) continue;
             Quaternionf rotation = drone.orientation(t);
             Vec3 tail = local(pivot, rotation, 0, 10.65f, -40.75f);
-            var vertices = buffers.getBuffer(RenderType.leash());
+            var vertices = buffers.getBuffer(view.type());
             int light = view.light(mc, drone.blockPosition());
             Vec3 from = tail;
             // The first half-turn takes up slack, then the line climbs around the rear hub.
@@ -263,32 +341,34 @@ public final class FiberCable {
                 middle = next;
             }
             view.segment(vertices, light, from, middle);
-            buffers.endBatch(RenderType.leash());
+            buffers.endBatch(view.type());
         }
     }
 
     private void drawLaid(Minecraft mc, MultiBufferSource.BufferSource buffers, CableView view, float partial) {
         // Cull runs of about 32 m together. End a triangle strip before skipping terrain.
-        for (int first = 0; first < laid.size(); first += 64) {
+        int end = Math.min(laid.size(), size()-1);
+        for (int first = 0; first < end; first += 64) {
             Vec3 from = sample(first, partial);
-            int last = Math.min(first + 64, laid.size());
+            int last = Math.min(first + 64, end);
             double distance = from.distanceToSqr(view.eye);
             if (distance > view.rangeSquared(192)
                     && (!view.distant || sample(last,partial).distanceToSqr(view.eye) > view.rangeSquared(192))) continue;
             // Retain both ends of every run, including the join with the live solver.
             int stride = !view.distant || distance < 192*192 ? 1 : distance < 512*512 ? 2 : 4;
-            var vertices = buffers.getBuffer(RenderType.leash());
+            var vertices = buffers.getBuffer(view.type());
             int light = view.light(mc, BlockPos.containing(from));
             for (int i = first; i < last; i += stride) {
                 Vec3 to = sample(Math.min(i+stride,last), partial);
                 view.segment(vertices, light, from, to);
                 from = to;
             }
-            buffers.endBatch(RenderType.leash());
+            buffers.endBatch(view.type());
         }
     }
 
-    private record CableView(Vec3 eye, Matrix4f pose, double pixel, boolean thermal, boolean distant) {
+    private record CableView(Vec3 eye, Matrix4f pose, double pixel, boolean thermal, boolean distant, double zoom) {
+        RenderType type() { return thermal ? RenderType.leash() : LineType.THIN; }
         int rangeSquared(int vanilla) {
             int range = distant ? SkyBurst.VIEW_RANGE : vanilla;
             return range * range;
@@ -306,13 +386,17 @@ public final class FiberCable {
             if (normal.lengthSqr() == 0) return;
             for (int i = 0; i < 2; i++) {
                 Vec3 point = i == 0 ? a : b;
-                double radius = Math.max(point.length() * pixel, 0.003);
+                double distance = point.length();
+                double range = distance / zoom;
+                double taper = 1 - (thermal ? .35 : .84) * Math.clamp((range - 10) / 145, 0, 1);
+                double radius = Math.max(distance * pixel * taper, 0.003);
+                int alpha = thermal ? 255 : (int)(255 / (1 + range * range / (42 * 42)));
                 Vec3 edge = normal.scale(thermal || distant ? radius : Math.min(radius, 0.035));
                 // The normal view uses silver edges. The heat mask reads only their alpha.
                 vertices.addVertex(pose, (float)(point.x-edge.x), (float)(point.y-edge.y), (float)(point.z-edge.z))
-                        .setColor(153, 170, 164, 255).setLight(light);
+                        .setColor(153, 170, 164, alpha).setLight(light);
                 vertices.addVertex(pose, (float)(point.x+edge.x), (float)(point.y+edge.y), (float)(point.z+edge.z))
-                        .setColor(251, 255, 236, 255).setLight(light);
+                        .setColor(251, 255, 236, alpha).setLight(light);
             }
         }
     }

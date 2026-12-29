@@ -43,8 +43,7 @@ public final class DroneView {
     private static final Map<ServerPlayer, DroneView> LINKS = new HashMap<>();
     private static final Set<UUID> DISTANT = new HashSet<>();
 
-    // Only send live KVN entities. Voxy supplies its own terrain and should
-    // never make a distant chunk eligible for vanilla block/light updates.
+    // Distant terrain snapshots are separate from vanilla entity tracking.
     public static boolean distantEntity(net.minecraft.world.entity.Entity e) {
         return e instanceof SkyRanger || e instanceof Drone || e instanceof Launcher
                 || e instanceof PantsirMissile || e instanceof IglaMissile
@@ -81,11 +80,12 @@ public final class DroneView {
     private final Set<ChunkPos> sent = new HashSet<>();
     private ChunkPos center, ticket;
 
-    private DroneView(Drone drone) {
+    private DroneView(Drone drone, boolean distant) {
         this.level = (ServerLevel) drone.level();
         this.drone = drone;
         // Include neighbours for meshing the outer visible ring.
-        radius = drone instanceof Hornet ? Mth.clamp(level.getServer().getPlayerList().getViewDistance()+1, 7, RADIUS) : 5;
+        radius = distant ? RADIUS : drone instanceof Hornet
+                ? Mth.clamp(level.getServer().getPlayerList().getViewDistance()+1, 7, RADIUS) : 5;
     }
 
     static boolean ready(Drone drone, Vec3 velocity) {
@@ -116,12 +116,8 @@ public final class DroneView {
         }
     }
 
-    private static ChunkPos projected(Drone drone, Vec3 velocity, int ticks) {
-        return new ChunkPos(BlockPos.containing(drone.position().add(velocity.scale(ticks))));
-    }
-
     private int ticketRadius() {
-        return drone instanceof Hornet ? 3 : radius + 1;
+        return radius;
     }
 
     private static String locationKey(boolean mavic, boolean hornet) {
@@ -202,7 +198,7 @@ public final class DroneView {
         }
         if (link == null || link.drone != m) {
             if (link != null) link.close(player);
-            link = new DroneView(m);
+            link = new DroneView(m,DISTANT.contains(player.getUUID()));
             LINKS.put(player, link);
         }
         link.update(player);
@@ -216,17 +212,12 @@ public final class DroneView {
         var chunks = level.getChunkSource();
         ChunkPos next = drone.chunkPosition();
         boolean moved = !next.equals(center);
-        // Put generation priority in front of the camera. The notification window
-        // still follows the actual aircraft, so turns do not evict its current terrain.
-        ChunkPos focus = next;
-        if (drone instanceof Hornet hornet) {
-            Vec3 velocity = hornet.flightTicks() < 15 ? hornet.getLookAngle().scale(1.55) : hornet.getDeltaMovement();
-            focus = projected(drone, velocity, 43);
-        }
-        if (!focus.equals(ticket) || player.tickCount % 20 == 0) {
-            chunks.addRegionTicket(CAMERA, focus, ticketRadius(), player.getId());
-            if (ticket != null && !focus.equals(ticket)) chunks.removeRegionTicket(CAMERA, ticket, ticketRadius(), player.getId());
-            ticket = focus;
+        // The flight tickets already prepare the route ahead. Cover the whole
+        // camera window here, including both sides and the terrain behind it.
+        if (!next.equals(ticket) || player.tickCount % 20 == 0) {
+            chunks.addRegionTicket(CAMERA, next, ticketRadius(), player.getId());
+            if (ticket != null && !next.equals(ticket)) chunks.removeRegionTicket(CAMERA, ticket, ticketRadius(), player.getId());
+            ticket = next;
         }
         if (moved) {
             if (!RECEIVERS.containsKey(player) && drone.available(player)) remember(player, drone);

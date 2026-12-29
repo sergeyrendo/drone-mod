@@ -45,10 +45,20 @@ public final class Handheld {
             var player = context.getPlayer();
             var face = context.getClickedFace();
             var pos = context.getClickedPos().relative(face);
+            boolean ground = face == Direction.UP && (this == KvnMod.DRONE_ITEM.get() || this == KvnMod.SWIFT.get());
+            if (ground && level.getBlockState(context.getClickedPos()).is(KvnMod.DRONE_STAND.get()))
+                pos = context.getClickedPos();
             if (player == null || !player.mayUseItemAt(pos, face, context.getItemInHand())
                     || !level.mayInteract(player, pos)) return InteractionResult.FAIL;
             Vec3 base = Vec3.atBottomCenterOf(pos);
             if (face == Direction.UP) base = base.with(Direction.Axis.Y, context.getClickLocation().y);
+            var stand = ground ? DroneStand.facing(player.getDirection()) : null;
+            boolean addStand = ground && player.mayBuild() && level.isEmptyBlock(pos) && stand.canSurvive(level, pos);
+            if (addStand || ground && level.getBlockState(pos).is(KvnMod.DRONE_STAND.get())) {
+                if (addStand && !level.isUnobstructed(stand, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()))
+                    return InteractionResult.FAIL;
+                base = Vec3.atBottomCenterOf(pos).add(0, stand.getShape(level, pos).max(Direction.Axis.Y), 0);
+            }
             var type = this == KvnMod.DRONE_ITEM.get() ? KvnMod.FLYING_DRONE.get()
                     : this == KvnMod.SWIFT.get() ? KvnMod.SWIFT_ENTITY.get() : KvnMod.MAVIC_ENTITY.get();
             var box = type.getDimensions().makeBoundingBox(base);
@@ -65,7 +75,11 @@ public final class Handheld {
                     mavic.loadItem(context.getItemInHand());
                     if (!level.noCollision(mavic.getBoundingBox())) return InteractionResult.FAIL;
                 }
-                if (!level.addFreshEntity(drone)) return InteractionResult.FAIL;
+                if (addStand && !level.setBlockAndUpdate(pos, stand)) return InteractionResult.FAIL;
+                if (!level.addFreshEntity(drone)) {
+                    if (addStand && level.getBlockState(pos) == stand) level.removeBlock(pos, false);
+                    return InteractionResult.FAIL;
+                }
                 level.gameEvent(player, GameEvent.ENTITY_PLACE, base);
                 if (!player.getAbilities().instabuild) context.getItemInHand().shrink(1);
             }

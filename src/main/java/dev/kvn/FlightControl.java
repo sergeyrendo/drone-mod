@@ -23,6 +23,18 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class FlightControl {
     private static final Type<Instruments> INSTRUMENTS = payload("instruments");
     private static final Type<Keys> KEYS = payload("keys");
+    private static final Type<StartWing> START_WING = payload("start_wing");
+    public record StartWing(int id) implements CustomPacketPayload {
+        @Override public Type<StartWing> type() { return START_WING; }
+        public void send() { PacketDistributor.sendToServer(this); }
+
+        void handle(ServerPlayer player) {
+            if (!player.isAlive() || player.isSpectator()) return;
+            var laptop = VideoDevice.controls(player);
+            if (laptop.is(KvnMod.LAPTOP.get()) && find(player.serverLevel(), laptop) instanceof Hornet craft
+                    && craft.getId() == id) craft.ignite(player);
+        }
+    }
     private static final Type<Crew> CREW = payload("crew");
     private static final Type<Window> WINDOW = payload("window");
     public record DistantView(boolean enabled) implements CustomPacketPayload {
@@ -402,7 +414,11 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("30");
+        var registrar = event.registrar("31");
+        registrar.playToServer(START_WING, StreamCodec.of((buf, message) -> buf.writeVarInt(message.id()),
+                buf -> new StartWing(buf.readVarInt())), (message, ctx) -> message.handle((ServerPlayer)ctx.player()));
+        registrar.optional().playToClient(TerrainUpdate.TYPE,StreamCodec.ofMember(TerrainUpdate::write,TerrainUpdate::read),
+                (section,ctx)->dev.kvn.client.VoxyTerrain.receive(section));
         registrar.optional().playToClient(IGLA_FLASH,StreamCodec.of(
                 (buf,flash)->buf.writeVec3(flash.point()),buf->new IglaFlash(buf.readVec3())),
                 (flash,ctx)->dev.kvn.client.GrenadeParticles.iglaFlash(flash.point()));

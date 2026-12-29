@@ -64,6 +64,19 @@ public final class LaptopCheck {
         System.out.println("FAR_MARK expected "+marked);
     }
 
+    private static boolean initialWall;
+
+    public static void wall(Minecraft mc,String shot) {
+        var wing = (Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        if (VoxyView.loaded(mc.level,58,448) || !VoxyView.active())
+            throw new AssertionError("Wall must be in Voxy only");
+        var aim = HornetHud.aim(wing);
+        boolean wall = aim!=null && !aim.directionOnly() && Math.abs(aim.point().z-448)<4;
+        System.out.println("VOXY_WALL "+shot+" "+aim);
+        if (shot.contains("before")) initialWall = wall;
+        else if (wall || !initialWall) throw new AssertionError("Wrong Voxy wall depth: "+aim);
+    }
+
     public static void edgeClick(Minecraft mc, Hornet wing, boolean forward) {
         var controls = DroneInput.wingControls(wing);
         var before = controls.marked();

@@ -54,9 +54,11 @@ public final class DroneInput {
     private int mode;
     private boolean drop, attackHeld;
     private boolean thermal;
+    private int perspective;
     private float zoom = 1;
     private WingControls wing;
     static final KeyMapping OBSERVE = key("wing.observe", GLFW.GLFW_KEY_X);
+    static final KeyMapping START = key("wing.start", GLFW.GLFW_KEY_Y);
     static final KeyMapping ATTACK = key("wing.attack", GLFW.GLFW_KEY_Z);
     static final KeyMapping IR = key("wing.thermal", GLFW.GLFW_KEY_R);
     static final KeyMapping CAMERA = key("wing.camera", GLFW.GLFW_KEY_C);
@@ -74,6 +76,11 @@ public final class DroneInput {
     }
 
     static void registerKeys(RegisterKeyMappingsEvent event) {
+        START.setKeyConflictContext(new IKeyConflictContext() {
+            public boolean isActive() { return canStart(); }
+            public boolean conflicts(IKeyConflictContext other) { return this == other; }
+        });
+        event.register(START);
         IKeyConflictContext laptop = new IKeyConflictContext() {
             public boolean isActive() { return wingPilot(); }
             public boolean conflicts(IKeyConflictContext other) { return this == other; }
@@ -120,12 +127,18 @@ public final class DroneInput {
                 && active.live(Minecraft.getInstance());
     }
 
+    private static boolean canStart() {
+        return active != null && active.pilot && active.drone instanceof Hornet craft
+                && craft.awaitingStart() && active.live(Minecraft.getInstance());
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void laptopKey(InputEvent.Key event) {
-        if (event.getAction() == GLFW.GLFW_RELEASE || !wingPilot()) return;
+        if (event.getAction() == GLFW.GLFW_RELEASE) return;
         int code = event.getKey(), scan = event.getScanCode();
-        if (!(ATTACK.matches(code, scan) || IR.matches(code, scan) || DETONATE.matches(code, scan)
-                || CAMERA.matches(code, scan) || OBSERVE.matches(code, scan))) return;
+        if (!(canStart() && START.matches(code, scan)) && !(wingPilot() && (ATTACK.matches(code, scan)
+                || IR.matches(code, scan) || DETONATE.matches(code, scan)
+                || CAMERA.matches(code, scan) || OBSERVE.matches(code, scan)))) return;
         for (var key : Minecraft.getInstance().options.keyMappings) {
             if (key.getName().startsWith("key.kvn.") || !key.matches(code, scan)) continue;
             key.setDown(false);
@@ -139,7 +152,7 @@ public final class DroneInput {
     }
 
     private void select(Hornet craft) {
-        if (!pilot) return;
+        if (!pilot || perspective != 0) return;
         if (!craft.hasObservationCamera()) {
             var aim = HornetHud.aim(craft);
             if (aim != null) aim.send(craft);
@@ -289,7 +302,18 @@ public final class DroneInput {
 
     @SubscribeEvent
     public static void beforeTick(ClientTickEvent.Pre event) {
-        routeLook(Minecraft.getInstance());
+        var mc = Minecraft.getInstance();
+        routeLook(mc);
+        // Keep the player's own camera setting intact. The new view belongs to this link.
+        if (active != null && active.pilot && mc.screen == null && mc.getOverlay() == null) {
+            while (mc.options.keyTogglePerspective.consumeClick())
+                active.perspective = (active.perspective + 1) % 3;
+        }
+    }
+
+    static int perspective() {
+        return active != null && active.pilot && active.drone != null && !active.drone.isRemoved()
+                ? active.perspective : 0;
     }
 
     @SubscribeEvent
@@ -298,6 +322,9 @@ public final class DroneInput {
         routeLook(mc);
         ChuykaModel.tick(mc);
         if (!mc.options.keyUse.isDown()) pressed = false;
+        while (START.consumeClick()) {
+            if (canStart()) new FlightControl.StartWing(active.droneId).send();
+        }
         while (OBSERVE.consumeClick()) {
             if (wingPilot()) active.switchMode();
         }

@@ -38,6 +38,7 @@ public final class HornetModels {
     }
 
     private static final ModelResourceLocation BASE = model("keyboard"), LID = model("lid");
+    private static final ModelResourceLocation RAIL = model("rail"), CARRIAGE = model("carriage");
     private static final ModelResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
 
     @SubscribeEvent public static void parts(ModelEvent.RegisterAdditional event) {
@@ -47,6 +48,8 @@ public final class HornetModels {
             event.register(model(variant, "propeller"));
         }
         event.register(BASE);
+        event.register(RAIL);
+        event.register(CARRIAGE);
         event.register(LID);
         event.register(SOCKET);
         event.register(USB);
@@ -85,6 +88,13 @@ public final class HornetModels {
             pose.pushPose();
             pose.translate(0,entity.variant().pivot(),0);
             pose.mulPose(entity.orientation(partial));
+            // Local movement relative to the stabilised camera. Keep the lens and HUD steady.
+            float sway = entity.sway(partial);
+            if (sway != 0) {
+                pose.translate(.115f*sway,0,0);
+                pose.mulPose(Axis.YP.rotationDegrees(1.7f*sway));
+                pose.mulPose(Axis.ZP.rotationDegrees(-6.5f*sway));
+            }
             if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
                     && !SkyRangerClient.observing(entity.getId())) part(plane, body, pose, buffers, light);
             else HornetSkin.render(entity, body, pose, buffers, light);
@@ -113,19 +123,23 @@ public final class HornetModels {
 
         @Override public void render(Launcher entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
-            var renderer = Minecraft.getInstance().getItemRenderer();
             var variant = WingVariant.aircraft(entity.aircraft());
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-yaw));
             pose.translate(0,CENTER,0);
-            renderer.renderStatic(frame, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
-                    pose, buffers, entity.level(), entity.getId());
+            part(frame,RAIL,pose,buffers,light);
+            pose.pushPose();
+            double slide = entity.slide(partial);
+            double slope = Math.toRadians(-Launcher.PITCH);
+            pose.translate(0,slide*Math.sin(slope),slide*Math.cos(slope));
+            part(frame,CARRIAGE,pose,buffers,light);
+            pose.popPose();
             if (variant != null) {
                 var mount = variant.mount();
                 pose.translate(mount.x, mount.y - CENTER, mount.z);
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
-                renderer.renderStatic(entity.aircraft(), ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
-                        pose, buffers, entity.level(), entity.getId());
+                part(entity.aircraft(),model(variant,"airframe"),pose,buffers,light);
+                part(entity.aircraft(),model(variant,"propeller"),pose,buffers,light);
             }
             pose.popPose();
             super.render(entity, yaw, partial, pose, buffers, light);

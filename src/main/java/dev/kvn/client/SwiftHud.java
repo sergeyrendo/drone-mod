@@ -33,8 +33,9 @@ public final class SwiftHud {
     }
 
     static float loss(double distance) {
-        double d=Math.max(0,distance-32);
-        return (float)Math.min(.99,d/(490+d)+.17*Math.clamp(d/1800,0,1));
+        // Game distances. Increase the noise fraction continuously as the image weakens.
+        double d = Math.max(0, distance - 32);
+        return (float)Math.min(.99, d / Math.hypot(480, d));
     }
 
     static float reception(Swift drone,float partial) {

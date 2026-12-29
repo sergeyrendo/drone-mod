@@ -174,6 +174,24 @@ public final class Display {
     private static final class DroneCamera extends Camera {
         private final float[] angles = new float[4];
 
+        float follow(Drone drone, float partial, boolean front) {
+            setup(drone.level(), drone, true, false, partial);
+            var forward = drone.orientation(partial).transformPositiveZ(new Vector3f());
+            double horizontal = Math.hypot(forward.x, forward.z);
+            float yaw = (float)Math.toDegrees(Math.atan2(-forward.x, forward.z));
+            float pitch = (float)Math.toDegrees(Math.atan2(-forward.y, horizontal));
+            // Stay above the craft on the pad, with a level horizon through banks.
+            setRotation(yaw + (front ? 180 : 0), 13 + Math.clamp(pitch * (front ? -.55f : .55f), -12f, 46f), 0);
+            double pivot = drone instanceof Hornet wing ? wing.variant().pivot()
+                    : drone instanceof Swift swift ? swift.pivot()
+                    : drone instanceof Mavic mavic ? mavic.bodyOffset() + 4.9 / 40 : Drone.SCALE / 2;
+            var center = drone.getPosition(partial).add(0, pivot + .12, 0);
+            setPosition(center);
+            float distance = getMaxZoom(drone instanceof Hornet ? 4.6f : drone instanceof Swift ? 2.35f : 3f);
+            setPosition(center.subtract(new net.minecraft.world.phys.Vec3(getLookVector()).scale(distance)));
+            return (float)Math.toRadians(67);
+        }
+
         float mount(Drone drone, float partial, float zoom) {
             // Only the FPV model should be visible in its own camera.
             setup(drone.level(), drone, !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
@@ -256,6 +274,11 @@ public final class Display {
     @SubscribeEvent
     public static void frame(RenderGuiEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
+        if (DroneInput.perspective() != 0 && mc.player != null) {
+            renderFeed(mc, VideoDevice.controls(mc.player), event.getPartialTick().getGameTimeDeltaPartialTick(false),
+                    event.getGuiGraphics(), false);
+            return;
+        }
         ItemStack source = receiver(mc);
         if (source.isEmpty()) return;
         renderFeed(mc, source, event.getPartialTick().getGameTimeDeltaPartialTick(false), event.getGuiGraphics(), false);
@@ -271,6 +294,7 @@ public final class Display {
         if (mc.level == null || mc.player == null || mc.player.getVehicle() instanceof dev.kvn.SkyRanger || mc.getOverlay() != null
                 || !mc.gameRenderer.getMainCamera().isInitialized()) return;
         ItemStack stack = VideoDevice.controls(mc.player);
+        if (DroneInput.perspective() != 0) return;
         if (!receiver(mc).isEmpty()) return;
         if (stack.getItem() instanceof Chuyka) {
             long tick = mc.level.getGameTime();
@@ -293,18 +317,26 @@ public final class Display {
             if (stack.isEmpty()) return;
             long tick = mc.level.getGameTime();
             if (tick == lastScreenFrame && StackData.read(stack).getUUID("Drone").equals(lastFeed)
-                    && target != null && target.width == HornetHud.W) {
+                    && target != null && target.width == laptopWidth(mc)) {
                 radio = stack;
                 return;
             }
             lastScreenFrame = tick;
         }
         if (stack.is(KvnMod.CONTROLLER.get()) && mc.player.getItemBySlot(EquipmentSlot.HEAD).is(KvnMod.FPV_GOGGLES.get())) return;
-        if (stack.is(KvnMod.LAPTOP.get())) ensureTarget(HornetHud.W, HornetHud.H);
+        if (stack.is(KvnMod.LAPTOP.get())) {
+            int width = laptopWidth(mc);
+            ensureTarget(width, width * HornetHud.H / HornetHud.W);
+        }
         else ensureTarget(MavicInstruments.W, stack.is(KvnMod.RC_PRO.get()) ? MavicInstruments.H : 484);
         // Keep the LCD out of the camera pass, even when the pilot is in view.
         renderFeed(mc, stack, event.getPartialTick().getGameTimeDeltaPartialTick(false), new GuiGraphics(mc, mc.renderBuffers().bufferSource()), true);
         radio = stack;
+    }
+
+    private static int laptopWidth(Minecraft mc) {
+        int width = mc.getMainRenderTarget().width;
+        return Math.clamp(width / 96 * 96, HornetHud.W, 2 * HornetHud.W);
     }
 
     private static void ensureTarget(int width, int height) {
@@ -394,6 +426,7 @@ public final class Display {
     private static void renderFeed(Minecraft mc, ItemStack source, float partial, GuiGraphics gui, boolean lcd) {
         boolean scanning = source.getItem() instanceof Chuyka;
         Drone drone = scanning ? screenCamera : FlightControl.find(mc.level, source);
+        int perspective = lcd ? 0 : DroneInput.perspective();
         var link = StackData.read(source);
         int ticks = scanning ? 0 : (int) (mc.level.getGameTime() - link.getLong("PoweredAt"));
         int screen = scanning ? 0 : link.getInt("Screen");
@@ -441,8 +474,14 @@ public final class Display {
                 RenderSystem.enableDepthTest();
             }
             int heatMask = 0;
+            if (drone != null && perspective != 0) {
+                // The same remote terrain pass works beyond the player's render distance.
+                // Do not replace the last valid headset image or the laptop depth buffer.
+                capture(mc, drone, partial, (float)main.width / main.height, false, perspective);
+                return;
+            }
             if (drone != null && screen == 0) {
-                heatMask = capture(mc, drone, partial, (float) width / height, thermal);
+                heatMask = capture(mc, drone, partial, (float) width / height, thermal, 0);
             }
             if (scanning && drone == null) {
                 target.bindWrite(true);
@@ -467,6 +506,12 @@ public final class Display {
                 target.bindWrite(true);
             }
             if (!lcd) RenderSystem.clear(GL30.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            // Render the scene at display resolution, retaining the original
+            // logical HUD coordinates and mouse hit boxes.
+            if (lcd && source.is(KvnMod.LAPTOP.get())) {
+                width = HornetHud.W;
+                height = HornetHud.H;
+            }
             RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, width, height, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
             RenderSystem.disableDepthTest();
             if (scanning) {
@@ -524,21 +569,22 @@ public final class Display {
     // Read the world depth before clouds, particles, thermal processing and HUD.
     @SubscribeEvent
     public static void laptopTerrain(RenderLevelStageEvent event) {
-        if (capturing() && event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES
+        if (capturing() && DroneInput.perspective() == 0 && event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES
                 && event.getCamera() == CAMERA && CAMERA.getEntity() instanceof Hornet wing && wing.hasObservationCamera())
             WingDepth.capture(wing,event.getProjectionMatrix());
     }
 
-    private static int capture(Minecraft mc, Drone drone, float partial, float aspect, boolean thermal) {
+    private static int capture(Minecraft mc, Drone drone, float partial, float aspect, boolean thermal, int perspective) {
         WingDepth.invalidate();
         boolean optics = drone instanceof Mavic || drone instanceof Hornet;
-        float fov = CAMERA.mount(drone, partial, optics ? DroneInput.zoom() : 0);
+        float fov = perspective == 0 ? CAMERA.mount(drone, partial, optics ? DroneInput.zoom() : 0)
+                : CAMERA.follow(drone, partial, perspective == 2);
         Matrix4f view = new Matrix4f().rotation(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
-        if (drone instanceof Hornet) HornetHud.setFov(fov);
+        if (perspective == 0 && drone instanceof Hornet) HornetHud.setFov(fov);
         Matrix4f projection = new Matrix4f().perspective(fov,
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
-                optics ? 0.04f : drone instanceof Swift ? 0.069f : 0.45f * Drone.SCALE,
+                optics || perspective != 0 ? 0.04f : drone instanceof Swift ? 0.069f : 0.45f * Drone.SCALE,
                 Math.max(VoxyView.active() ? VoxyView.FAR : 128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         mc.getProfiler().push("kvn_camera");
@@ -550,7 +596,7 @@ public final class Display {
             if (thermal) ThermalMask.begin();
             renderer.renderLevel(mc.getTimer(), false, CAMERA, mc.gameRenderer, mc.gameRenderer.lightTexture(), view, projection);
             // Some renderers omit individual NeoForge stages in the secondary view.
-            if (drone instanceof Hornet wing && wing.hasObservationCamera() && !WingDepth.captured())
+            if (perspective == 0 && drone instanceof Hornet wing && wing.hasObservationCamera() && !WingDepth.captured())
                 WingDepth.capture(wing,projection);
             return thermal ? ThermalMask.draw(mc, partial, view, projection) : 0;
         } finally {

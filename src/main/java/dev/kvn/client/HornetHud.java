@@ -163,6 +163,19 @@ final class HornetHud {
         } else {
             hovered = WingHud.draw(gui,craft,changed,x,y);
         }
+        if (craft.flightTicks() < 0) {
+            var line = craft.awaitingStart()
+                    ? net.minecraft.network.chat.Component.translatable("kvn.wing.start", DroneInput.START.getTranslatedKeyMessage())
+                    : net.minecraft.network.chat.Component.translatable("kvn.wing.starting");
+            var font = Minecraft.getInstance().font;
+            int half = font.width(line) / 2 + 8;
+            gui.pose().pushPose();
+            gui.pose().translate(CX, CY + 85, 0);
+            gui.pose().scale(1.6f, 1.6f, 1);
+            gui.fill(-half, -5, half, 13, 0xd510181d);
+            gui.drawCenteredString(font, line, 0, 0, craft.awaitingStart() ? 0xffffd36a : 0xff75ffae);
+            gui.pose().popPose();
+        }
         // The middle cross already marks the exact click point at rest.
         var controls = DroneInput.wingControls(craft);
         if (!craft.hasObservationCamera() || controls != null && controls.cursor()) {

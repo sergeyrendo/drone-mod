@@ -39,6 +39,7 @@ def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench
 def voxyFpv = project.hasProperty('flightBench') && (project.hasProperty('fpvCheck') || project.hasProperty('fiberCheck') || project.hasProperty('wingCheck')) && project.hasProperty('voxyBench')
 def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
 def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
+        voxyFpv && project.hasProperty('farCheck') ? 'build/voxyTerrainClient' :
         voxyFpv && project.hasProperty('wingCheck') ? 'build/voxyWingClient' :
         voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
         project.hasProperty('wingCheck') && project.hasProperty('farCheck') ? 'build/farWingClient' :
@@ -77,9 +78,13 @@ neoForge {
                     systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
                     systemProperty 'kvn.flight.farCheck', project.hasProperty('farCheck').toString()
+                    systemProperty 'kvn.flight.terrainCheck', project.hasProperty('terrainCheck').toString()
+                    systemProperty 'kvn.flight.stairCheck', project.hasProperty('stairCheck').toString()
+                    systemProperty 'kvn.flight.railCheck', project.hasProperty('railCheck').toString()
                     systemProperty 'kvn.flight.stopCheck', project.hasProperty('flightStopCheck').toString()
                 }
-                programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'
+                def largeScreen = project.hasProperty('terrainCheck')
+                programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', largeScreen ? '1440' : '960', '--height', largeScreen ? '810' : '540'
             }
         }
         server {
