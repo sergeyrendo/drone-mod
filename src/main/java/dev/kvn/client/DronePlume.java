@@ -61,6 +61,7 @@ final class DronePlume extends TextureSheetParticle {
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L ^ BlockPos.containing(center).asLong());
         boolean ground=normal.y>.85;
         int spokes=detail==1 ? 12 : detail==2 ? 8 : 5;
+        if (broad || flash && flashTicks>=12) spokes=Math.max(spokes,9);
         if (flash && flashTicks<12) spokes=Math.min(spokes,detail==1 ? 6 : 4);
         float angle=rng.nextFloat()*Mth.TWO_PI;
         float axis=angle;
@@ -156,10 +157,13 @@ final class DronePlume extends TextureSheetParticle {
         if (perspective<1 && sightline.blocked(eye,center,distance,perspective)) return;
         float t=(age+partial)*clockRate;
         float expand=1-(float)Math.exp(-t*.52f);
-        float unit=perspective*Math.max(1,5*SkyEffectView.pixelSize(distance)*Mth.sqrt(SkyOptics.zoom(partial))/scale);
+        float footprint=SkyEffectView.pixelSize(distance)*Mth.sqrt(SkyOptics.zoom(partial));
+        // A narrow persistent halo lets the flame and outer soot read as
+        // separate volumes when the real core falls below one pixel.
+        float unit=perspective*Math.max(1,4.1f*footprint/scale);
         Vec3 origin=center.subtract(eye).scale(perspective);
         int ambient=VoxyView.loaded(level,x,z) ? super.getLightColor(partial) : LightTexture.pack(0,15);
-        int half=detail==1 && distance<48 && t<25 ? 3 : detail<4 && t<95 ? 2 : 1;
+        int half=detail==1 && distance<48 && t<25 ? 3 : t<25 || detail<4 && t<60 ? 2 : 1;
         for (var l:lobes) {
             if (t>=l.life) continue;
             var p=l.flow.previous.lerp(l.flow.position,partial).subtract(center).scale(unit).add(origin);
@@ -180,15 +184,15 @@ final class DronePlume extends TextureSheetParticle {
                 radius*=(.78f+.75f*t/(t+20)+1.45f*t/(t+125))*(1+.065f*Mth.sin(t*.075f+l.phase));
                 density=(.035f+1.35f*(1-heat)*(1-heat))*(1-t/l.life)*style.finish().density();
                 // Spread the same soot over a wider cross section as it rises.
-                density/=1+Math.max(0,t-38)*.014f;
+                density/=1+Math.max(0,t-32)*.023f;
             } else {
                 float heat=Mth.clamp(1-(t-5.0f)/l.cooling,0,1);
                 if (l.layer==Layer.FLAME) heat*=.79f+.18f*Mth.cos(l.phase+t*.32f);
-                else heat=Math.min(1,heat*(1.1f+.13f*Mth.sin(l.phase)));
+                else heat=Math.min(1,heat*(.97f+.13f*Mth.sin(l.phase)));
                 rgb=temperature(heat);
                 light=LightTexture.FULL_BRIGHT;
                 float f=t/l.life;
-                density=(l.layer==Layer.CORE ? 5.4f : 3.5f)*(1-f*f);
+                density=(l.layer==Layer.CORE ? 4.45f : 2.8f)*(1-f*f);
                 if (lifetime<LIFE) density*=Mth.clamp((26-t)*.24f,0,1);
                 radius*=(1+.25f*expand-.4f*f*f)*(1+.065f*Mth.sin(l.phase+t*.31f));
                 // A hotter pocket inside each flame keeps detail through

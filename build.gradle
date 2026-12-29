@@ -66,6 +66,7 @@ neoForge {
                 if (voxyBench && pantsirBench) systemProperty 'kvn.voxy.benchmark', 'true'
                 if (voxyFpv) systemProperty 'kvn.flight.voxyFpv', 'true'
                 if (voxyBench && project.hasProperty('plumeFrames')) systemProperty 'kvn.plume.frames', 'true'
+                if (voxyBench && project.hasProperty('waveCheck')) systemProperty 'kvn.wave.check', 'true'
                 if (!pantsirBench && !soundBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
@@ -247,6 +248,7 @@ def nativePlatforms = [
         'macos-aarch64': 'libkvn_native.dylib'
 ]
 tasks.named('jar', Jar) {
+    from 'SOUND_CREDITS.md'
     archiveClassifier = universal ? 'universal' : platform
     if (universal) {
         nativePlatforms.each { target, filename ->

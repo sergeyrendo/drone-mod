@@ -153,6 +153,10 @@ public final class NativeClientTest {
             for (int i=0; i<candidates.size(); i++) assert (int)candidates.get(i)==i+1;
         }
         assert FireDetail.fade(0, 0) == 0;
+        for (int i=0;i<=8192;i++) {
+            double x=i/1024.;
+            assert Math.abs(FireDetail.attenuation(x)-Math.exp(-x))<.000008;
+        }
         assert FireDetail.flashFade(0,8)==1 && FireDetail.flashFade(1,8)==1;
         assert FireDetail.impactFade(0,26)==1 && FireDetail.impactFade(26,26)==0;
         assert FireDetail.impactFade(4,26)>.2f && FireDetail.impactFade(12,26)<.1f;
@@ -305,6 +309,10 @@ public final class NativeClientTest {
         assert !SkyDust.sameSurface(new Vec3(0,1,0),normal,normal);
         assert !SkyDust.sameSurface(Vec3.ZERO,normal,normal.reverse());
         assert SkyDust.detail(1024,ParticleStatus.ALL)==2;
+        assert SkyDust.frontCount(1024,1.62f,ParticleStatus.ALL)==24;
+        assert SkyDust.frontCount(544,.38f,ParticleStatus.DECREASED)==5;
+        assert SkyDust.frontCount(1024,1.62f,ParticleStatus.MINIMAL)==0;
+        assert SkyDust.frontCount(1200,1.62f,ParticleStatus.ALL)==0;
         assert SkyDust.detail(1,ParticleStatus.MINIMAL)==2;
         assert SkyDust.detail(1,ParticleStatus.ALL)==8;
         assert SkyDust.density(100)>0.50f;

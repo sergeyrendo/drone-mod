@@ -51,7 +51,12 @@ void main() {
         vec3 p = ray*(t+segment*(0.34+0.32*jitter));
         vec3 local = p-Origin.xyz;
         vec4 raw = field(local);
-        if (raw.r+raw.b<0.012) continue;
+        if (raw.r+raw.b<0.012) {
+            // Empty fuel cells are 0.2 blocks across. Skip the next
+            // sub-sample only when it would still be in this neighbourhood.
+            t+=max(0.0,.18-stepSize);
+            continue;
+        }
         // Stretch the moving eddies vertically. Faster, smaller curls split
         // the top into tongues while the foot remains continuous and anchored.
         vec3 q = p+Flow.xyz;
@@ -62,15 +67,15 @@ void main() {
         local.xz += (roll*.34+curl*.16+fine*.045)*(.14+raw.g);
         local.y -= raw.g*(.35*roll.y+.15*curl.x);
         vec4 gas = field(local);
-        float turbulence = .46*roll.x+.36*curl.y+.18*fine.x;
-        float temp = gas.r*(1.0+turbulence*(.38+1.83*gas.g));
-        float hot = smoothstep(.19,.44,temp);
-        float burn = (.72+5.4*temp)*hot;
+        float turbulence = .40*roll.x+.38*curl.y+.22*fine.x;
+        float temp = gas.r*(1.0+turbulence*(.57+2.28*gas.g));
+        float hot = smoothstep(.245,.355,temp);
+        float burn = (.65+6.5*temp)*hot;
         float smoke = gas.b*max(0.0,.72+.61*roll.y+.43*curl.x+.19*fine.y)*(1.0-hot);
         float density = (burn+smoke)*min(gas.a,raw.a)*smoothstep(.012,.085,raw.r+raw.b);
         if (density<0.002) continue;
-        vec3 flame = mix(vec3(1.02,.12,.018),vec3(1.52,.65,.071),smoothstep(.2,.54,temp));
-        flame += vec3(.20,.61,.58)*smoothstep(.46,.88,temp);
+        vec3 flame = mix(vec3(1.08,.105,.012),vec3(1.52,.64,.052),smoothstep(.29,.55,temp));
+        flame += vec3(.21,.62,.68)*smoothstep(.47,.84,temp);
         vec3 ash = vec3(.165,.148,.14)+vec3(.58,.23,.053)*(1.0-gas.g)*gas.b;
         vec3 color = mix(ash,flame,burn/max(0.0001,smoke+burn));
         float opacity = 1.0-exp(-density*segment);

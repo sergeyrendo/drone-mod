@@ -1,6 +1,31 @@
 # Происхождение звуков KVN FPV
 
-В этой версии двигатели, пролёты, взрывы, разлёт деталей и эффекты «Иглы» собраны из записей с Freesound. Авторских полевых записей конкретных игровых аппаратов нет. Голоса КВН, Swift, Mavic 3T, «Ланцета», «Булавы», Hornet и звуки «Иглы» представляют собой игровые реконструкции по аналогам. Аудио из видеорепортажей или игр в эти эффекты не добавлялось.
+Звуки аппаратов в игре представляют собой реконструкции по аналогам. Взрывы смонтированы из реальных полевых записей Freesound и звуковой дорожки видео Sounds of Changes. Оригинальные записи конкретных моделей БПЛА в игру не включены.
+
+## Взрывы БПЛА в протоколе 29
+
+В `assets/kvn/sounds/flight` находятся 11 профилей. У каждого по три дубля и две дистанции. В таблице ниже «все профили» означает `kvn`, `fpv`, `fpv_vl`, `fpv_ofsp`, `fpv_tbg`, `vog`, `vog17`, `mavic_ofsp`, `lancet`, `hornet`, `bulava`. К префиксу добавляется `_blast`, затем номер 2 или 3 со второго дубля, для дальнего варианта ещё `_far`, затем `.ogg`. Слои поверхности и отражений имеют три дубля без дальнего варианта.
+
+Монтаж выполнен в `scripts/mix_blasts.py`. Оригиналы сведены в моно, обрезаны, выровнены по началу удара, отфильтрованы, изменены по скорости, огибающей и уровню, смешаны и перекодированы в Ogg Vorbis 48 кГц. Для Freesound использованы доступные MP3-превью HQ. Время указано в секундах относительно этих копий и исходной дорожки WebM.
+
+| Автор и материал | Лицензия | Фрагмент и применение |
+|---|---|---|
+| Sounds of Changes, [The Velenje Coal Mine, Blasting, an explosion sound](https://commons.wikimedia.org/wiki/File:The_Velenje_Coal_Mine,_Blasting,_an_explosion_sound.webm) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | 2,961–3,250. Отфильтрованная короткая атака из оригинального видео во всех профилях |
+| KVV_Audio, [EXPLReal_Air Explosion Medium Distance 04_KVV AUDIO_FREE](https://freesound.org/people/KVV_Audio/sounds/883653/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 0,091–0,655. Отклик воздуха во всех профилях, поздний повтор исключён |
+| julujanus, [2024-11-16 0750 field recording czestochowa zawodzie power plant chimney detonation explosion zoom h4npro](https://freesound.org/people/julujanus/sounds/768370/) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | 5,188–7,900. Основа нижней середины во всех профилях, без обрушения |
+| felix.blume, [Dynamite explosion in the mountain](https://freesound.org/people/felix.blume/sounds/251401/) | CC0 | 0,057–5,450. Естественное затухание во всех профилях, отдельная вырезка для `blast_echo` |
+| Evan Cruder, [120527 05 Dynamite 1.WAV](https://freesound.org/people/Evan%20Cruder/sounds/160797/) | CC0 | 0–2,930. Один из ударов каждого профиля и дополнительная середина КВН, ВОГ-17 и Swift VL |
+| Rudmer_Rotteveel, Sharp Explosion [1](https://freesound.org/people/Rudmer_Rotteveel/sounds/336006/), [2](https://freesound.org/people/Rudmer_Rotteveel/sounds/336005/), [4](https://freesound.org/people/Rudmer_Rotteveel/sounds/336011/) | CC0 | 0–0,290. Три ближние атаки всех профилей |
+| unfa, [Outdoor Distant Explosion](https://freesound.org/people/unfa/sounds/613669/) | CC0 | 2,950–5,600. Все дальние дубли |
+| Sheyvan, [Gravel Stone Dirt Debris Falling Small 1 10](https://freesound.org/people/Sheyvan/sounds/569743/) | CC0 | Отдельные фрагменты 0,140–3,360. `blast_soil` и `blast_stone` |
+| Doshke, [Hard Plastic Crack](https://freesound.org/people/Doshke/sounds/825839/) | CC0 | 0,232–0,397. Ближний хруст рам КВН, Swift и крыльев |
+| Bexhillcollege, [Thrown Object](https://freesound.org/people/Bexhillcollege/sounds/272065/) | CC0 | 0,030–0,810. Короткая вибрация `blast_metal` |
+
+Только для сравнения прослушаны [KVV_Audio](https://freesound.org/people/KVV_Audio/sounds/788692/) и [EveningKyiv](https://freesound.org/people/EveningKyiv/sounds/752681/) под [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Фрагменты этих двух записей в файлах мода и мастерах отсутствуют.
+
+## Исходные звуки полёта, техники, «Иглы» и предыдущего монтажа
+
+Следующая таблица документирует и прошлую версию. Для взрывов аппаратов в текущей сборке применяется таблица протокола 29.
 
 ## Лицензированные записи
 
@@ -41,7 +66,7 @@
 ## Имена файлов и обработка
 
 - В каталоге `assets/kvn/sounds/flight` добавьте к имени из таблицы расширение `.ogg`. Для шести префиксов `kvn`, `fpv`, `mavic`, `lancet`, `bulava`, `hornet` у каждого `_start`, `_fly` и `_stop` есть парная версия с суффиксом `_far`. К каждому `_stop`, кроме Mavic, подмешан замедляющийся основной мотор. В `_frame` смешаны фильтрованный мотор и обдув. Эти файлы оставлены для совместимости, мод больше их не воспроизводит.
-- Обдув идёт в `_air`, `_flyby`, `_frame`, а у КВН и Swift также в `_up`. Взрывы пяти групп `kvn`, `fpv`, `hornet`, `drop` и `air` используют окончания `_blast`, `_blast2` и `_blast3` и их копии `_far`. У КВН и Swift все шесть файлов взрыва побайтно совпадают с Hornet, включая дальние версии. Дубли 1–3 в таблице соответствуют этим окончаниям. В воздухе нет слоя осыпающегося грунта. Для разлёта деталей Hornet также созданы парные варианты `_far`.
+- Обдув идёт в `_air`, `_flyby`, `_frame`, а у КВН и Swift также в `_up`. Прежние профили `air` и `drop` сохранены для «Иглы». Для разлёта деталей Hornet также созданы парные варианты `_far`.
 - Файлы `igla_*.ogg` лежат в `assets/kvn/sounds`. Для сигналов интерфейса из записи висения выделены две узкие частотные полосы. У поиска громкость пульсирует. Отдельный игровой маячок `flight/locator.ogg` и `flight/locator_far.ogg` сохранили прежний синтезированный тройной сигнал. В 114 заменённых звуках и 82 резервных нет слоёв из генератора звуков предыдущего комплекта.
 - Резерв находится в `reserve/<модель>/<модель>_<слой>.ogg`. Из основного `fly` получены пуск и остановка. Подробный список имён есть в `ingame.csv` и `reserve.csv` комплекта мастеров. Студийный пример KVN-Field использует декодированные игровые Ogg, KVN-Client и KVN-Flyby записаны на выходе звукового движка игры.
 

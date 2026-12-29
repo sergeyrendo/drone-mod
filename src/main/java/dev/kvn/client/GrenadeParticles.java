@@ -2,6 +2,7 @@ package dev.kvn.client;
 
 import dev.kvn.Grenade;
 import dev.kvn.GrenadeBurst;
+import dev.kvn.FlightNoise;
 import dev.kvn.KvnMod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -33,19 +34,20 @@ public final class GrenadeParticles {
         if (mc.level == null) return;
         float scale=burst.kind().particleSize() / Grenade.Kind.OFSP_25.particleSize();
         if (burst.impact() != null) {
-            var sound=burst.origin()==GrenadeBurst.Origin.KVN ? KvnMod.KVN_BLAST : KvnMod.FPV_BLAST;
+            var sound=FlightNoise.Blast.of(burst).sound();
             var point=burst.center().add(burst.impact().vector().scale(.08));
-            DroneAudio.explosion(mc,sound,point,1,false);
+            DroneAudio.detonation(mc,sound,point,1,burst.impact().kind());
             SkyParticles.aircraftBlast(burst.center(),burst.impact().round(),SkyParticles.AIRFRAME_BLAST_SCALE,burst.impact());
             return;
         }
         Vec3 p = burst.center();
         // The existing missile impact shares this packet with Mavic drops.
-        DroneAudio.explosion(mc,KvnMod.DROP_BLAST,p,scale,!DroneAudio.surface(mc,p,.45));
         if (burst.iglaImpact()) {
+            DroneAudio.explosion(mc,KvnMod.DROP_BLAST,p,scale,!DroneAudio.surface(mc,p,.45));
             iglaFlash(p);
             return;
         }
+        DroneAudio.detonation(mc,FlightNoise.Blast.of(burst).sound(),p,scale,DroneAudio.contact(mc,p,.45));
         // Mavic releases use the ordinary grenade packet, including the
         // authoritative fragment paths. Use the same volume as the other drones.
         SkyParticles.aircraftBlast(p,mc.level.getGameTime(),scale,null);

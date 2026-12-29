@@ -79,8 +79,9 @@ final class SkyBlast extends TextureSheetParticle {
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L);
         radius=(air ? 1.34f : 1.04f)*scale;
         int arms=detail==1 ? 12 : detail==2 ? 8 : 5;
-        if (missile) arms+=detail==1 ? 6 : 2;
+        if (missile) arms+=6;
         layers=detail==1 ? 15 : detail==2 ? 10 : 5;
+        if (missile) layers=Math.max(layers,10);
         int stride=flash==null ? 3 : 2;
         cells=new Cell[stride-1+arms*stride];
         cellCount=cells.length;

@@ -8,6 +8,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import dev.kvn.KvnMod;
+import dev.kvn.SkyBurst;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
@@ -196,21 +197,38 @@ public final class DroneAudio {
         return false;
     }
 
-    private record Wave(long arrival,Vec3 point,KvnMod.FlightSound sound,float gain,float pitch) {}
-    private static final PriorityQueue<Wave> waves=new PriorityQueue<>(Comparator.comparingLong(Wave::arrival));
-
-    private static boolean aircraft(KvnMod.FlightSound pair) {
-        return pair==KvnMod.HORNET_BLAST || pair==KvnMod.KVN_BLAST || pair==KvnMod.FPV_BLAST;
+    static SkyBurst.Kind contact(Minecraft mc,Vec3 p,double reach) {
+        if (mc.player==null || mc.level==null || !VoxyView.loaded(mc.level,p.x,p.z))
+            return SkyBurst.Kind.AIRBURST;
+        SkyBurst.Kind result=SkyBurst.Kind.AIRBURST;
+        double nearest=reach*reach+.0001;
+        for (var side:Direction.values()) {
+            var hit=mc.level.clip(new ClipContext(p,p.relative(side,reach),ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE,mc.player));
+            if (hit.getType()!=HitResult.Type.BLOCK) continue;
+            double d=p.distanceToSqr(hit.getLocation());
+            if (d<nearest) {
+                nearest=d;
+                result=SkyBurst.material(mc.level,hit.getBlockPos());
+            }
+        }
+        return result;
     }
 
+    private record Wave(long arrival,Vec3 point,KvnMod.FlightSound sound,float gain,float pitch,SkyBurst.Kind material) {}
+    private static final PriorityQueue<Wave> waves=new PriorityQueue<>(Comparator.comparingLong(Wave::arrival));
+
     static void explosion(Minecraft mc,KvnMod.FlightSound pair,Vec3 p,float scale,boolean air) {
+        detonation(mc,air ? KvnMod.AIR_BLAST : pair,p,scale,SkyBurst.Kind.AIRBURST);
+    }
+
+    static void detonation(Minecraft mc,KvnMod.FlightSound sound,Vec3 p,float scale,SkyBurst.Kind material) {
         if (mc.player==null || mc.level==null) return;
-        var sound=air ? KvnMod.AIR_BLAST : pair;
         double range=ear(mc).distanceTo(p);
         if (range>=sound.radius()) return;
         int wait=delay(range);
         float pitch=Mth.clamp(1.19f-.19f*scale,.88f,1.12f)+random.nextFloat()*.06f-.03f;
-        var wave=new Wave(clock+wait,p,sound,Mth.clamp(.56f+.44f*scale,.55f,1.08f),pitch);
+        var wave=new Wave(clock+wait,p,sound,Mth.clamp(.56f+.44f*scale,.55f,1.08f),pitch,material);
         if (wait==0) hear(mc,wave);
         else if (waves.size()<256) waves.add(wave);
     }
@@ -227,11 +245,29 @@ public final class DroneAudio {
         if (wall) gain*=.48f;
         float t=Math.clamp(((float)distance-12)/80,0,1);
         float far=wall ? .97f+.03f*t : t*t*(3-2*t);
-        long take=seed(sound);
-        blast(mc,p,sound.near().get(),gain*Mth.sqrt(1-far),wave.pitch,take);
-        blast(mc,p,sound.far().get(),gain*Mth.sqrt(far),wave.pitch,take);
-        if (aircraft(sound) && distance<KvnMod.HORNET_BREAK.radius())
-            playAt(mc,KvnMod.HORNET_BREAK,p,CHANNEL,.68f,1,0);
+        long take=blastSeed(sound);
+        // The two stems share an attack. Linear gains preserve headroom at
+        // the crossover and only one clock schedules both perspectives.
+        blast(mc,p,sound.near().get(),gain*(1-far),wave.pitch,take);
+        blast(mc,p,sound.far().get(),gain*far,wave.pitch,take);
+        if (sound==KvnMod.AIR_BLAST || sound==KvnMod.DROP_BLAST) return;
+        if (wall && distance<512)
+            blast(mc,p,KvnMod.BLAST_ECHO.get(),gain*.32f,wave.pitch,take);
+        if (wall || distance>=48) return;
+        var debris=switch (wave.material) {
+            case WOOD,SOIL -> KvnMod.BLAST_SOIL;
+            case STONE,GLASS -> KvnMod.BLAST_STONE;
+            case METAL -> KvnMod.BLAST_METAL;
+            default -> null;
+        };
+        float close=FireDetail.fade(distance*distance,48);
+        if (debris!=null) {
+            float scatter=sound==KvnMod.SWIFT_OFSP || sound==KvnMod.MAVIC_OFSP ? .35f :
+                    sound==KvnMod.SWIFT_TBG || sound==KvnMod.FPV_BLAST ? .13f : .23f;
+            blast(mc,p,debris.get(),gain*close*scatter,wave.pitch,take);
+        }
+        if (sound==KvnMod.HORNET_BLAST)
+            playAt(mc,KvnMod.HORNET_BREAK,p,CHANNEL,.22f*close,1,0);
     }
 
     private static void blast(Minecraft mc,Vec3 p,SoundEvent sound,float gain,float pitch,long seed) {
@@ -250,10 +286,7 @@ public final class DroneAudio {
         return seed;
     }
 
-    private static long seed(KvnMod.FlightSound pair) {
-        if (pair!=KvnMod.AIR_BLAST && pair!=KvnMod.DROP_BLAST && pair!=KvnMod.HORNET_BLAST
-                && pair!=KvnMod.KVN_BLAST && pair!=KvnMod.FPV_BLAST) return random.nextLong();
-        if (aircraft(pair)) pair=KvnMod.HORNET_BLAST;
+    private static long blastSeed(KvnMod.FlightSound pair) {
         long seed=takeSeed(random,takes.getOrDefault(pair,-1));
         takes.put(pair,RandomSource.create(seed).nextInt(3));
         return seed;
@@ -271,7 +304,7 @@ public final class DroneAudio {
         float blend=farMix(range,pair.radius(),wall?1:0);
         float gain=volume*(wall?.45f:1f);
         // Pick the same take from the two matching sound banks at crossfade distances.
-        long seed=seed(pair);
+        long seed=random.nextLong();
         play(mc,p,source,pair.near().get(),gain*Mth.sqrt(1-blend),pitch,wait,seed);
         play(mc,p,source,pair.far().get(),gain*Mth.sqrt(blend),pitch,wait,seed);
     }

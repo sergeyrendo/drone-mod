@@ -277,19 +277,16 @@ public final class FlightControl {
 
     static void broadcast(ServerLevel level, GrenadeBurst burst) {
         var pos = burst.center();
-        int radius=burst.origin()==GrenadeBurst.Origin.GRENADE ? 96 : 512;
+        int radius=burst.iglaImpact() ? 96 : SkyBurst.VIEW_RANGE;
         FlightNoise.Report audio=null;
         for (var player : level.players()) {
             if (player.distanceToSqr(pos) <= radius * radius || DroneView.sees(player, pos)) {
                 PacketDistributor.sendToPlayer(player, burst);
             } else {
                 if (audio==null) {
-                    var type=switch (burst.origin()) {
-                        case KVN -> FlightNoise.Blast.KVN;
-                        case FPV -> FlightNoise.Blast.SWIFT;
-                        case GRENADE -> level.noCollision(new net.minecraft.world.phys.AABB(pos,pos).inflate(.45))
-                                ? FlightNoise.Blast.AIR : FlightNoise.Blast.DROP;
-                    };
+                    var type=FlightNoise.Blast.of(burst);
+                    if (burst.iglaImpact() && !level.noCollision(new net.minecraft.world.phys.AABB(pos,pos).inflate(.45)))
+                        type=FlightNoise.Blast.DROP;
                     float scale=burst.impact()==null ? burst.kind().particleSize()/Grenade.Kind.OFSP_25.particleSize() : 1;
                     audio=new FlightNoise.Report(pos,type,scale);
                 }
@@ -404,7 +401,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("28");
+        var registrar = event.registrar("29");
         registrar.optional().playToClient(IGLA_FLASH,StreamCodec.of(
                 (buf,flash)->buf.writeVec3(flash.point()),buf->new IglaFlash(buf.readVec3())),
                 (flash,ctx)->dev.kvn.client.GrenadeParticles.iglaFlash(flash.point()));

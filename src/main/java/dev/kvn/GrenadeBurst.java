@@ -37,7 +37,7 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
 
     @Override public Type<GrenadeBurst> type() { return FlightControl.GRENADE_BURST; }
 
-    // Protocol 28 reserves the pathless OFSP packet for Igla. A real OFSP drop
+    // The pathless OFSP packet is reserved for Igla. A real OFSP drop
     // always carries its 48 server-computed fragments, even on a direct hit.
     public boolean iglaImpact() {
         return origin==Origin.GRENADE && kind==Grenade.Kind.OFSP_25 && paths.isEmpty();
@@ -60,7 +60,7 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
         var paths = fragments(level, source, owner, center, kind);
         var burst = source instanceof Swift swift ? droneImpact(level, swift, center, kind)
                 : new GrenadeBurst(center, kind, paths);
-        if (burst.origin()==Origin.GRENADE) GroundBurst.send(level,source,center,.86f,.45,96);
+        if (burst.origin()==Origin.GRENADE) GroundBurst.send(level,source,center,.86f,.45,SkyBurst.VIEW_RANGE);
         blast.finalizeExplosion(false);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked = true);
         FlightControl.broadcast(level, burst);

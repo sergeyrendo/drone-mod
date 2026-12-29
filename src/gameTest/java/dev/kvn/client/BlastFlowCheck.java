@@ -6,6 +6,12 @@ import net.minecraft.world.phys.Vec3;
 
 /** Check the same collision shapes as the visible LANCET scene. */
 public final class BlastFlowCheck {
+    public static void fire(String frame) {
+        int rows=FireVolume.transferredRows();
+        com.mojang.logging.LogUtils.getLogger().info("Fire atlas {} transferred {} of 768 rows",frame,rows);
+        if (rows<=0 || rows>768) throw new AssertionError("Missing volume at "+frame);
+    }
+
     public static void vents(ClientLevel level,BlockPos source,boolean sealed) {
         for (var direction:java.util.List.of(net.minecraft.core.Direction.EAST,net.minecraft.core.Direction.UP,
                 net.minecraft.core.Direction.NORTH,net.minecraft.core.Direction.WEST)) {

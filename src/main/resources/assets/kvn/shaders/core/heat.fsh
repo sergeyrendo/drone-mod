@@ -37,22 +37,40 @@ vec3 pressure(vec4 wave, float gain, vec3 ray, float depth, vec3 right, vec3 up,
     if (gain <= 0.0) return vec3(0.0);
     float radius = wave.w;
     float along = dot(wave.xyz, ray);
-    float width = max(0.13 + 0.068*radius,1.55*along*pixel);
-    if (along < 0.0 || along - radius > depth + width) return vec3(0.0);
-    float separation = length(ray*min(along,depth)-wave.xyz);
-    float x = (separation-radius)/width;
-    float rim = exp(-x*x*1.55);
-    float wake = exp(-1.65*(x+1.23)*(x+1.23));
-    float contact = (length(ray*depth-wave.xyz)-radius)/width;
-    float surface = exp(-contact*contact*1.45);
-    vec2 dir = -vec2(dot(right,wave.xyz),dot(up,wave.xyz));
-    dir /= max(0.04,length(dir));
-    float farMix = smoothstep(40.0,160.0,along);
-    float fade = gain*smoothstep(0.0,0.45,radius);
-    float bend = rim - 0.58*wake + 0.52*surface;
-    float contrast = mix(1.0,3.2,farMix);
-    float refraction = max(0.36,min(1.0,24.0/max(1.0,along)));
-    return vec3(dir*bend*refraction,(0.072*rim + 0.042*surface - 0.047*wake)*contrast)*fade;
+    float width = max(.15+.19*radius,1.65*along*pixel);
+    float outer = radius+width;
+    vec3 transverse = ray*along-wave.xyz;
+    float chord2 = outer*outer-dot(transverse,transverse);
+    if (chord2<=0.0 || along+outer<=0.0 || along-outer>=depth) return vec3(0.0);
+    // Integrate the front and back of a thick shell up to the first opaque
+    // surface. Skip the hollow centre and keep eddies fixed in world space.
+    float chord = sqrt(chord2);
+    float inner = max(0.0,radius-1.65*width);
+    float gap = sqrt(max(0.0,inner*inner-dot(transverse,transverse)));
+    float distant = smoothstep(48.0,256.0,along);
+    vec3 sum = vec3(0);
+    for (int side=0;side<2;side++) {
+        float a = max(0.0,along+(side==0 ? -chord : gap));
+        float b = min(depth,along+(side==0 ? -gap : chord));
+        if (b<=a) continue;
+        float ds=(b-a)*.25;
+        for (int i=0;i<4;i++) {
+            vec3 q = ray*(a+(float(i)+.5)*ds)-wave.xyz;
+            vec3 n = q/max(.001,length(q));
+            float swirl = dot(sin(n.zxy*8.0+sin(n.yzx*5.0)+.12*radius),vec3(.27,.38,.35));
+            float x = (length(q)-radius)/width+.54*swirl;
+            float haze = .28+.72*smoothstep(-.6,.7,swirl+.23*n.y);
+            float mass = (1.0-smoothstep(.06,.88,abs(x)))*haze;
+            float wake = .40*(1.0-smoothstep(.04,.76,abs(x+.94)));
+            float lit = .60+.40*max(0.0,dot(n,vec3(.45,.82,-.35)));
+            vec2 normal = vec2(dot(right,n),dot(up,n));
+            float transit = mass*lit-wake*.65*haze;
+            sum += vec3(normal*(mass-wake)*(side==0 ? 1.0 : -.32),
+                        transit*(side==0 ? 1.0 : .42))*ds;
+        }
+    }
+    sum *= gain*smoothstep(0.0,.45,radius)/max(.01,sqrt(outer*width));
+    return sum*vec3(vec2(mix(.86,.42,distant)),mix(.085,.32,distant));
 }
 
 void main() {

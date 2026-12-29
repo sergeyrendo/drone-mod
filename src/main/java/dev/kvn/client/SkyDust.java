@@ -62,6 +62,14 @@ final class SkyDust extends TextureSheetParticle {
 
     static boolean mergeDust(boolean ground,int age) { return !ground || age<=4; }
 
+    static int frontCount(double range,float energy,ParticleStatus quality) {
+        if (quality==ParticleStatus.MINIMAL || range>dev.kvn.SkyBurst.VIEW_RANGE) return 0;
+        // Distant impacts still move in world space. Use fewer distinct
+        // trajectories when their projected spacing falls below a pixel.
+        int full=energy>=1 ? (range>84 ? 24 : 48) : (range>84 ? 10 : 16);
+        return FireDetail.budget(quality,full);
+    }
+
     static void emit(ClientLevel level, Vec3 point, Vec3 normal, Kind kind,
                      SpriteSet textures, ParticleRenderType sheet,float size,float waveSize) {
         if (tint(kind)==0) return;
@@ -100,9 +108,8 @@ final class SkyDust extends TextureSheetParticle {
         flow=ground ? new BlastFlow[puffs.length] : null;
         this.waveSize=waveSize;
         var mc=Minecraft.getInstance();
-        int rays=ground && active.size()<12 && mc.options.particles().get()!=ParticleStatus.MINIMAL &&
-                point.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())<84*84 ?
-                FireDetail.budget(mc.options.particles().get(),waveSize>=1 ? 48 : 16) : 0;
+        int rays=ground && active.size()<12 ? frontCount(point.distanceTo(mc.gameRenderer.getMainCamera().getPosition()),
+                waveSize,mc.options.particles().get()) : 0;
         front=new Front[rays];
         float start=random.nextFloat()*Mth.TWO_PI;
         for (int i=0;i<rays;i++) {
@@ -237,7 +244,8 @@ final class SkyDust extends TextureSheetParticle {
         int count=detail(range,Minecraft.getInstance().options.particles().get());
         if (active.size()>12 || t>240) count=Math.min(count,4);
         if (ground) {
-            renderGround(out,camera,t,x,y,z,size*this.size,opacity,count);
+            float screenScale=FireDetail.waveScale(waveSize,SkyEffectView.pixelSize(range))/waveSize;
+            renderGround(out,camera,t,x,y,z,size*this.size,opacity,count,scale*screenScale);
             return;
         }
         // Wall dust from an airframe hit falls out quickly. The rising
@@ -277,8 +285,8 @@ final class SkyDust extends TextureSheetParticle {
     }
 
     private void renderGround(VertexConsumer out,Camera camera,float t,float x,float y,float z,
-                              float unit,float opacity,int detail) {
-        if (detail>2 && t<FireDetail.waveTicks(waveSize)+10) {
+                              float unit,float opacity,int detail,float waveUnit) {
+        if (front.length>0 && t<FireDetail.waveTicks(waveSize)+10) {
             int color=material==Kind.SOIL ? style.finish().soil() : style.finish().stone();
             int flash=LightTexture.pack(Math.max(LightTexture.block(light),
                     Math.round(15*FireDetail.waveGain(t,waveSize))),LightTexture.sky(light));
@@ -286,13 +294,14 @@ final class SkyDust extends TextureSheetParticle {
                 var f=front[i];
                 float rest=Math.max(0,t-f.stop);
                 if (rest>=10) continue;
-                Vec3 at=(age>f.stop ? f.path.position : f.path.previous.lerp(f.path.position,t-age)).subtract(camera.getPosition());
+                Vec3 at=(age>f.stop ? f.path.position : f.path.previous.lerp(f.path.position,t-age)).subtract(center);
                 var puff=puffs[i%puffs.length];
-                float width=(.44f+.57f*waveSize)*puff.radius*(.66f+.35f*t/(t+2)+rest*.08f);
+                float width=(.44f+.57f*waveSize)*puff.radius*(.66f+.35f*t/(t+2)+rest*.08f)*waveUnit;
                 float density=(.24f+.25f*(float)puff.offset.y)*Math.min(1,t*.62f)*(1-rest*.1f);
+                if (detail==2) { width*=1.55f; density*=1.44f; }
                 float lift=width*(.10f+.038f*rest);
-                volume(out,camera,puff.texture,(float)at.x,(float)at.y+lift,(float)at.z,width,
-                        .16f+.035f*rest,f.angle+t*.04f,1,density,color,flash);
+                volume(out,camera,puff.texture,x+waveUnit*(float)at.x,y+waveUnit*(float)at.y+lift,
+                        z+waveUnit*(float)at.z,width,.16f+.035f*rest,f.angle+t*.04f,1,density,color,flash);
             }
         }
         int count=detail==8 ? puffs.length : detail==4 ? 16 : 9;

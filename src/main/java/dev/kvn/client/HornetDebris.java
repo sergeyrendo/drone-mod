@@ -62,7 +62,8 @@ public final class HornetDebris {
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
         Vec3 p=burst.center();
-        DroneAudio.explosion(mc,KvnMod.HORNET_BLAST,p,1,false);
+        DroneAudio.detonation(mc,dev.kvn.FlightNoise.Blast.wing(burst.variant()).sound(),p,1,
+                DroneAudio.contact(mc,p,.95));
         double distance=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;

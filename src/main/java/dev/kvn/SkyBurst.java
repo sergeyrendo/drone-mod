@@ -56,7 +56,7 @@ public record SkyBurst(long round, Kind kind, Vec3 point, Vec3 vector) implement
                 Vec3.atLowerCornerOf(hit.block().getDirection().getNormal()));
     }
 
-    static Kind material(ServerLevel level,net.minecraft.core.BlockPos pos) {
+    public static Kind material(net.minecraft.world.level.Level level,net.minecraft.core.BlockPos pos) {
         var state = level.getBlockState(pos);
         var sound = state.getSoundType(level,pos,null);
         Kind kind;

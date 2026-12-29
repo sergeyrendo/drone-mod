@@ -54,18 +54,60 @@ public final class FlightNoise {
         }
     }
 
-    public enum Blast { KVN, SWIFT, WING, DROP, AIR }
+    public enum Blast {
+        KVN, SWIFT, WING, DROP, AIR, SWIFT_VL, SWIFT_OFSP, SWIFT_TBG, LANCET, BULAVA, VOG, VOG17, MAVIC_OFSP;
+
+        public static Blast wing(WingVariant variant) {
+            return switch (variant) {
+                case HORNET -> WING;
+                case LANCET -> LANCET;
+                case BULAVA -> BULAVA;
+            };
+        }
+
+        // KVN's block selector does not survive conversion to a flying drone.
+        // Its generic OFSP marker must not change the airframe's sound.
+        public static Blast of(GrenadeBurst burst) {
+            return switch (burst.origin()) {
+                case KVN -> KVN;
+                case FPV -> switch (burst.kind()) {
+                    case PG_7VL -> SWIFT_VL;
+                    case OFSP_25 -> SWIFT_OFSP;
+                    case TBG_7V -> SWIFT_TBG;
+                    default -> SWIFT;
+                };
+                case GRENADE -> switch (burst.kind()) {
+                    case VOG -> VOG;
+                    case VOG_17 -> VOG17;
+                    case OFSP_25 -> burst.iglaImpact() ? AIR : MAVIC_OFSP;
+                    default -> DROP;
+                };
+            };
+        }
+
+        public KvnMod.FlightSound sound() {
+            return switch (this) {
+                case KVN -> KvnMod.KVN_BLAST;
+                case SWIFT -> KvnMod.FPV_BLAST;
+                case SWIFT_VL -> KvnMod.SWIFT_VL;
+                case SWIFT_OFSP -> KvnMod.SWIFT_OFSP;
+                case SWIFT_TBG -> KvnMod.SWIFT_TBG;
+                case WING -> KvnMod.HORNET_BLAST;
+                case LANCET -> KvnMod.LANCET_BLAST;
+                case BULAVA -> KvnMod.BULAVA_BLAST;
+                case VOG -> KvnMod.VOG_BLAST;
+                case VOG17 -> KvnMod.VOG17_BLAST;
+                case MAVIC_OFSP -> KvnMod.MAVIC_OFSP;
+                case DROP -> KvnMod.DROP_BLAST;
+                case AIR -> KvnMod.AIR_BLAST;
+            };
+        }
+    }
 
     public record Report(Vec3 point,Blast blast,float scale) implements CustomPacketPayload {
         @Override public Type<Report> type() { return FlightControl.REPORT; }
         public KvnMod.FlightSound sound() {
-            return switch (blast) {
-                case KVN -> KvnMod.KVN_BLAST;
-                case SWIFT -> KvnMod.FPV_BLAST;
-                case WING -> KvnMod.HORNET_BLAST;
-                case DROP -> KvnMod.DROP_BLAST;
-                case AIR -> KvnMod.AIR_BLAST;
-            };
+            return blast.sound();
         }
         void write(FriendlyByteBuf buf) {
             buf.writeVec3(point);

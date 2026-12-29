@@ -2,6 +2,7 @@ package dev.kvn.client;
 
 import dev.kvn.Drone;
 import dev.kvn.FlightNoise;
+import dev.kvn.SkyBurst;
 import dev.kvn.Grenade;
 import dev.kvn.GrenadeBurst;
 import dev.kvn.IglaMissile;
@@ -150,6 +151,18 @@ public final class FlightSoundCheck {
         if (t==430) signal.clear(mc);
         if (t%200==0) System.out.println("SOUND_TICK "+t);
         var p=mc.player.getEyePosition().add(0,1,3);
+        if (t>=655 && t<=1105 && (t-655)%50==0) {
+            int i=(t-655)/50;
+            var banks=java.util.List.of(KvnMod.VOG_BLAST,KvnMod.VOG17_BLAST,KvnMod.MAVIC_OFSP,KvnMod.FPV_BLAST,
+                    KvnMod.SWIFT_VL,KvnMod.SWIFT_OFSP,KvnMod.SWIFT_TBG,KvnMod.LANCET_BLAST,KvnMod.HORNET_BLAST,KvnMod.BULAVA_BLAST);
+            var ground=switch (i) {
+                case 1,5 -> SkyBurst.Kind.STONE;
+                case 4 -> SkyBurst.Kind.METAL;
+                case 7,8,9 -> SkyBurst.Kind.AIRBURST;
+                default -> SkyBurst.Kind.SOIL;
+            };
+            DroneAudio.detonation(mc,banks.get(i),p,1,ground);
+        }
         if (t<1200) {
             if (t==630) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
             if (t==770) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
@@ -202,6 +215,11 @@ public final class FlightSoundCheck {
             DroneAudio.receive(new FlightNoise.Report(p.add(t==1770 ? 1024 : -2048,0,0),which,1));
         } else if (t==2060) {
             System.out.println("SOUND_EVENTS "+starts);
+            for (String id:new String[]{"vog_blast","vog17_blast","mavic_ofsp_blast","fpv_blast","fpv_vl_blast",
+                    "fpv_ofsp_blast","fpv_tbg_blast","lancet_blast","hornet_blast","bulava_blast","blast_metal"})
+                if (starts.getOrDefault("flight_"+id,0)!=1) throw new AssertionError(id);
+            if (starts.getOrDefault("flight_blast_soil",0)!=4 || starts.getOrDefault("flight_blast_stone",0)!=2)
+                throw new AssertionError("Unexpected surface layer count");
             if (starts.keySet().stream().anyMatch(k->k.endsWith("_frame")))
                 throw new AssertionError("Unexpected sound from drone camera");
             for (String id:new String[]{"flight_hornet_flyby","flight_bulava_flyby","flight_lancet_flyby",

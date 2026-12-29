@@ -32,10 +32,16 @@ public final class FireVolume {
     private static final List<FireVolume> fields=new ArrayList<>();
     private static ShaderInstance shader;
     private static DynamicTexture fuel,noise;
-    private static boolean dirty;
+    private boolean visible,uploaded;
     private final List<FireFront> sources=new ArrayList<>();
     private AABB bounds;
-    private int width,height,depth,columns,row;
+    private int width,height,depth,columns,row,rows;
+
+    static int transferredRows() {
+        int count=0;
+        for (var f:fields) if (f.uploaded) count+=f.rows;
+        return count;
+    }
 
     @SubscribeEvent public static void register(RegisterShadersEvent e) throws IOException {
         e.registerShader(new ShaderInstance(e.getResourceProvider(),
@@ -44,7 +50,6 @@ public final class FireVolume {
 
     static void reset() {
         fields.clear();
-        dirty=false;
     }
 
     @SubscribeEvent public static void unload(LevelEvent.Unload e) {
@@ -59,10 +64,10 @@ public final class FireVolume {
         if (live.isEmpty()) return;
         var hooks=FireClientHooks.get();
         var pending=new ArrayList<FireFront>();
+        boolean normal=shader!=null && !hooks.thermalFlame();
         for (var f:live) {
             f.integrated=false;
-            if (shader!=null && f.isAlive()
-                    && !hooks.thermalFlame() && hooks.drawFlame(f)) pending.add(f);
+            if (normal && f.isAlive() && hooks.drawFlame(f)) pending.add(f);
         }
         // Prefer entire near fires if a very large forest fire exhausts the atlas.
         pending.sort(Comparator.comparingDouble(f->-eye.distanceToSqr(f.base)));
@@ -90,8 +95,6 @@ public final class FireVolume {
             fields.add(volume);
             for (var f:volume.sources) f.integrated=true;
         }
-        fields.sort(Comparator.comparingDouble(v->-v.bounds.getCenter().distanceToSqr(eye)));
-        dirty=true;
     }
 
     private static Vec3 start(FireFront f) {
@@ -121,13 +124,13 @@ public final class FireVolume {
         depth=Mth.ceil((bounds.maxZ-z)*GRID)+1;
         columns=SIDE/width;
         bounds=new AABB(x,y,z,x+(width-1.)/GRID,y+(height-1.)/GRID,z+(depth-1.)/GRID);
-        return columns==0 ? SIDE+1 : row+depth*((height+columns-1)/columns);
+        rows=columns==0 ? SIDE+1 : depth*((height+columns-1)/columns);
+        return row+rows;
     }
 
     // Contributions overlap before shading. A pair of neighbouring sources
     // sustains almost the same heat halfway between them as at either centre.
     private void fill(NativeImage image) {
-        int rows=depth*((height+columns-1)/columns);
         image.fillRect(0,row,SIDE,rows,0);
         for (var f:sources) {
             var source=start(f);
@@ -140,7 +143,12 @@ public final class FireVolume {
             double radius=Math.clamp(f.breadth*.91,.72,1.72);
             double spread=Math.max(1.52,1.48*radius);
             double opacity=f.opacity(.5f);
+            if (opacity<=0) continue;
             double heat=.82+.18*f.intensity;
+            double radial=1/(radius*radius);
+            int alphaByte=(int)(opacity*255);
+            double x0=limits.minX-bounds.minX,x1=limits.maxX-bounds.minX;
+            double z0=limits.minZ-bounds.minZ,z1=limits.maxZ-bounds.minZ;
             int y0=Math.max(0,Mth.floor((base.y+Math.min(axis.y,0)-1)*GRID));
             int y1=Math.min(height,Mth.ceil((base.y+Math.max(axis.y,0)+1.9)*GRID));
             for (int y=y0;y<y1;y++) {
@@ -149,28 +157,28 @@ public final class FireVolume {
                 if (source.y+dy<limits.minY || source.y+dy>limits.maxY) continue;
                 double t=up.y>.45 ? Math.clamp(dy/up.y,0,length) : length*.5;
                 double span=up.y>.45 ? spread : length*.5+spread;
-                int left=Math.max(0,Mth.floor((base.x+up.x*t-span)*GRID));
-                int right=Math.min(width,Mth.ceil((base.x+up.x*t+span)*GRID));
-                int back=Math.max(0,Mth.floor((base.z+up.z*t-span)*GRID));
-                int front=Math.min(depth,Mth.ceil((base.z+up.z*t+span)*GRID));
-                for (int z=back;z<front;z++) for (int x=left;x<right;x++) {
-                    double dx=(double)x/GRID-base.x,dz=(double)z/GRID-base.z;
-                    if (source.x+dx<limits.minX || source.x+dx>limits.maxX ||
-                            source.z+dz<limits.minZ || source.z+dz>limits.maxZ) continue;
-                    double along=dx*up.x+dy*up.y+dz*up.z;
+                int left=Math.max(0,Mth.floor(Math.max(x0,base.x+up.x*t-span)*GRID));
+                int right=Math.min(width,Mth.ceil(Math.min(x1,base.x+up.x*t+span)*GRID));
+                int back=Math.max(0,Mth.floor(Math.max(z0,base.z+up.z*t-span)*GRID));
+                int front=Math.min(depth,Mth.ceil(Math.min(z1,base.z+up.z*t+span)*GRID));
+                double haze=Math.clamp((dy-.52*length)*1.25,0,1)*Math.clamp((length+1.8-dy)*.64,0,1);
+                for (int z=back;z<front;z++) {
+                  double pz=(double)z/GRID,dz=pz-base.z;
+                  double side=Math.min(limits.maxY-source.y-dy,Math.min(pz-z0,z1-pz));
+                  double slope=dy*up.y+dz*up.z;
+                  for (int x=left;x<right;x++) {
+                    double px=(double)x/GRID,dx=px-base.x;
+                    double along=dx*up.x+slope;
                     if (along<-.13) continue;
                     double h=along/length;
                     double rx=(dx-up.x*along)/(f.wallX?.67:1),rz=(dz-up.z*along)/(f.wallZ?.67:1);
                     double ry=dy-up.y*along;
-                    double r2=(rx*rx+ry*ry+rz*rz)/(radius*radius);
+                    double r2=(rx*rx+ry*ry+rz*rz)*radial;
                     if (r2>2.16) continue;
-                    double margin=Math.min(limits.maxY-source.y-dy,Math.min(
-                            Math.min(source.x+dx-limits.minX,limits.maxX-source.x-dx),
-                            Math.min(source.z+dz-limits.minZ,limits.maxZ-source.z-dz)));
+                    double margin=Math.min(side,Math.min(px-x0,x1-px));
                     double edge=Math.clamp(margin*3.4,0,1);
-                    double hot=edge*heat*Math.max(0,1.12-h)*Math.exp(-(2.28+h)*r2);
-                    double soot=edge*Math.clamp((dy-.52*length)*1.25,0,1)
-                            *Math.clamp((length+1.8-dy)*.64,0,1)*Math.exp(-1.82*r2);
+                    double hot=h>=1.12 ? 0 : edge*heat*(1.12-h)*FireDetail.attenuation((2.28+h)*r2);
+                    double soot=haze==0 ? 0 : edge*haze*FireDetail.attenuation(1.82*r2);
                     if (hot+soot<.006) continue;
                     int old=image.getPixelRGBA(ox+x,oz+z);
                     // A faint old tip should not determine lift or saturate the
@@ -181,8 +189,9 @@ public final class FireVolume {
                     if (prev+add>0) green=(int)((prev*green+add*255*Math.clamp(h,0,1))/(prev+add));
                     else green=255;
                     int blue=Math.max((old>>16)&255,(int)(soot*115));
-                    int alpha=Math.max(old>>>24,(int)(opacity*255));
+                    int alpha=Math.max(old>>>24,alphaByte);
                     image.setPixelRGBA(ox+x,oz+z,red|green<<8|blue<<16|alpha<<24);
+                  }
                 }
             }
         }
@@ -205,16 +214,36 @@ public final class FireVolume {
             noise.setFilter(true,false);
         }
         if (fuel==null) fuel=new DynamicTexture(SIDE,SIDE,false);
-        for (var field:fields) field.fill(fuel.getPixels());
-        fuel.upload();
-        fuel.setFilter(true,false);
-        dirty=false;
+        // Regions have fixed offsets for this tick. A camera turn can uncover
+        // another region between ticks without resending the other fields.
+        var image=fuel.getPixels();
+        int start=-1,end=0;
+        fuel.bind();
+        for (var field:fields) {
+            if (!field.visible || field.uploaded) continue;
+            if (start>=0 && field.row!=end) {
+                image.upload(0,0,start,0,start,SIDE,end-start,true,false,false,false);
+                start=-1;
+            }
+            if (start<0) start=field.row;
+            field.fill(image);
+            end=field.row+field.rows;
+            field.uploaded=true;
+        }
+        if (start>=0) image.upload(0,0,start,0,start,SIDE,end-start,true,false,false,false);
     }
 
     @SubscribeEvent public static void draw(RenderLevelStageEvent event) {
         if (event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || fields.isEmpty() || shader==null) return;
         var mc=Minecraft.getInstance();
-        if (mc.level==null || fields.stream().noneMatch(f->event.getFrustum().isVisible(f.bounds))) return;
+        if (mc.level==null) return;
+        boolean any=false,dirty=false;
+        for (var field:fields) {
+            field.visible=event.getFrustum().isVisible(field.bounds);
+            any|=field.visible;
+            dirty|=field.visible && !field.uploaded;
+        }
+        if (!any) return;
         Vec3 eye=event.getCamera().getPosition();
         var target=mc.getMainRenderTarget();
         var previous=RenderSystem.getShader();
@@ -236,7 +265,11 @@ public final class FireVolume {
             shader.safeGetUniform("InverseView").set(new Matrix4f(view).invert());
             float time=(mc.level.getGameTime()%24000+event.getPartialTick().getGameTimeDeltaPartialTick(false))*.05f;
             shader.safeGetUniform("Flow").set((float)(eye.x%256),(float)(eye.y%256),(float)(eye.z%256),time);
-            for (var f:fields) if (event.getFrustum().isVisible(f.bounds)) f.render(eye,view);
+            // Regions are packed nearest first. Blend in reverse order.
+            for (int i=fields.size()-1;i>=0;i--) {
+                var f=fields.get(i);
+                if (f.visible) f.render(eye,view);
+            }
         } finally {
             target.bindWrite(true);
             RenderSystem.setShaderTexture(0,a);

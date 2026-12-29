@@ -17,7 +17,7 @@ public record HornetBurst(int id, WingVariant variant, Vec3 center, Vec3 velocit
                 plane.getDeltaMovement(), plane.orientation(1), plane.rotorAngle(1), !plane.brokenRotor(0),
                 plane.holes());
         GroundBurst.send(level,plane,burst.center,1.55f,.95,SkyBurst.VIEW_RANGE);
-        var audio=new FlightNoise.Report(burst.center,FlightNoise.Blast.WING,1);
+        var audio=new FlightNoise.Report(burst.center,FlightNoise.Blast.wing(burst.variant),1);
         for (var player : level.players()) {
             if (player.distanceToSqr(burst.center) <= SkyBurst.VIEW_RANGE * SkyBurst.VIEW_RANGE
                     || DroneView.sees(player, burst.center) || plane.controlledBy(player)) {

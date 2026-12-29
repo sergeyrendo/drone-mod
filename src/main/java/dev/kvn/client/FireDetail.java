@@ -6,6 +6,19 @@ import net.minecraft.client.ParticleStatus;
 public final class FireDetail {
     private FireDetail() {}
 
+    // The largest density exponent is 3.4 * 2.16. Interpolating a table
+    // over [0,8] keeps error below one quantisation step of the fuel texture.
+    private static final float[] EXP=new float[1025];
+    static {
+        for (int i=0;i<EXP.length;i++) EXP[i]=(float)Math.exp(-i/128.0);
+    }
+
+    static double attenuation(double exponent) {
+        double t=Math.clamp(exponent*128,0,1024);
+        int i=Math.min(1023,(int)t);
+        return EXP[i]+(t-i)*(EXP[i+1]-EXP[i]);
+    }
+
     // Hold the peak through the first displayed frame, then decay continuously.
     static float flashFade(float age,int lifetime) {
         if (lifetime<=0 || age<0 || age>=lifetime) return 0;
@@ -36,7 +49,7 @@ public final class FireDetail {
     // Stay readable even if the whole front would be smaller than a few pixels.
     // The actual projection includes the zoom of scopes and camera mods.
     static float waveScale(float size,float blocksPerPixel) {
-        return Math.max(size,blocksPerPixel*Math.min(1.4f,(float)Math.sqrt(size)));
+        return Math.max(size,blocksPerPixel*Math.min(2.1f,1.6f*(float)Math.sqrt(size)));
     }
 
     public static float soundGain(double power) {

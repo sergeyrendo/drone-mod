@@ -11,7 +11,10 @@ KVN FPV для Minecraft 1.21.1
 Обновите KVN на обеих сторонах одновременно.
 Сборка universal содержит нативные библиотеки для Windows x64,
 Linux x64 и ARM64, macOS Intel и Apple Silicon. Ставьте только один
-JAR KVN. Версия сетевого протокола KVN — 28.
+JAR KVN. Версия сетевого протокола KVN — 29.
+
+В тестовой сборке Windows с Voxy и Just Zoom используйте комплект из её
+папки mods без второй копии Sodium. Список звуков есть в docs/blast-audio.md.
 
 ПВО «Панцирь-С1» можно получить командой /give @s kvn:pantsir_s1.
 Звуки пушек Live встроены в KVN. Отключите старые ресурспаки

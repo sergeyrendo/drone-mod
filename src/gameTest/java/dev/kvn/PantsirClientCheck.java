@@ -90,11 +90,16 @@ public final class PantsirClientCheck {
             checkSounds(mc,KvnMod.PANTSIR_SHELL.get(),"shell",3,2048);
             checkSounds(mc,KvnMod.PANTSIR_SHELL_FAR.get(),"shell_far",3,2048);
             checkSounds(mc,KvnMod.PANTSIR_CASE.get(),"case",4,16);
-            checkFlight(mc,KvnMod.HORNET_BLAST,"hornet_blast",3);
-            checkFlight(mc,KvnMod.FPV_BLAST,"fpv_blast",3);
-            checkFlight(mc,KvnMod.KVN_BLAST,"kvn_blast",3);
-            checkFlight(mc,KvnMod.AIR_BLAST,"air_blast",3);
-            checkFlight(mc,KvnMod.DROP_BLAST,"drop_blast",3);
+            for (var profile:FlightNoise.Blast.values()) {
+                var pair=profile.sound();
+                String name=pair.near().get().getLocation().getPath().substring("flight_".length());
+                checkFlight(mc,pair,name,3);
+            }
+            for (var layer:java.util.List.of(KvnMod.BLAST_SOIL,KvnMod.BLAST_STONE,KvnMod.BLAST_METAL,KvnMod.BLAST_ECHO)) {
+                String name="kvn:flight/"+layer.get().getLocation().getPath().substring("flight_".length());
+                decode(mc,layer.get(),new HashSet<>(java.util.List.of(name,name+"2",name+"3")),
+                        layer==KvnMod.BLAST_ECHO ? 512 : 48);
+            }
             checkFlight(mc,KvnMod.HORNET_BREAK,"hornet_break",1);
             checkFlight(mc,KvnMod.HORNET_PASS,"hornet_pass",1);
             checkFlight(mc,KvnMod.HORNET_PANEL,"hornet_panel",2);
@@ -105,7 +110,7 @@ public final class PantsirClientCheck {
             mc.options.hideGui=true;
             if (tick>=181 && tick<=212) {
                 for (var key:mc.options.keyMappings) if (key.getName().equals("justzoom.keybinds.keybind.zoom"))
-                    key.setDown(tick>=191 && tick<210);
+                    key.setDown(Boolean.getBoolean("kvn.wave.check") && tick>=191 && tick<210);
             }
             if (Boolean.getBoolean("kvn.plume.frames")) {
                 mc.getEntityRenderDispatcher().setRenderHitBoxes(false);
@@ -142,10 +147,17 @@ public final class PantsirClientCheck {
             }
             if ("flash-lancet.png".equals(capture))
                 dev.kvn.client.BlastFlowCheck.run(mc.level,BlockPos.containing(truck.getX()+544,90,truck.getZ()).offset(0,0,-40));
+            if ("house-above.png".equals(capture) || "heat-shadow.png".equals(capture))
+                dev.kvn.client.BlastFlowCheck.fire(capture);
             if ("vents-open.png".equals(capture) || "vents-closed.png".equals(capture))
                 dev.kvn.client.BlastFlowCheck.vents(mc.level,BlockPos.containing(truck.getX()+544,92,truck.getZ()).offset(0,0,24),
                         "vents-closed.png".equals(capture));
             int frame=tick;
+            if (Boolean.getBoolean("kvn.wave.check") && frame!=plumeFrame &&
+                    ((frame>=121 && frame<=141) || (frame>=177 && frame<=211))) {
+                plumeFrame=frame;
+                Screenshot.grab(mc.gameDirectory,"range-"+frame+".png",mc.getMainRenderTarget(),m->{});
+            }
             if (Boolean.getBoolean("kvn.plume.frames") && frame!=plumeFrame &&
                     ((frame>=310 && frame<=337) || (frame>=387 && frame<=447) ||
                             (frame>=498 && frame<=547) || (frame>=570 && frame<=627) ||
@@ -247,6 +259,7 @@ public final class PantsirClientCheck {
                 }
                 case 65 -> capture="voxy-192.png";
                 case 105 -> {
+                    if (!Boolean.getBoolean("kvn.wave.check")) break;
                     var fire=ru.player.firesystem.fire.WorldFire.get(level);
                     for (int i=0;i<4;i++) fire.igniteSurface(level,truck.blockPosition().offset(6,0,9+i),140,(byte)0);
                 }
@@ -258,14 +271,18 @@ public final class PantsirClientCheck {
                 case 140 -> capture="voxy-544.png";
                 case 160 -> capture="voxy-trail.png";
                 case 124,180,201 -> {
-                    var hit=new SkyBurst(SkyBurst.key(truck,-4000-tick),SkyBurst.Kind.MISSILE_BLAST,
-                            p.add(0,18,tick==201 ? -10 : 10),new Vec3(1,0,0));
-                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,hit);
                     if (tick==201) capture="voxy-1024.png";
+                    if (!Boolean.getBoolean("kvn.wave.check")) break;
+                    var hit=new SkyBurst(SkyBurst.key(truck,-4000-tick),SkyBurst.Kind.MISSILE_BLAST,
+                            p.add(0,.35,tick==201 ? -18 : 14),new Vec3(0,1,0));
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                            new GroundBurst(hit.point().add(0,-.34,0),SkyBurst.Kind.SOIL,2.35f));
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,hit);
                 }
-                case 128 -> capture="wave-544.png";
-                case 184 -> capture="wave-1024.png";
-                case 205 -> capture="wave-zoom.png";
+                case 128,184,205 -> {
+                    if (Boolean.getBoolean("kvn.wave.check"))
+                        capture=tick==128 ? "wave-544.png" : tick==184 ? "wave-1024.png" : "wave-zoom.png";
+                }
                 case 212 -> {
                     truck.discard();
                     remoteSky.discard();
@@ -416,9 +433,10 @@ public final class PantsirClientCheck {
                     }
                     var house=pad.offset(0,0,8);
                     ru.player.firesystem.fire.WorldFire.get(level).clearNear(house,12);
-                    level.setDayTime(12600);
+                    level.setDayTime(5400);
                     for (int x=-13;x<=18;x++) for (int z=-13;z<=11;z++) {
                         level.setBlock(house.offset(x,-1,z),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+                        for (int dy=-2;dy>=-5;dy--) level.setBlock(house.offset(x,dy,z),Blocks.DIRT.defaultBlockState(),2);
                         for (int y=0;y<9;y++) level.setBlock(house.offset(x,y,z),Blocks.AIR.defaultBlockState(),2);
                     }
                     for (int x=-7;x<=1;x++) for (int z=-5;z<=5;z++) for (int y=0;y<=7;y++) {
