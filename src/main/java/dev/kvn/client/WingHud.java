@@ -97,10 +97,13 @@ final class WingHud {
             }
         }
         if (mode == WingControls.Mode.ACQUIRE && (changed || switching || lastMode != mode)) {
-            var aim = HornetHud.aim(craft,vehicle);
+            var aim = HornetHud.aim(craft,vehicle,false);
             preview = aim == null ? null : BlockPos.containing(aim.point());
         } else if (mode != WingControls.Mode.ACQUIRE) preview = null;
-        if (focus != null || preview != null) coordinates(gui,focus != null ? BlockPos.containing(focus) : preview);
+        if (focus != null || preview != null) {
+            BlockPos pos = focus != null ? BlockPos.containing(focus) : preview;
+            coordinates(gui, mark != null && mark.directionOnly() ? null : pos);
+        }
         status(gui,mode);
         double quality = 1 - craft.distanceTo(Minecraft.getInstance().player)/Hornet.RANGE;
         for (int i=0;i<4;i++) gui.fill(23+i*12, H-38-i*7,31+i*12,H-26,i<quality*4 ? 0xcaffffff : 0x59232323);
@@ -187,17 +190,17 @@ final class WingHud {
     private static void coordinates(GuiGraphics gui, BlockPos pos) {
         gui.pose().pushPose();
         gui.pose().translate(CX-70,424,0);
-        POSITION.draw(gui,!pos.equals(lastPosition),g -> {
-            coordinate(g,2,"X",pos.getX(),30);
-            coordinate(g,33,"Y",pos.getY(),24);
-            coordinate(g,58,"Z",pos.getZ(),24);
+        POSITION.draw(gui,!java.util.Objects.equals(pos,lastPosition),g -> {
+            coordinate(g,2,"X",pos == null ? null : pos.getX(),30);
+            coordinate(g,33,"Y",pos == null ? null : pos.getY(),24);
+            coordinate(g,58,"Z",pos == null ? null : pos.getZ(),24);
         });
         lastPosition = pos;
         gui.pose().popPose();
     }
 
-    private static void coordinate(Graphics2D g,int y,String axis,int value,int h) {
-        String digits = Integer.toString(value);
+    private static void coordinate(Graphics2D g,int y,String axis,Integer value,int h) {
+        String digits = value == null ? "--" : value.toString();
         int w = Math.max(h==30?86:76,30+digits.length()*12);
         g.setColor(new Color(0xbd0c1214,true));
         g.fillRoundRect(70-w/2,y,w,h,5,5);

@@ -134,7 +134,7 @@ public final class DroneInput {
     }
 
     private void switchMode() {
-        wing.observe(wing.mode() != WingControls.Mode.ACQUIRE);
+        wing.toggleLook();
         look[CURSOR_X] = look[CURSOR_Y] = 0;
     }
 

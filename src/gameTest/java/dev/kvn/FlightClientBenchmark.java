@@ -28,6 +28,7 @@ public final class FlightClientBenchmark {
     private static final boolean VOXY_FPV = Boolean.getBoolean("kvn.flight.voxyFpv");
     private static final boolean FIBER = Boolean.getBoolean("kvn.flight.fiberCheck");
     private static final boolean WING = Boolean.getBoolean("kvn.flight.wingCheck");
+    private static final boolean FAR = Boolean.getBoolean("kvn.flight.farCheck");
     private static final int[] SIZES = {0, 1, 10, 25, 50, 100, 200, 1};
     private static final AtomicLong FRAMES = new AtomicLong();
     private static final ArrayList<Mavic> FLEET = new ArrayList<>();
@@ -83,7 +84,11 @@ public final class FlightClientBenchmark {
         if (mc.level == null || mc.player == null) return;
         // Let synthetic input run while FlightBench is in the background.
         // This only changes the test client's input flag, not desktop focus.
-        if (WING && !mc.isWindowActive()) mc.setWindowActive(true);
+        if (WING) {
+            if (!mc.isWindowActive()) mc.setWindowActive(true);
+            // Keep real mouse motion out of the scripted camera movements.
+            if (mc.mouseHandler.isMouseGrabbed()) mc.mouseHandler.releaseMouse();
+        }
         if (FIBER) {
             mc.options.hideGui=true;
             if (dev.kvn.client.VoxyView.loaded(mc.level,129,193) && (!VOXY_FPV || dev.kvn.client.VoxyView.active()))
@@ -104,6 +109,7 @@ public final class FlightClientBenchmark {
             if (WING && (capture.endsWith("-104.png") || capture.endsWith("-132.png")))
                 dev.kvn.client.LaptopCheck.inspect(mc,capture.endsWith("-132.png") ? targetId : -1);
             if (WING && capture.endsWith("-120.png")) dev.kvn.client.LaptopCheck.cancelled(mc);
+            if (FAR && capture.startsWith("far-lock")) dev.kvn.client.LaptopCheck.distant(mc,VOXY_FPV);
             if (VOXY_FPV && (capture.equals("fpv-130.png") || capture.equals("fpv-230.png")
                     || capture.equals("fpv-290.png") || capture.equals("fpv-333.png"))) {
                 Drone craft=FlightControl.find(mc.level,mc.player.getMainHandItem());
@@ -147,6 +153,9 @@ public final class FlightClientBenchmark {
                 if (vehicle != null) vehicle.discard();
                 FLEET.forEach(Drone::discard);
             }
+            // Drain pending terrain writes while generation can still run on
+            // the server executor, before the integrated server stops ticking.
+            if (WING && drainTicks == 140) level.getChunkSource().save(true);
             if (drainTicks >= 180) {
                 System.out.println("FlightBench released camera and flight tickets");
                 done=true;
@@ -240,13 +249,15 @@ public final class FlightClientBenchmark {
             case 82, 91 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(
                     0, step == 82 ? 18 : -18, false, false, false, 0, 0));
             case 95 -> {
-                mc.player.setYRot(mc.player.getYRot() - 4);
                 // Aim at the test strip from the model's actual launch altitude.
-                float pitch = aircraft.hasObservationCamera()
-                        ? (float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,30)) : 5;
-                mc.player.setXRot(mc.player.getXRot() + pitch);
+                if (aircraft.hasObservationCamera())
+                    dev.kvn.client.LaptopCheck.ground(mc,(float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,30)));
+                else {
+                    mc.player.setYRot(mc.player.getYRot() - 4);
+                    mc.player.setXRot(mc.player.getXRot() + 5);
+                }
             }
-            case 99,129 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+            case 99,129,174 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
                     0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
             case 100, 137 -> mc.player.setYRot(mc.player.getYRot() + 14);
             case 102 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 18, false, false, false, 0, 0));
@@ -259,12 +270,19 @@ public final class FlightClientBenchmark {
             case 123,125,127 -> dev.kvn.client.LaptopCheck.hover(mc,targetId,step==123);
             case 139 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(thermal));
             case 115,134 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
+            case 140 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+            case 148 -> dev.kvn.client.LaptopCheck.ground(mc,0);
+            case 183 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
         }
     }
 
     // -PflightBench -PwingCheck: exercise real laptop input, both optical modes and the lock packet.
     private static void wingCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
+        if (FAR) {
+            farCheck(pilot);
+            return;
+        }
         if (ticks >= 615 || (ticks == 102 && Boolean.getBoolean("kvn.flight.stopCheck"))) {
             stopping = true;
             return;
@@ -343,6 +361,8 @@ public final class FlightClientBenchmark {
             throw new IllegalStateException(variant + " turned towards vehicle before Z");
         if (age == 141 && (!(fpv instanceof Hornet wing) || wing.lockedTarget() != vehicle))
             throw new IllegalStateException(variant + " missing server lock");
+        if (age == 136 || age == 146 || age == 156)
+            System.out.println("Wing check "+variant+" tick "+age+" at "+fpv.position()+" towards "+((Hornet)fpv).waypoint());
         if (age == 54 || age == 77 || age == 88 || age == 94 || age == 98 || age == 104 || age == 113 || age == 120 || age == 128 || age == 132 || age == 143)
             capture = variant.id() + "-" + age + ".png";
         // Exercise a vehicle crossing the field of view after Z.
@@ -359,6 +379,61 @@ public final class FlightClientBenchmark {
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
         ticks++;
+    }
+
+    // Visit a wall first so Voxy can cache it, then fly from outside its chunk area.
+    private static void farCheck(net.minecraft.server.level.ServerPlayer pilot) {
+        var level = pilot.serverLevel();
+        switch (++ticks) {
+            case 1 -> {
+                level.setDayTime(1000);
+                pilot.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                pilot.getAbilities().flying=true;
+                pilot.onUpdateAbilities();
+                pilot.teleportTo(level,32.5,184,413.5,0,0);
+                for (int i=-40;i<104;i++) for (int j=145;j<236;j++)
+                    level.setBlock(new BlockPos(i,j,448),Blocks.ORANGE_CONCRETE.defaultBlockState(),2);
+            }
+            case 70 -> {
+                pilot.teleportTo(level,36.5,181,51.,53,10);
+                for (int i=18;i<=46;i++) for (int j=46;j<=67;j++)
+                    level.setBlock(new BlockPos(i,179,j),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+            }
+            case 90 -> {
+                rail = KvnMod.LAUNCHER_ENTITY.get().create(level);
+                rail.setPos(32.5,180,54.);
+                level.addFreshEntity(rail);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(WingVariant.LANCET.aircraftItem()));
+                rail.interact(pilot,InteractionHand.MAIN_HAND);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+            }
+            case 128 -> {
+                var laptop = new ItemStack(KvnMod.LAPTOP.get());
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
+                rail.launch(pilot,laptop);
+                fpv=FlightControl.find(level,laptop);
+            }
+            case 140,148,174,183 -> wingInput=ticks;
+            case 173 -> capture="far-view.png";
+            case 180 -> {
+                capture="far-lock.png";
+                if (((Hornet)fpv).waypoint()!=null) throw new AssertionError("Started turning before Z");
+            }
+            case 194 -> {
+                if (((Hornet)fpv).waypoint()==null) throw new AssertionError("No course in unloaded terrain");
+                System.out.println("FAR_MARK course "+((Hornet)fpv).waypoint());
+                capture="far-flight.png";
+            }
+        }
+        if (ticks>194) {
+            var point=((Hornet)fpv).waypoint();
+            if (point!=null && Math.abs(point.z-448)<.001 && fpv.getZ()>340) {
+                System.out.println("FAR_MARK resolved on loaded terrain "+point);
+                if(point.distanceToSqr(dev.kvn.client.LaptopCheck.marked)>.01)
+                    throw new AssertionError("Distant marker moved off the clicked ray");
+                stopping=true;
+            } else if (ticks>480 || fpv.isRemoved()) throw new AssertionError("Distant marker never resolved: "+point);
+        }
     }
 
     // Isolate cable physics from the flight controller in the disposable world.

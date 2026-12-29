@@ -39,6 +39,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -215,6 +216,7 @@ public final class Display {
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         releaseScreen();
+        WingDepth.reset();
         if (target != null) {
             Minecraft.getInstance().getTextureManager().release(LCD);
             target.destroyBuffers();
@@ -519,7 +521,16 @@ public final class Display {
         }
     }
 
+    // Read the world depth before clouds, particles, thermal processing and HUD.
+    @SubscribeEvent
+    public static void laptopTerrain(RenderLevelStageEvent event) {
+        if (capturing() && event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                && event.getCamera() == CAMERA && CAMERA.getEntity() instanceof Hornet wing && wing.hasObservationCamera())
+            WingDepth.capture(wing,event.getProjectionMatrix());
+    }
+
     private static int capture(Minecraft mc, Drone drone, float partial, float aspect, boolean thermal) {
+        WingDepth.invalidate();
         boolean optics = drone instanceof Mavic || drone instanceof Hornet;
         float fov = CAMERA.mount(drone, partial, optics ? DroneInput.zoom() : 0);
         Matrix4f view = new Matrix4f().rotation(CAMERA.rotation().conjugate(new org.joml.Quaternionf()));
@@ -538,6 +549,9 @@ public final class Display {
             renderer.prepareCullFrustum(CAMERA.getPosition(), view, projection);
             if (thermal) ThermalMask.begin();
             renderer.renderLevel(mc.getTimer(), false, CAMERA, mc.gameRenderer, mc.gameRenderer.lightTexture(), view, projection);
+            // Some renderers omit individual NeoForge stages in the secondary view.
+            if (drone instanceof Hornet wing && wing.hasObservationCamera() && !WingDepth.captured())
+                WingDepth.capture(wing,projection);
             return thermal ? ThermalMask.draw(mc, partial, view, projection) : 0;
         } finally {
             captureThread = null;

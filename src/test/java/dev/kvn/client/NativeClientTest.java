@@ -613,7 +613,7 @@ public final class NativeClientTest {
             var before = new Quaternionf(view);
             var point = lens.add(frame<=90?-10:10,0,0);
             mag = camera.mount(view.identity(),lens,point,WingControls.Mode.LOCKED,false,10,frame/60.);
-            assert Math.abs(before.dot(view)) >= Math.cos(Math.toRadians(3.11)/2);
+            assert Math.abs(before.dot(view)) >= Math.cos(Math.toRadians(2.02)/2);
             if (frame==1) assert mag>1 && mag<3;
             if (frame==90) assert view.transformPositiveZ(new Vector3f()).distance(-1,0,0)<.0001f;
             var again = new Quaternionf();
@@ -626,12 +626,34 @@ public final class NativeClientTest {
         pan.pan(400,0,1);
         for (int i=1;i<=120;i++)
             pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,i/60.);
-        assert view.transformPositiveZ(new Vector3f()).distance(0,0,-1)<.0001f;
-        pan.centre();
+        assert view.transformPositiveZ(new Vector3f()).distance(-1,0,0)<.0001f;
+        pan.beginLook();
+        pan.pan(120,0,1);
+        pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,2.01);
+        assert view.transformPositiveZ(new Vector3f()).distance(-1,0,0)<.0001f;
         pan.pan(-180,0,2);
         for (int i=121;i<=240;i++)
             pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,2,i/60.);
+        assert view.transformPositiveZ(new Vector3f()).distance(-.707107f,0,.707107f)<.0001f;
+        pan.pan(-400,0,1);
+        for (int i=241;i<=360;i++)
+            pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,i/60.);
         assert view.transformPositiveZ(new Vector3f()).distance(1,0,0)<.0001f;
+        for (int sign : new int[]{-1,1}) {
+            var controls = new WingControls();
+            controls.toggleLook();
+            controls.move(sign*400,0,1);
+            controls.toggleLook();
+            assert controls.freeLook() && controls.holdHeading() && controls.bank()==0;
+            controls.move(-sign,0,1);
+            controls.toggleLook();
+            assert controls.mode()==WingControls.Mode.SEARCH;
+        }
+        var projection = new org.joml.Matrix4f().perspective(1.2f,960f/590f,.04f,1184);
+        var screen = projection.transformProject(new Vector3f(60,25,-512));
+        assert Math.abs(WingDepth.unproject(projection,(screen.z+1)/2,screen.x,-screen.y)
+                -new Vector3f(60,25,-512).length()) < 1;
+        assert WingDepth.unproject(projection,1,0,0)==0;
         for (int fps : new int[]{30,60,144}) {
             var check = new WingCamera();
             check.mount(view.identity(),lens,null,WingControls.Mode.SEARCH,false,1,0);

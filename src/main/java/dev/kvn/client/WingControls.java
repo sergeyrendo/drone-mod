@@ -21,13 +21,18 @@ final class WingControls {
     boolean freeLook() { return mode == Mode.ACQUIRE && !bodyView; }
     void changeCamera() { bodyView = !bodyView; }
 
+    void toggleLook() {
+        if (freeLook() && camera.atStop()) return;
+        observe(mode != Mode.ACQUIRE);
+    }
+
     void observe(boolean enabled) {
         cancel |= mode == Mode.ATTACK;
         mode = enabled ? Mode.ACQUIRE : Mode.SEARCH;
         mark = null;
         pending = lostTicks = 0;
         bodyView = false;
-        camera.centre();
+        if (enabled) camera.beginLook();
         elevator = bank = 0;
     }
 
@@ -46,6 +51,11 @@ final class WingControls {
             mode = Mode.LOCKED;
             pending = 0;
             return;
+        }
+        if (mode == Mode.ACQUIRE) {
+            // Z may commit a distant direction directly from the centre of X.
+            var aim = HornetHud.aim(craft);
+            if (aim != null && aim.origin() != null) select(aim);
         }
         if (mode != Mode.LOCKED) return;
         if (!mark.valid(craft)) {
@@ -69,7 +79,16 @@ final class WingControls {
         if (mark == null) return;
         if (!mark.valid(craft)) {
             lost();
-        } else if (mode == Mode.ATTACK) {
+            return;
+        }
+        if (mark.origin() != null && craft.tickCount % 4 == 0) {
+            var resolved = mark.resolve(craft);
+            if (resolved != mark) {
+                mark = resolved;
+                if (mode == Mode.ATTACK) mark.send(craft);
+            }
+        }
+        if (mode == Mode.ATTACK) {
             // Keep the same world-space focus across the server round trip.
             if (craft.waypoint() != null) pending = 0;
             else if (pending == 0 || --pending == 0) lost();

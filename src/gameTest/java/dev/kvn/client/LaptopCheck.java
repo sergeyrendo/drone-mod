@@ -12,6 +12,13 @@ public final class LaptopCheck {
 
     private static float lastYaw, lastPitch;
 
+    public static void ground(Minecraft mc,float pitch) {
+        var ray = HornetHud.cursorRay();
+        float previous = (float)Math.toDegrees(-Math.atan2(ray.y,ray.horizontalDistance()));
+        mc.player.setYRot(mc.player.getYRot()-8);
+        mc.player.setXRot(mc.player.getXRot()+pitch-previous);
+    }
+
     public static void hover(Minecraft mc, int targetId, boolean first) {
         var vehicle = (SkyRanger)mc.level.getEntity(targetId);
         if (vehicle==null) throw new AssertionError("No vehicle "+targetId+" in client world");
@@ -23,8 +30,13 @@ public final class LaptopCheck {
         var forward = wing.orientation(1).transformPositiveZ(new org.joml.Vector3f());
         float dx = (float)Math.toDegrees(Math.atan2(forward.x,forward.z)-Math.atan2(d.x,d.z));
         float dy = (float)Math.toDegrees(-Math.atan2(d.y,d.horizontalDistance()));
-        mc.player.setYRot(mc.player.getYRot() + net.minecraft.util.Mth.wrapDegrees(dx - (first ? 0 : lastYaw)));
-        mc.player.setXRot(mc.player.getXRot() + dy - (first ? 0 : lastPitch));
+        if (first) {
+            var ray = HornetHud.cursorRay();
+            lastYaw = (float)Math.toDegrees(Math.atan2(forward.x,forward.z)-Math.atan2(ray.x,ray.z));
+            lastPitch = (float)Math.toDegrees(-Math.atan2(ray.y,ray.horizontalDistance()));
+        }
+        mc.player.setYRot(mc.player.getYRot() + 2*net.minecraft.util.Mth.wrapDegrees(dx - lastYaw));
+        mc.player.setXRot(mc.player.getXRot() + dy - lastPitch);
         lastYaw=dx;
         lastPitch=dy;
     }
@@ -36,6 +48,18 @@ public final class LaptopCheck {
                 || wing.waypoint()!=null || wing.getDeltaMovement().length()<.1)
             throw new AssertionError("Second Z must keep the camera and release the course");
         System.out.println("LAPTOP "+wing.variant()+" second Z retained "+marked);
+    }
+
+    public static void distant(Minecraft mc,boolean voxy) {
+        var wing = (Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var mark = DroneInput.markedPoint(wing);
+        System.out.println("FAR_MARK voxy="+VoxyView.active()+" aim="+mark+" lens="+wing.lens(1));
+        if (VoxyView.active()!=voxy || VoxyView.loaded(mc.level,32,448) || mark==null || mark.origin()==null
+                || mark.directionOnly()==voxy || voxy && Math.abs(mark.point().z-448)>8)
+            throw new AssertionError("Incorrect distant click "+mark);
+        Vec3 along = mark.point().subtract(mark.origin());
+        marked = mark.origin().add(along.scale((448-mark.origin().z)/along.z));
+        System.out.println("FAR_MARK expected "+marked);
     }
 
     public static void inspect(Minecraft mc, int targetId) {

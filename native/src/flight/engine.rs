@@ -15,6 +15,7 @@ pub struct Aircraft {
     body: Body,
     motors: Motors,
     controller: Controller,
+    turn_age: f64,
     initialized: bool,
 }
 
@@ -124,6 +125,9 @@ impl Aircraft {
         let camera_wing = fixed && model != HORNET;
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
+        if !tracking || observing || !c.armed || v[40] != 0. {
+            self.turn_age = 0.;
+        }
         let destination = if observing {
             // Hold the aircraft's heading on the horizon. Camera angles stay client-side.
             let forward = b.q * DVec3::Z;
@@ -212,16 +216,22 @@ impl Aircraft {
             }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
             if tracking && !release && c.armed {
-                // The arcade lock can be selected off-centre at the end of
-                // a fly-by. Give its virtual stick a quicker response only
-                // while following an entity. Launch and free flight are unchanged.
+                // Blend in the arcade turn after Z. Moving the camera in X
+                // must never build up a turn while the player is looking around.
                 let offset = destination - old_pos;
-                let response = if !observing && v[25] == 2. {
-                    1. + 2.5 * ((60. - offset.length()) / 20.).clamp(0., 1.)
-                } else {
+                let response = if observing {
                     1.
+                } else {
+                    self.turn_age = (self.turn_age + dt).min(0.35);
+                    let t = self.turn_age / 0.35;
+                    let near = if v[25] == 2. {
+                        ((50. - offset.length()) / 30.).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
+                    t * t * (3. - 2. * t) * (1. + 2.5 * near * near * (3. - 2. * near))
                 };
-                wing::follow(b, offset, dt * response);
+                wing::follow(b, offset, dt, response);
             }
             spin += b.omega * dt;
             impact.merge(world.solve(

@@ -154,6 +154,35 @@ fn x_wings_observe_straight_and_take_side_waypoints() {
 }
 
 #[test]
+fn camera_wings_ease_into_a_turn_only_after_confirmation() {
+    for model in [4, 5] {
+        for marker in [1., 2.] {
+            let mut r = Run::new(model, 200);
+            r.steps(100);
+            r.v[2] = 1.;
+            r.v[25] = marker;
+            r.v[26..29].copy_from_slice(&[35., 0., 0.]);
+            for _ in 0..2 {
+                let before = r.out[10];
+                r.steps(20);
+                assert!((r.out[10] - before).abs() < 0.2);
+                r.v[2] = 0.;
+                let start = r.out[10];
+                r.steps(1);
+                let first = (r.out[10] - start).abs();
+                assert!(first < 0.25, "first step {first}");
+                r.steps(5);
+                let turning = r.out[10];
+                r.steps(1);
+                let later = (r.out[10] - turning).abs();
+                assert!(later > first && later < 6.);
+                r.v[2] = 1.;
+            }
+        }
+    }
+}
+
+#[test]
 fn x_wings_bank_toward_moving_marker() {
     for model in [4, 5] {
         for (side, speed) in [(-1., 0.65), (1., 0.65), (-1., 1.), (1., 1.)] {

@@ -41,7 +41,22 @@ final class HornetHud {
 
     // Use the last displayed image, not the pilot's crosshair or next server tick.
     // The camera looks along -Z. The inverse projection below also accounts for bank.
-    record Aim(Vec3 point, int target) {
+    record Aim(Vec3 point, int target, Vec3 origin, boolean directionOnly) {
+        Aim(Vec3 point, int target) { this(point,target,null,false); }
+
+        // Resolve the original screen ray against newly received chunks around the
+        // craft. No remote block requests and no repeated full-range ray casts.
+        Aim resolve(Hornet craft) {
+            if (origin == null) return this;
+            Vec3 ray = point.subtract(origin).normalize();
+            double along = Math.max(0,craft.position().subtract(origin).dot(ray));
+            Vec3 from = origin.add(ray.scale(Math.max(0,along-96)));
+            Vec3 to = origin.add(ray.scale(Math.min(along+160,origin.distanceTo(point)+16)));
+            var hit = craft.level().clip(new ClipContext(from,to,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
+            if (hit.getType() == HitResult.Type.MISS) return this;
+            return new Aim(hit.getLocation(),-1);
+        }
+
         boolean valid(Hornet craft) {
             return target == -1 || craft.level().getEntity(target) instanceof SkyRanger sky && craft.canLock(sky);
         }
@@ -60,16 +75,19 @@ final class HornetHud {
     }
 
     static Aim aim(Hornet craft) {
-        return aim(craft,hovered);
+        return aim(craft,hovered,true);
     }
 
-    static Aim aim(Hornet craft, int hovered) {
+    static Vec3 cursorRay() {
+        return new Vec3(rotation.transform(new Vector3f(mouseX*CX, -mouseY*CY, -focal).normalize()));
+    }
+
+    static Aim aim(Hornet craft, int hovered, boolean click) {
         if (entity != craft.getId() || eye == null) return null;
         if (hovered >= 0 && craft.level().getEntity(hovered) instanceof SkyRanger sky && craft.canLock(sky)) {
             return new Aim(Hornet.targetCenter(sky), sky.getId());
         }
-        var ray = rotation.transform(new Vector3f(mouseX*CX, -mouseY*CY, -focal).normalize());
-        Vec3 direction = new Vec3(ray);
+        Vec3 direction = cursorRay();
         Vec3 end = eye.add(direction.scale(256));
         var level = craft.level();
         var block = level.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
@@ -86,7 +104,22 @@ final class HornetHud {
         }
         // Up close, the vehicle can extend beyond its on-screen selection box.
         if (craft.hasObservationCamera() && block.getType() == HitResult.Type.MISS
-                && point.distanceToSqr(eye) > 256 * 256) return null;
+                && point.distanceToSqr(eye) > 256 * 256) {
+            if (!click) return null;
+            double distance = WingDepth.distance(craft,mouseX,mouseY);
+            if (distance > 0) {
+                Vec3 surface = eye.add(direction.scale(distance));
+                if (!VoxyView.loaded((net.minecraft.client.multiplayer.ClientLevel)level,surface.x,surface.z))
+                    return new Aim(surface,-1,eye,false);
+            }
+            // Sky above the world's build limit is not missing terrain.
+            double border = direction.y > 0 ? level.getMaxBuildHeight() : level.getMinBuildHeight();
+            double length = Math.min(Hornet.RANGE-2, direction.y == 0 ? Hornet.RANGE : (border-eye.y)/direction.y);
+            if (length <= 0) return null;
+            Vec3 far = eye.add(direction.scale(length));
+            if (VoxyView.loaded((net.minecraft.client.multiplayer.ClientLevel)level,far.x,far.z)) return null;
+            return new Aim(far,-1,eye,true);
+        }
         return new Aim(point, vehicle != null && craft.canLock(vehicle) ? vehicle.getId() : -1);
     }
 
