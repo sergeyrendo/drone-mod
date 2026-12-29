@@ -80,11 +80,14 @@ public final class HornetModels {
             plane = new ItemStack(variant.aircraftItem());
             body = model(variant, "airframe");
             propeller = model(variant, "propeller");
-            shadowRadius = 0.6f;
+            shadowRadius = 0;
         }
 
         @Override public void render(Hornet entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
+            if (entity.awaitingStart() && !entity.level().getEntitiesOfClass(Launcher.class,
+                    entity.getBoundingBox().inflate(1), frame -> frame.displays(entity)).isEmpty()) return;
+            var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),1.86f);
             pose.pushPose();
             pose.translate(0,entity.variant().pivot(),0);
             pose.mulPose(entity.orientation(partial));
@@ -98,15 +101,18 @@ public final class HornetModels {
             if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
                     && !SkyRangerClient.observing(entity.getId())) part(plane, body, pose, buffers, light);
             else HornetSkin.render(entity, body, pose, buffers, light);
+            if (shadow!=null) shadow.model(pose,body);
             if (entity.netted()) {
                 var size = entity.variant().extents();
                 ChipaModel.wrap(pose, buffers, light, (float)size.x, (float)size.y, (float)size.z);
             }
             if (!entity.brokenRotor(0)) {
                 pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(0, partial)));
+                if (shadow!=null) shadow.model(pose,propeller);
                 part(plane, propeller, pose, buffers, light);
             }
             pose.popPose();
+            if (shadow!=null) shadow.draw(entity,pose,buffers);
             super.render(entity, yaw, partial, pose, buffers, light);
         }
 
@@ -123,25 +129,36 @@ public final class HornetModels {
 
         @Override public void render(Launcher entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
-            var variant = WingVariant.aircraft(entity.aircraft());
+            var waiting=entity.waitingAircraft();
+            var plane=waiting==null ? entity.aircraft() : waiting.getPickResult();
+            var variant=WingVariant.aircraft(plane);
+            var shadow=AircraftShadow.begin(entity,partial,pose,CENTER,4f);
             pose.pushPose();
-            pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+            pose.mulPose(Axis.YP.rotationDegrees(-entity.getYRot()));
             pose.translate(0,CENTER,0);
             part(frame,RAIL,pose,buffers,light);
+            if (shadow!=null) shadow.model(pose,RAIL);
             pose.pushPose();
             double slide = entity.slide(partial);
             double slope = Math.toRadians(-Launcher.PITCH);
             pose.translate(0,slide*Math.sin(slope),slide*Math.cos(slope));
             part(frame,CARRIAGE,pose,buffers,light);
+            if (shadow!=null) shadow.model(pose,CARRIAGE);
             pose.popPose();
-            if (variant != null) {
+            if (variant != null && (waiting==null || Display.renderCamera().getEntity()!=waiting
+                    || DroneInput.perspective()!=0)) {
                 var mount = variant.mount();
                 pose.translate(mount.x, mount.y - CENTER, mount.z);
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
-                part(entity.aircraft(),model(variant,"airframe"),pose,buffers,light);
-                part(entity.aircraft(),model(variant,"propeller"),pose,buffers,light);
+                if (shadow!=null) {
+                    shadow.model(pose,model(variant,"airframe"));
+                    shadow.model(pose,model(variant,"propeller"));
+                }
+                part(plane,model(variant,"airframe"),pose,buffers,light);
+                part(plane,model(variant,"propeller"),pose,buffers,light);
             }
             pose.popPose();
+            if (shadow!=null) shadow.draw(entity,pose,buffers);
             super.render(entity, yaw, partial, pose, buffers, light);
         }
 

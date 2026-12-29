@@ -15,6 +15,7 @@ import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -23,6 +24,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.PlayLevelSoundEvent;
@@ -117,6 +120,7 @@ public final class DroneAudio {
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || mc.player==null || mc.isPaused()) return;
+        BlastShock.listener.tick();
         long now=++clock;
         var it=voices.values().iterator();
         while (it.hasNext()) {
@@ -138,6 +142,17 @@ public final class DroneAudio {
             audio.remote=next;
         }
         while (!waves.isEmpty() && waves.peek().arrival<=now) hear(mc,waves.remove());
+    }
+
+    @SubscribeEvent(priority=EventPriority.LOWEST)
+    public static void afterShock(RenderGuiEvent.Post event) {
+        float dark=BlastShock.listener.darkness(event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        if (dark<=0) return;
+        var mc=Minecraft.getInstance();
+        if (mc.player==null || !mc.player.isAlive() || mc.level==null) return;
+        int alpha=(int)Math.round(255*dark*mc.options.darknessEffectScale().get());
+        var gui=event.getGuiGraphics();
+        if (alpha>0) gui.fill(0,0,gui.guiWidth(),gui.guiHeight(),alpha<<24);
     }
 
     static float farMix(double range, int radius, float cover) {
@@ -250,9 +265,19 @@ public final class DroneAudio {
         float t=Math.clamp(((float)distance-12)/80,0,1);
         float far=wall ? .97f+.03f*t : t*t*(3-2*t);
         long take=blastSeed(sound);
-        // The two stems share an attack. Linear gains preserve headroom at
-        // the crossover and only one clock schedules both perspectives.
-        blast(mc,p,sound.near().get(),gain*(1-far),wave.pitch,take);
+        // AIR/DROP are also used by Igla. Only the drone banks have contact mixes.
+        float pressure=sound==KvnMod.AIR_BLAST || sound==KvnMod.DROP_BLAST ? 0 : BlastShock.proximity(distance);
+        var nearId=sound.near().get().getLocation();
+        if (pressure>0) {
+            BlastShock.listener.hit(pressure,wall,wave.gain);
+            var closeId=nearId.withSuffix("_close");
+            if (mc.getSoundManager().getSoundEvent(closeId)!=null)
+                blast(mc,p,closeId,gain*(1-far)*pressure,wave.pitch,take);
+            else pressure=0;
+        }
+        // Aligned takes share one attack, one clock and one echo. Crossfade
+        // linearly so the normal and contact versions never double the transient.
+        blast(mc,p,nearId,gain*(1-far)*(1-pressure),wave.pitch,take);
         blast(mc,p,sound.far().get(),gain*far,wave.pitch,take);
         // Delay and diffusion are in the recording. Play one shared return
         // per arrival, independent of the drone's lifetime and near/far mix.
@@ -278,10 +303,14 @@ public final class DroneAudio {
     }
 
     private static void blast(Minecraft mc,Vec3 p,SoundEvent sound,float gain,float pitch,long seed) {
+        blast(mc,p,sound.getLocation(),gain,pitch,seed);
+    }
+
+    private static void blast(Minecraft mc,Vec3 p,ResourceLocation sound,float gain,float pitch,long seed) {
         if (gain<.003f) return;
         p=spatial(mc,p);
         // The custom rolloff already includes distance. Leave positional stereo enabled.
-        mc.getSoundManager().play(new SimpleSoundInstance(sound.getLocation(),CHANNEL,gain,pitch,
+        mc.getSoundManager().play(new SimpleSoundInstance(sound,CHANNEL,gain,pitch,
                 RandomSource.create(seed),false,0,SoundInstance.Attenuation.NONE,p.x,p.y,p.z,false));
     }
 
@@ -489,6 +518,7 @@ public final class DroneAudio {
         voices.values().forEach(DroneAudio::silence);
         voices.clear();
         waves.clear();
+        BlastShock.listener.clear();
         clock=0;
         takes.clear();
         IglaView.clearAudio();

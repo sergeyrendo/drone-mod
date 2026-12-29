@@ -51,7 +51,7 @@ final class WingControls {
             return;
         }
         if (mode == Mode.ACQUIRE) {
-            // Z may commit a distant direction directly from the centre of X.
+            // Z can also commit the direction under the moving cursor.
             var aim = HornetHud.aim(craft);
             if (aim != null && aim.origin() != null) select(aim);
         }
@@ -99,6 +99,20 @@ final class WingControls {
         boolean hold = observing() || cancel;
         cancel = false;
         return hold;
+    }
+
+    void mouse(float[] look, float dx, float dy, float zoom) {
+        if (cursor()) {
+            // The pointer consumes mouse travel first. Only the remainder at
+            // the edge pans the lens, so reversing immediately moves the pointer.
+            float x = look[DroneInput.CURSOR_X], y = look[DroneInput.CURSOR_Y];
+            NativeClient.routeLook(look, dx, dy, zoom, true);
+            if (!freeLook()) return;
+            dx -= (look[DroneInput.CURSOR_X] - x) * 58f;
+            dy -= (look[DroneInput.CURSOR_Y] - y) * 35f;
+            if (Math.abs(dx) < .00001f && Math.abs(dy) < .00001f) return;
+        }
+        move(dx, dy, zoom);
     }
 
     void move(float dx, float dy, float zoom) {

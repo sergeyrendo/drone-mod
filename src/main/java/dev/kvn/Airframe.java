@@ -142,6 +142,8 @@ public final class Airframe {
                 hit = hull.pick(drone, start, end, true);
             }
             if (hit == null) hit = hull.pick(drone, start, end);
+            if (hit == null && drone instanceof Swift swift && hand.getItem() instanceof Swift.Pod)
+                hit = swift.pickMount(start, end);
             if (hit != null && (nearest == null || start.distanceToSqr(hit.point) < start.distanceToSqr(nearest.point))) nearest = hit;
         }
         return nearest;

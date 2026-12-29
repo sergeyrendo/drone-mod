@@ -72,8 +72,12 @@ public class Drone extends Entity {
     }
 
     void place(Player player, Vec3 base) {
+        place(player, base, player.getYRot());
+    }
+
+    void place(Player player, Vec3 base, float yaw) {
         owner = player.getUUID();
-        moveTo(base.x, base.y, base.z, player.getYRot(), 12);
+        moveTo(base.x, base.y, base.z, yaw, 12);
         levelFrame();
     }
 
@@ -397,6 +401,7 @@ public class Drone extends Entity {
         if (valid && linked) return;
 
         if (linked) {
+            if (this instanceof Swift swift) swift.linkLost(pilot);
             FlightControl.stop(radio, level());
             pilot.displayClientMessage(Component.translatable("kvn.link.lost"), true);
         }

@@ -206,12 +206,13 @@ public final class MavicModels {
         part(stack, GIMBAL, pose, buffers, light);
         part(stack, CAMERA, pose, buffers, light);
         for (var rotor : ROTORS) part(stack, rotor, pose, buffers, light);
-        if (stack.is(KvnMod.MAVIC_PROMO.get())) rack(stack, Drum.itemLayout(stack), pose, buffers, light, 0);
+        if (stack.is(KvnMod.MAVIC_PROMO.get())) rack(stack, Drum.itemLayout(stack), pose, buffers, light, 0,null);
         pose.popPose();
     }
 
-    private static void rack(ItemStack stack, int layout, PoseStack pose, MultiBufferSource buffers, int light, int lod) {
+    private static void rack(ItemStack stack, int layout, PoseStack pose, MultiBufferSource buffers, int light, int lod, AircraftShadow shadow) {
         if (layout < 0) return;
+        if (shadow!=null) shadow.model(pose,DRUM);
         part(stack, DRUM, pose, buffers, light, lod);
         for (int i = 0; i < Drum.SIZE; i++) {
             int source = Drum.slotType(layout, i) - 1;
@@ -220,6 +221,7 @@ public final class MavicModels {
             if (i % 3 == source) source = i;
             pose.pushPose();
             pose.translate((Drum.x(i) - Drum.x(source)) / 40, (Drum.y(i) - Drum.y(source)) / 40, 0);
+            if (shadow!=null) shadow.model(pose,SLOTS[source]);
             part(stack, SLOTS[source], pose, buffers, light, lod);
             pose.popPose();
         }
@@ -230,7 +232,7 @@ public final class MavicModels {
 
         Aircraft(EntityRendererProvider.Context context) {
             super(context);
-            shadowRadius = 0.32f;
+            shadowRadius = 0;
         }
 
         @Override
@@ -240,6 +242,7 @@ public final class MavicModels {
             // therefore retain the full mesh at proportionately longer ranges.
             double zoom = Math.max(1, RenderSystem.getProjectionMatrix().m11() * .7002);
             int lod = distance < 100 * zoom * zoom ? 0 : distance < 196 * zoom * zoom ? 1 : 2;
+            var shadow=AircraftShadow.begin(entity,partial,pose,4.9/40+entity.bodyOffset(),.90f);
             pose.pushPose();
             pose.translate(0, 4.9 / 40 + entity.bodyOffset(), 0);
             Quaternionf body = entity.orientation(partial);
@@ -251,16 +254,19 @@ public final class MavicModels {
                 pose.popPose();
             }
             part(stack, FRAME, pose, buffers, light, lod);
+            if (shadow!=null) shadow.model(pose,FRAME);
             Quaternionf view = entity.cameraOrientation(partial), pan = joint(body, view);
             pose.pushPose();
             pose.translate(0, PAN_Y, PAN_Z);
             pose.mulPose(new Quaternionf(body).conjugate().mul(pan));
             pose.translate(0, -PAN_Y, -PAN_Z);
             part(stack, GIMBAL, pose, buffers, light, lod);
+            if (shadow!=null) shadow.model(pose,GIMBAL);
             pose.translate(0, TILT_Y, TILT_Z);
             pose.mulPose(pan.conjugate().mul(view));
             pose.translate(0, -TILT_Y, -TILT_Z);
             part(stack, CAMERA, pose, buffers, light, lod);
+            if (shadow!=null) shadow.model(pose,CAMERA);
             pose.popPose();
             for (int i=0; i<ROTORS.length; i++) {
                 float radius = Airframe.bladeScale(entity, i);
@@ -272,10 +278,12 @@ public final class MavicModels {
                 if (radius != 1) pose.scale(radius, 1, radius);
                 pose.translate(-rotor.x() / 40, 0, -rotor.z() / 40);
                 part(stack, ROTORS[i], pose, buffers, light, lod);
+                if (shadow!=null) shadow.model(pose,ROTORS[i]);
                 pose.popPose();
             }
-            rack(stack, entity.layout(), pose, buffers, light, lod);
+            rack(stack, entity.layout(), pose, buffers, light, lod, shadow);
             pose.popPose();
+            if (shadow!=null) shadow.draw(entity,pose,buffers);
             super.render(entity, yaw, partial, pose, buffers, light);
         }
 

@@ -24,7 +24,8 @@ final class HornetHud {
     static final int W = 960, H = 590;
     private static final int CX = W/2, CY = H/2;
     private static final InstrumentPanel PANEL = new InstrumentPanel("hornet", W, H);
-    private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 16, 21);
+    private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 40, 50);
+    private static final InstrumentPanel HOVER = new InstrumentPanel("hornet/hover", 40, 50);
     private static final Color GREEN = new Color(90,255,140), INK = new Color(13,20,24,211);
     private static final Color WHITE = new Color(245,248,251), GOLD = new Color(255,209,94);
     private static final Color SHADOW = new Color(6,22,14,195), RED = new Color(252,94,83);
@@ -176,25 +177,25 @@ final class HornetHud {
             gui.drawCenteredString(font, line, 0, 0, craft.awaitingStart() ? 0xffffd36a : 0xff75ffae);
             gui.pose().popPose();
         }
-        // The middle cross already marks the exact click point at rest.
-        var controls = DroneInput.wingControls(craft);
-        if (!craft.hasObservationCamera() || controls != null && controls.cursor()) {
-            gui.pose().pushPose();
-            gui.pose().translate(x-1,y-1,0);
-            CURSOR.draw(gui, false, HornetHud::drawArrow);
-            gui.pose().popPose();
-        }
+        if (!craft.hasObservationCamera()) pointer(gui,x,y,false);
         RenderSystem.disableBlend();
     }
 
-    private static void drawArrow(Graphics2D g) {
-        // The tip at (1,1) is the same pixel used for the camera ray.
-        Polygon arrow = new Polygon(new int[]{1,1,5,8,11,8,14},new int[]{1,17,13,20,18,12,12},7);
-        g.setColor(Color.WHITE);
-        g.fill(arrow);
-        g.setColor(Color.BLACK);
-        g.setStroke(new BasicStroke(1.5f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
-        g.draw(arrow);
+    static void pointer(GuiGraphics gui,int x,int y,boolean hover) {
+        gui.pose().pushPose();
+        gui.pose().translate(x-2,y-2,0);
+        gui.pose().scale(.5f,.5f,1);
+        (hover ? HOVER : CURSOR).draw(gui,false,g -> {
+            // The arrow tip at (4,4) is exactly the selected image pixel.
+            var arrow=new Polygon(new int[]{4,4,13,20,27,20,34},
+                    new int[]{4,38,29,45,42,27,27},7);
+            g.setStroke(new BasicStroke(3.2f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.setColor(new Color(10,15,20));
+            g.draw(arrow);
+            g.setColor(hover ? GOLD : Color.WHITE);
+            g.fill(arrow);
+        });
+        gui.pose().popPose();
     }
 
     private static void lock(GuiGraphics gui, int x, int y) {

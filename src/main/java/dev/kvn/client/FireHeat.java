@@ -251,7 +251,19 @@ public final class FireHeat {
             if (boxes.size()>24) boxes.subList(24,boxes.size()).clear();
             return boxes;
         }
-        if (e instanceof Drone drone) return List.of(new Airframe(drone,partial).bounds());
+        if (e instanceof Drone drone) {
+            // Local fire lights take boxes rather than sun projection maps.
+            // Keep the gaps between the wings and avoid flicker from spinning blades.
+            var boxes=new ArrayList<AABB>(16);
+            for (var b:new Airframe(drone,partial).boxes()) {
+                switch (b.part) {
+                    case BODY, ARM, MOTOR, POD, RACK -> boxes.add(b.bounds);
+                    default -> {}
+                }
+                if (boxes.size()==16) break;
+            }
+            return boxes;
+        }
         Vec3 p=e.getPosition(partial);
         if (!(e instanceof LivingEntity living) || !(e instanceof Player || e instanceof Zombie || e instanceof AbstractSkeleton)
                 || e.isPassenger() || e.getBbHeight()<e.getBbWidth()*1.8f)

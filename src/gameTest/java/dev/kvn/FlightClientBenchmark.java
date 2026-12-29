@@ -33,6 +33,7 @@ public final class FlightClientBenchmark {
     private static final boolean STAIRS = Boolean.getBoolean("kvn.flight.stairCheck");
     private static final boolean RAIL = Boolean.getBoolean("kvn.flight.railCheck");
     private static double maxTravel;
+    private static int stationaryFrames;
     private static volatile boolean cycleView, startMotor;
     private static final int[] SIZES = {0, 1, 10, 25, 50, 100, 200, 1};
     private static final AtomicLong FRAMES = new AtomicLong();
@@ -96,6 +97,18 @@ public final class FlightClientBenchmark {
             if (!mc.isWindowActive()) mc.setWindowActive(true);
             // Keep real mouse motion out of the scripted camera movements.
             if (mc.mouseHandler.isMouseGrabbed()) mc.mouseHandler.releaseMouse();
+            if (rail!=null && fpv!=null && mc.level.getEntity(rail.getId()) instanceof Launcher frame
+                    && mc.level.getEntity(fpv.getId()) instanceof Hornet craft && craft.awaitingStart()) {
+                var expected=new org.joml.Quaternionf().rotationY((float)Math.toRadians(-frame.getYRot()))
+                        .rotateX((float)Math.toRadians(craft.variant().pitch()));
+                var point=frame.position().add(craft.variant().mount().yRot((float)Math.toRadians(-frame.getYRot())))
+                        .subtract(0,craft.variant().pivot(),0);
+                float partial=mc.getTimer().getGameTimeDeltaPartialTick(false);
+                if (!frame.displays(craft) || Math.abs(expected.dot(craft.orientation(partial)))<.999999f
+                        || point.distanceToSqr(craft.getPosition(partial))>1e-6 || frame.slide(partial)!=0)
+                    throw new AssertionError("Movement before Y at "+craft.tickCount+" "+craft.variant());
+                stationaryFrames++;
+            }
         }
         if (FIBER) {
             mc.options.hideGui=true;
@@ -118,6 +131,11 @@ public final class FlightClientBenchmark {
         }
         if (startMotor) {
             startMotor=false;
+            if (WING && !FAR) {
+                if (stationaryFrames<2) throw new AssertionError("No stationary frames before Y");
+                System.out.println("STATIONARY before Y "+stationaryFrames+" frames");
+                stationaryFrames=0;
+            }
             KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Y));
             // KeyMapping.click alone bypasses the keyboard conflict hook (Xaero also binds Y).
             DroneInput.laptopKey(new InputEvent.Key(GLFW.GLFW_KEY_Y, 0, GLFW.GLFW_PRESS, 0));
@@ -150,7 +168,7 @@ public final class FlightClientBenchmark {
                 Drone craft=FlightControl.find(mc.level,mc.player.getMainHandItem());
                 if (craft==null || !dev.kvn.client.VoxyView.active() || mc.player.distanceTo(craft)<=32)
                     throw new AssertionError("Expected a live Voxy FPV feed beyond 32 blocks at "+capture);
-                if (capture.equals("fpv-333.png") && mc.player.distanceTo(craft)<1100)
+                if (capture.equals("fpv-333.png") && mc.player.distanceTo(craft)<2900)
                     throw new AssertionError("Missing long-distance feed");
                 System.out.println("DISTANT_FPV "+capture+" "+mc.player.distanceTo(craft));
             }
@@ -281,13 +299,17 @@ public final class FlightClientBenchmark {
                 KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(thermal));
             }
             case 74 -> mc.player.setYRot(mc.player.getYRot() + 18);
-            case 78 -> mc.player.setYRot(mc.player.getYRot() - 18);
+            case 78 -> {
+                if (aircraft.hasObservationCamera()) dev.kvn.client.LaptopCheck.pointer(mc);
+                mc.player.setYRot(mc.player.getYRot() - 18);
+            }
             case 82, 91 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(
                     0, step == 82 ? 18 : -18, false, false, false, 0, 0));
             case 95 -> {
-                // Aim at the test strip from the model's actual launch altitude.
+                // Allow room for the second Z and the vehicle check after the
+                // first click. At 30 blocks the wing can already be on the ground.
                 if (aircraft.hasObservationCamera())
-                    dev.kvn.client.LaptopCheck.ground(mc,(float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,30)));
+                    dev.kvn.client.LaptopCheck.ground(mc,(float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,65)));
                 else {
                     mc.player.setYRot(mc.player.getYRot() - 4);
                     mc.player.setXRot(mc.player.getXRot() + 5);
@@ -303,7 +325,7 @@ public final class FlightClientBenchmark {
                 KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
             }
             case 121 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
-            case 123,125,127 -> dev.kvn.client.LaptopCheck.hover(mc,targetId,step==123);
+            case 123,125,127 -> dev.kvn.client.LaptopCheck.hover(mc,targetId);
             case 139 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(thermal));
             case 115,134 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
             case 140,200 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
@@ -351,6 +373,7 @@ public final class FlightClientBenchmark {
             for (var old:level.getEntitiesOfClass(Hornet.class,pad)) old.discard();
             for (var old:level.getEntitiesOfClass(Launcher.class,pad)) old.discard();
             rail = KvnMod.LAUNCHER_ENTITY.get().create(level);
+            if (RAIL) rail.setYRot(180);
             rail.setPos(x+.5, 180, z+6.);
             level.addFreshEntity(rail);
             pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(variant.aircraftItem()));
@@ -378,7 +401,7 @@ public final class FlightClientBenchmark {
         if (age==76 && (((Hornet)fpv).awaitingStart() || fpv.telemetry()[12]<500))
             throw new AssertionError("Y failed to start the motor");
         if (RAIL) {
-            if (age==19 || age==50 || age==78 || age==81 || age>=85 && age<=96 || age==100 || age==114)
+            if (age==19 || age>=24 && age<=30 || age==50 || age==78 || age==81 || age>=85 && age<=96 || age==100 || age==114)
                 capture="launch-"+age+".png";
             if (age==116 || age==129 || age==142) cycleView=true;
             if (age==126 || age==139) capture="follow-"+age+".png";
@@ -389,7 +412,21 @@ public final class FlightClientBenchmark {
             }
             if (age==161) brickPad(pilot);
             if (age==179) capture="bricks.png";
-            if (age==183) {
+            if (age==182) {
+                var swift = level.getEntitiesOfClass(Swift.class,new net.minecraft.world.phys.AABB(
+                        x-10,179,z+5,x-4,182,z+11)).getFirst();
+                var dir = swift.position().add(0,swift.pivot(),0).subtract(pilot.getEyePosition());
+                float yaw=(float)Math.toDegrees(Math.atan2(-dir.x,dir.z));
+                pilot.setYRot(yaw);
+                pilot.setYHeadRot(yaw);
+                pilot.setXRot((float)Math.toDegrees(-Math.atan2(dir.y,dir.horizontalDistance())));
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.SWIFT_PODS.getFirst().get()));
+                swift.interact(pilot,InteractionHand.MAIN_HAND);
+                if (swift.payload().isEmpty()) throw new AssertionError("Pilot could not fit pod on stand");
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+            }
+            if (age==196) capture="bricks-loaded.png";
+            if (age==199) {
                 for (var craft : level.getEntitiesOfClass(Drone.class,new net.minecraft.world.phys.AABB(
                         x-10,179,z+5,x-4,182,z+11))) craft.discard();
                 stopping=true;
@@ -703,7 +740,7 @@ public final class FlightClientBenchmark {
             fpv.setPos(x+.5,fpv instanceof Swift ? 169 : 154,z+68.);
         }
         if (VOXY_FPV && (ticks==245 || ticks==304)) {
-            int offset=ticks==245 ? 420 : 1160;
+            int offset=ticks==245 ? 420 : 2940;
             var pad=new BlockPos(x+offset,162,z+21);
             for (int i=-14;i<=14;i++) for (int j=-10;j<=16;j++) {
                 level.setBlock(pad.offset(i,0,j),(Math.abs(i)<2 ? Blocks.DIRT_PATH : Blocks.GRASS_BLOCK).defaultBlockState(),2);

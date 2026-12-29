@@ -33,9 +33,8 @@ public final class SwiftHud {
     }
 
     static float loss(double distance) {
-        // Game distances. Increase the noise fraction continuously as the image weakens.
-        double d = Math.max(0, distance - 32);
-        return (float)Math.min(.99, d / Math.hypot(480, d));
+        double t = Math.clamp((distance - Swift.CLEAR_RANGE) / (Swift.RANGE - Swift.CLEAR_RANGE), 0, 1);
+        return (float)(.99 * t * (.65 + .35 * t));
     }
 
     static float reception(Swift drone,float partial) {
@@ -81,7 +80,7 @@ public final class SwiftHud {
         int seconds = Math.max(0, ticks) / 20;
         text(g, left + 235, bottom + 1203, pair(seconds / 60) + ":" + pair(seconds % 60));
 
-        // Radio values are display estimates. They do not impose a new range limit.
+        // Follow the same distance curve as the image until server disconnect.
         int loss = Math.round(100*reception(drone,partial));
         int quality = 100 - loss;
         int bars = (quality + 19) / 20;

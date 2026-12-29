@@ -30,11 +30,36 @@ public final class NativeClientTest {
         controlsAndRadar();
         soundAndTerrain();
         flightAudio();
+        blastShock();
         shellAudio();
         blastSmoke();
         dustAndPowder();
         movingMuzzle();
         fires();
+    }
+
+    private static void blastShock() {
+        assert BlastShock.proximity(0)==1 && BlastShock.proximity(4)==1;
+        assert BlastShock.proximity(14)==.5f && BlastShock.proximity(24)==0;
+        for (int i=0;i<300;i++)
+            assert BlastShock.proximity(i/10.)>=BlastShock.proximity((i+1)/10.);
+        var shock=new BlastShock();
+        shock.hit(1,true,1);
+        assert shock.worldGain()>.8f && shock.darkness(0)<.15f;
+        shock.hit(1,false,1);
+        assert shock.worldGain()<.13f && shock.darkness(0)>.8f;
+        for (int i=0;i<68;i++) {
+            float gain=shock.worldGain(), light=shock.darkness(0);
+            if (i==4) shock.hit(.1f,false,1);
+            assert shock.darkness(.5f)<=light;
+            shock.tick();
+            assert shock.worldGain()>=gain && shock.darkness(0)<=light;
+            if (i==27) assert shock.darkness(0)==0 && shock.worldGain()<1;
+        }
+        assert shock.worldGain()==1;
+        shock.hit(1,false,1);
+        shock.clear();
+        assert shock.worldGain()==1 && shock.darkness(0)==0;
     }
 
     private static void flightAudio() {
@@ -168,9 +193,10 @@ public final class NativeClientTest {
     }
 
     private static void fires() throws IOException {
-        assert SwiftHud.loss(0)==0 && SwiftHud.loss(32)==0;
-        assert SwiftHud.loss(80)<.11f && SwiftHud.loss(400)>.4f && SwiftHud.loss(1200)>.75f;
-        for (int i=1;i<=3000;i++) {
+        assert SwiftHud.loss(0)==0 && SwiftHud.loss(256)==0 && SwiftHud.loss(257)>0;
+        assert SwiftHud.loss(512)<.1f && SwiftHud.loss(1200)>.2f && SwiftHud.loss(1200)<.35f;
+        assert SwiftHud.loss(2900)>.9f && SwiftHud.loss(3000)==.99f;
+        for (int i=1;i<=3100;i++) {
             float loss=SwiftHud.loss(i);
             assert loss>=SwiftHud.loss(i-1) && loss<=.99f && loss-SwiftHud.loss(i-1)<.003f;
         }
@@ -652,10 +678,16 @@ public final class NativeClientTest {
             assert tracked.atStop();
             var controls = new WingControls();
             controls.toggleLook();
-            controls.move(sign*400,0,1);
+            var pointer = new float[4];
+            controls.mouse(pointer,sign*29,7,1);
+            assert pointer[2]==sign*.5f && Math.abs(pointer[3]-.2f)<.0001f;
+            assert controls.bank()==0 && controls.elevator()==0;
+            controls.mouse(pointer,sign*400,0,1);
             controls.toggleLook();
             assert controls.freeLook() && controls.holdHeading() && controls.bank()==0;
-            controls.move(-sign,0,1);
+            controls.mouse(pointer,-sign,-7,1);
+            assert Math.abs(pointer[2])<.96f && Math.abs(pointer[3])<.0001f;
+            controls.mouse(pointer,-sign*115,0,1);
             controls.toggleLook();
             assert controls.mode()==WingControls.Mode.SEARCH;
         }

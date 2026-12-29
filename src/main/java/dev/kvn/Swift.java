@@ -6,6 +6,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -19,8 +20,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 public final class Swift extends Drone {
+    public static final int CLEAR_RANGE = 256, RANGE = 3000;
+    private boolean rangeFall;
     static final double EMPTY_MASS = 1.20; // Flight-ready frame with X4, without payload.
     public static final double UNIT = 1.0 / 24;
+    private static final double FEET = 1.2 * UNIT;
     public static final float NET_X = 0.76f, NET_Y = 0.26f, NET_Z = 0.78f;
     private static final EntityDataAccessor<ItemStack> BATTERY =
             SynchedEntityData.defineId(Swift.class, EntityDataSerializers.ITEM_STACK);
@@ -71,6 +75,35 @@ public final class Swift extends Drone {
     }
     @Override boolean signal() { return !battery().isEmpty() && flight.battery > 0; }
 
+    private boolean inRange(ServerPlayer player) {
+        return level() == player.level() && distanceToSqr(player) < RANGE * RANGE;
+    }
+
+    @Override boolean available(ServerPlayer player) {
+        return !rangeFall && inRange(player) && super.available(player);
+    }
+
+    @Override boolean checkSignal(ServerPlayer player) {
+        if (!rangeFall && inRange(player)) return super.checkSignal(player);
+        player.displayClientMessage(Component.translatable("kvn.link.lost"), true);
+        return false;
+    }
+
+    void linkLost(ServerPlayer player) {
+        if (!onGround() && level() == player.level() && !inRange(player)) rangeFall = true;
+    }
+
+    @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
+        // Loss of signal only cuts propulsion. Even a short fall must make
+        // actual contact with the terrain before a fitted pod can go off.
+        if (rangeFall && onGround()) {
+            rangeFall = false;
+            detonate((ServerLevel)level(), 0, position(), null);
+            return;
+        }
+        super.afterMove(hull, travel, velocity);
+    }
+
     @Override protected double flightMass() {
         return EMPTY_MASS + (payload().getItem() instanceof Pod pod ? pod.mass : 0);
     }
@@ -81,7 +114,34 @@ public final class Swift extends Drone {
 
     // Rest on the four motor feet when empty and on the straps when loaded.
     public double pivot() {
-        return (payload().isEmpty() ? 1.2 : mount()[0]) * UNIT;
+        return payload().isEmpty() ? FEET : mount()[0] * UNIT;
+    }
+
+    // Entity Y denotes the lowest part, which changes on fitting a pod.
+    // On bricks the motor feet stay put while the pod occupies the gap.
+    private boolean supportedByBricks() {
+        var pos = blockPosition();
+        var state = level().getBlockState(pos);
+        if (!state.is(KvnMod.DRONE_STAND.get())) return false;
+        double top = pos.getY() + state.getCollisionShape(level(), pos).max(net.minecraft.core.Direction.Axis.Y);
+        return Math.abs(getY() + pivot() - FEET - top) < .005;
+    }
+
+    private void setEquipment(EntityDataAccessor<ItemStack> slot, ItemStack stack) {
+        boolean supported = slot == PAYLOAD && supportedByBricks();
+        double frameY = getY() + pivot();
+        entityData.set(slot, stack);
+        if (supported) setPos(getX(), frameY - pivot(), getZ());
+    }
+
+    // While holding a pod, allow a click in the empty mounting space under
+    // the frame. This target never participates in damage or flight collisions.
+    Airframe.Hit pickMount(Vec3 start, Vec3 end) {
+        if (!payload().isEmpty() || !supportedByBricks()) return null;
+        var socket = new OrientedBox(OrientedBox.Part.SOCKET, 0, position().add(0,-.075,0),
+                new Vec3(.115,.085,.23), orientation(1));
+        var hit = socket.pick(start, end);
+        return hit == null ? null : new Airframe.Hit(this, socket, hit);
     }
 
     @Override protected void detonate(ServerLevel server, int slot, Vec3 point, Entity attacker) {
@@ -97,7 +157,9 @@ public final class Swift extends Drone {
                 || hull.bounds().maxY > level().getMaxBuildHeight()) return false;
         for (var shape : level().getBlockCollisions(this, hull.bounds().deflate(1e-6))) {
             for (var block : shape.toAabbs()) {
-                for (var box : hull.boxes()) if (box.intersects(block)) return false;
+                // The motor feet can touch a brick even when the pod extends below it.
+                var interior = block.deflate(1e-6);
+                for (var box : hull.boxes()) if (box.intersects(interior)) return false;
             }
         }
         return true;
@@ -122,7 +184,7 @@ public final class Swift extends Drone {
             if (player.isShiftKeyDown() && (!payload().isEmpty() || !battery().isEmpty())) {
                 var slot = payload().isEmpty() ? BATTERY : PAYLOAD;
                 player.setItemInHand(hand, slot == BATTERY ? storedBattery() : entityData.get(slot).copy());
-                entityData.set(slot, ItemStack.EMPTY);
+                setEquipment(slot, ItemStack.EMPTY);
             } else {
                 player.setItemInHand(hand, getPickResult());
                 if (!battery().isEmpty()) player.getInventory().placeItemBackInInventory(storedBattery());
@@ -137,9 +199,11 @@ public final class Swift extends Drone {
                         entityData.get(slot).getHoverName()), true);
                 return InteractionResult.CONSUME;
             }
-            entityData.set(slot, held.copyWithCount(1));
+            Vec3 before = position();
+            setEquipment(slot, held.copyWithCount(1));
             if (!fits()) {
                 entityData.set(slot, ItemStack.EMPTY);
+                setPos(before);
                 player.displayClientMessage(Component.translatable("kvn.swift.space"), true);
                 return InteractionResult.CONSUME;
             }
@@ -160,12 +224,14 @@ public final class Swift extends Drone {
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
+        if (rangeFall) tag.putBoolean("RangeFall", true);
         if (!battery().isEmpty()) tag.put("Battery", battery().save(registryAccess()));
         if (!payload().isEmpty()) tag.put("Payload", payload().save(registryAccess()));
     }
 
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        rangeFall = tag.getBoolean("RangeFall");
         var battery = ItemStack.parseOptional(registryAccess(), tag.getCompound("Battery"));
         var payload = ItemStack.parseOptional(registryAccess(), tag.getCompound("Payload"));
         entityData.set(BATTERY, battery.is(KvnMod.SWIFT_BATTERY.get()) ? battery.copyWithCount(1) : ItemStack.EMPTY);

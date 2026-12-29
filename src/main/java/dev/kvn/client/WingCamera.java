@@ -70,7 +70,10 @@ final class WingCamera {
         // must never move the lens twice (thermal, monitor and main display).
         if (dt > 0) {
             double angle = 2 * Math.acos(Math.min(1,Math.abs(lens.dot(attitude))));
-            double weight = -Math.expm1(-dt / .072);
+            // At high zoom even a small angular lag moves a clicked point
+            // across the display. Tighten tracking, retaining the slew limit.
+            double tracking = point != null && !body ? Math.sqrt(zoom) : 1;
+            double weight = -Math.expm1(-dt * tracking / .072);
             if (angle > 1.e-5) weight = Math.min(weight, dt * Math.toRadians(120) / angle);
             lens.slerp(attitude,(float)weight).normalize();
             double f = -Math.expm1(-dt / .075);

@@ -11,36 +11,37 @@ import net.neoforged.neoforge.client.event.InputEvent;
 /** Drive the virtual mouse through the displayed lens, without sending a lock packet directly. */
 public final class LaptopCheck {
     public static volatile Vec3 marked;
+    private static double initialOffset;
 
-    private static float lastYaw, lastPitch;
-
-    public static void ground(Minecraft mc,float pitch) {
-        var ray = HornetHud.cursorRay();
-        float previous = (float)Math.toDegrees(-Math.atan2(ray.y,ray.horizontalDistance()));
-        mc.player.setYRot(mc.player.getYRot()-8);
-        mc.player.setXRot(mc.player.getXRot()+pitch-previous);
+    private static void moveTo(Minecraft mc,Vec3 position) {
+        var pixel=HornetHud.project(position);
+        if (pixel==null) throw new AssertionError("Test point behind the lens");
+        float dx = 2f*pixel.x/HornetHud.W-1-DroneInput.cursorX();
+        float dy = 2f*pixel.y/HornetHud.H-1-DroneInput.cursorY();
+        mc.player.setYRot(mc.player.getYRot()+dx*58);
+        mc.player.setXRot(mc.player.getXRot()+dy*35);
     }
 
-    public static void hover(Minecraft mc, int targetId, boolean first) {
+    public static void pointer(Minecraft mc) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        if (!DroneInput.wingControls(wing).freeLook() || DroneInput.cursorX()<.28f)
+            throw new AssertionError("X pointer stayed at centre");
+        System.out.println("LAPTOP pointer "+wing.variant()+" "+DroneInput.cursorX());
+    }
+
+    public static void ground(Minecraft mc,float pitch) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        moveTo(mc,wing.lens(1).add(Vec3.directionFromRotation(pitch,-4).scale(100)));
+    }
+
+    public static void hover(Minecraft mc, int targetId) {
         var vehicle = (SkyRanger)mc.level.getEntity(targetId);
         if (vehicle==null) throw new AssertionError("No vehicle "+targetId+" in client world");
         var wing = (Hornet) FlightControl.find(mc.level,mc.player.getMainHandItem());
-        if (!DroneInput.wingControls(wing).freeLook() || DroneInput.cursorX()!=0 || DroneInput.cursorY()!=0)
-            throw new AssertionError("X did not enter centred free look");
-        // Keep moving the mouse as the vehicle crosses the view during the pan.
-        var d = Hornet.targetCenter(vehicle).subtract(wing.lens(1)).subtract(wing.getDeltaMovement().scale(2));
-        var forward = wing.orientation(1).transformPositiveZ(new org.joml.Vector3f());
-        float dx = (float)Math.toDegrees(Math.atan2(forward.x,forward.z)-Math.atan2(d.x,d.z));
-        float dy = (float)Math.toDegrees(-Math.atan2(d.y,d.horizontalDistance()));
-        if (first) {
-            var ray = HornetHud.cursorRay();
-            lastYaw = (float)Math.toDegrees(Math.atan2(forward.x,forward.z)-Math.atan2(ray.x,ray.z));
-            lastPitch = (float)Math.toDegrees(-Math.atan2(ray.y,ray.horizontalDistance()));
-        }
-        mc.player.setYRot(mc.player.getYRot() + 2*net.minecraft.util.Mth.wrapDegrees(dx - lastYaw));
-        mc.player.setXRot(mc.player.getXRot() + dy - lastPitch);
-        lastYaw=dx;
-        lastPitch=dy;
+        if (!DroneInput.wingControls(wing).freeLook()) throw new AssertionError("X did not enter free look");
+        var p=HornetHud.project(Hornet.targetCenter(vehicle));
+        initialOffset=p.distance(HornetHud.W/2,HornetHud.H/2);
+        moveTo(mc,Hornet.targetCenter(vehicle).subtract(wing.getDeltaMovement().scale(2)));
     }
 
     public static void cancelled(Minecraft mc) {
@@ -106,7 +107,10 @@ public final class LaptopCheck {
                     " mode="+DroneInput.wingControls(wing).mode()+" lens="+wing.lens(1));
         marked = aim.point();
         var p = HornetHud.project(aim.focus(wing,1));
-        if (p == null || p.distance(HornetHud.W/2,HornetHud.H/2)>95)
+        // A free click can be at the edge. Three ticks later the camera
+        // should be closing the gap, still limited to 120 degrees per second.
+        double limit=targetId<0 ? 95 : Math.max(95,initialOffset*.9);
+        if (p == null || p.distance(HornetHud.W/2,HornetHud.H/2)>limit)
             throw new AssertionError("Selected position drifted on "+wing.variant()+" "+p);
         System.out.println("LAPTOP "+wing.variant()+" tracking "+aim+" at "+p);
     }

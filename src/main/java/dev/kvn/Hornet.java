@@ -142,14 +142,21 @@ public final class Hornet extends Drone {
     void mount(ServerPlayer player, Launcher frame) {
         launcher = frame.getUUID();
         Vec3 pivot = frame.position().add(variant.mount().yRot(-frame.getYRot() * Mth.DEG_TO_RAD));
-        place(player, pivot.add(0, -variant.pivot(), 0));
-        setYRot(frame.getYRot());
+        place(player, pivot.add(0, -variant.pivot(), 0),frame.getYRot());
         setXRot(variant.pitch());
+        setOldPosAndRot();
         entityData.set(START, Long.MAX_VALUE);
         updateRotation();
     }
 
     public boolean awaitingStart() { return entityData.get(START) == Long.MAX_VALUE; }
+
+    @Override public Quaternionf orientation(float partial) {
+        // The first tracked pose is already mounted. Never blend from the
+        // identity quaternion while the laptop opens or the propeller spools.
+        return level().isClientSide && flightTicks()<0
+                ? new Quaternionf(entityData.get(ROTATION)) : super.orientation(partial);
+    }
 
     private Launcher rail() {
         return launcher != null && level() instanceof ServerLevel server && server.getEntity(launcher) instanceof Launcher frame

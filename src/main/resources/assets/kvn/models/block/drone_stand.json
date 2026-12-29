@@ -3,7 +3,7 @@
   "textures": { "particle": "minecraft:block/bricks", "brick": "minecraft:block/bricks" },
   "elements": [
     {
-      "from": [1, 0, 2], "to": [7, 3, 14],
+      "from": [0, 0, 1], "to": [3, 3, 15],
       "faces": {
         "up":    { "texture": "#brick", "uv": [0, 4, 7, 7], "rotation": 90 },
         "down":  { "texture": "#brick", "uv": [0, 4, 7, 7], "rotation": 90, "cullface": "down" },
@@ -14,7 +14,7 @@
       }
     },
     {
-      "from": [9, 0, 2], "to": [15, 3, 14],
+      "from": [13, 0, 1], "to": [16, 3, 15],
       "faces": {
         "up":    { "texture": "#brick", "uv": [8, 12, 15, 15], "rotation": 270 },
         "down":  { "texture": "#brick", "uv": [8, 12, 15, 15], "rotation": 270, "cullface": "down" },

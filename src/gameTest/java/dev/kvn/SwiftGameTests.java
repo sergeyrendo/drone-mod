@@ -44,10 +44,14 @@ public class SwiftGameTests {
     }
 
     private static Swift place(GameTestHelper test, FakePlayer player) {
+        return place(test,player,0);
+    }
+
+    private static Swift place(GameTestHelper test, FakePlayer player, float yaw) {
         test.setBlock(5, 2, 5, Blocks.STONE);
         BlockPos floor = test.absolutePos(new BlockPos(5, 2, 5));
         Vec3 base = Vec3.atBottomCenterOf(floor.above());
-        player.moveTo(base.x, base.y, base.z - 2, 0, 38);
+        player.moveTo(base.x, base.y, base.z - 2, yaw, 38);
         var frame = new ItemStack(KvnMod.SWIFT.get());
         player.setItemInHand(HAND, frame);
         frame.getItem().useOn(new UseOnContext(player, HAND, new BlockHitResult(base, Direction.UP, floor, false)));
@@ -74,16 +78,96 @@ public class SwiftGameTests {
         test.assertTrue(level.getBlockState(pos) == stand, "Bricks followed the aircraft");
         var stack = new ItemStack(KvnMod.DRONE_ITEM.get());
         player.setItemInHand(HAND, stack);
-        var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(.2, 3./16, 0), Direction.UP, pos, false);
+        var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(.4, 3./16, 0), Direction.UP, pos, false);
         stack.getItem().useOn(new UseOnContext(player, HAND, hit));
         var kvn = level.getEntitiesOfClass(Drone.class, new AABB(pos)).getFirst();
         for (int i=0; i<12; i++) kvn.tick();
         test.assertTrue(stack.isEmpty() && !(kvn instanceof Swift) && kvn.onGround()
                 && Math.abs(kvn.getY()-hit.getLocation().y)<.01, "KVN could not reuse the bricks");
+        assertSupported(test, kvn, OrientedBox.Part.LEG);
         level.removeBlock(pos.below(), false);
         test.assertTrue(level.isEmptyBlock(pos), "Bricks suspended in mid-air");
         kvn.discard();
         first.discard();
+        test.succeed();
+    }
+
+    private static void assertSupported(GameTestHelper test, Drone craft, OrientedBox.Part foot) {
+        var pos = craft.blockPosition();
+        var level = test.getLevel();
+        var bricks = level.getBlockState(pos).getCollisionShape(level, pos).move(pos.getX(),pos.getY(),pos.getZ()).toAabbs();
+        var hull = new Airframe(craft,1);
+        int count = 0;
+        for (var box : hull.boxes()) {
+            if (box.part == foot) {
+                count++;
+                test.assertTrue(bricks.stream().anyMatch(b -> b.contains(box.center.x,b.minY+.01,box.center.z)
+                        && Math.abs(box.bounds.minY-b.maxY)<.002), "Unsupported " + foot + " at " + box.center);
+            }
+            if (box.part == OrientedBox.Part.POD || box.part == OrientedBox.Part.RACK)
+                test.assertTrue(bricks.stream().noneMatch(box::intersects), "Pod inside a brick");
+        }
+        test.assertTrue(count == 4, "Missing feet");
+    }
+
+    @GameTest(template = "flight")
+    public static void swiftMountBetweenBricks(GameTestHelper test) {
+        var player = pilot(test);
+        var craft = place(test,player,63);
+        for (int i=0; i<25; i++) craft.tick();
+        assertSupported(test,craft,OrientedBox.Part.MOTOR);
+        double frameY = craft.getY() + craft.pivot();
+        // Look along the gap between the bricks, missing the frame.
+        player.moveTo(craft.getX()-2,craft.getY()-.075-player.getEyeHeight(),craft.getZ(),-90,0);
+        player.setYHeadRot(-90);
+        player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_PODS.getFirst().get()));
+        var pick=Airframe.pick(player,1);
+        test.assertTrue(pick!=null && pick.box().part==OrientedBox.Part.SOCKET, "Gap did not select the mount");
+        craft.interact(player,HAND);
+        test.assertTrue(!craft.payload().isEmpty() && player.getMainHandItem().isEmpty(),"Gap click failed");
+        for (int i=0; i<25; i++) craft.tick();
+        assertSupported(test,craft,OrientedBox.Part.MOTOR);
+        test.assertTrue(Math.abs(craft.getY()+craft.pivot()-frameY)<.002, "Frame moved on installation");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void swiftRangeLoss(GameTestHelper test) {
+        rangeLoss(test,true);
+    }
+
+    @GameTest(template = "flight")
+    public static void swiftRangeLossEmpty(GameTestHelper test) {
+        rangeLoss(test,false);
+    }
+
+    private static void rangeLoss(GameTestHelper test, boolean loaded) {
+        var player = pilot(test);
+        var craft = place(test,player);
+        player.setItemInHand(HAND,new ItemStack(KvnMod.SWIFT_BATTERY.get()));
+        craft.interact(player,HAND);
+        if (loaded) {
+            player.setItemInHand(HAND,new ItemStack(KvnMod.SWIFT_PODS.getFirst().get()));
+            craft.interact(player,HAND);
+        }
+        craft.setPos(craft.position().add(0,3,0));
+        craft.setOnGround(false);
+        var radio=new ItemStack(KvnMod.CONTROLLER.get());
+        StackData.update(radio,tag -> tag.putUUID("Drone",craft.getUUID()));
+        player.setItemInHand(HAND,radio);
+        player.setPos(craft.position().add(2999,0,0));
+        FlightControl.activate(player,radio,craft);
+        craft.tick();
+        test.assertTrue(craft.controlledBy(player) && craft.power()>0, "Premature range cutoff");
+        player.setPos(craft.position().add(3000,0,0));
+        craft.tick();
+        test.assertTrue(craft.isAlive() && !craft.controlledBy(player) && craft.power()==0
+                && !FlightControl.powered(radio), "Out-of-range Swift must fall without exploding in air");
+        FlightControl.activate(player,radio,craft);
+        test.assertTrue(!FlightControl.powered(radio),"Out-of-range restart");
+        for(int i=0;i<55 && craft.isAlive() && !craft.onGround();i++) craft.tick();
+        test.assertTrue((loaded ? craft.isRemoved() : craft.isAlive() && craft.onGround())
+                && craft.getY()<test.absolutePos(new BlockPos(5,4,5)).getY(), "Wrong impact result loaded="+loaded);
         test.succeed();
     }
 
@@ -227,12 +311,16 @@ public class SwiftGameTests {
         craft.interact(player, HAND);
         var masses = new HashSet<Double>();
         var stranger = pilot(test);
+        double frameY = craft.getY()+craft.pivot();
         for (var item : KvnMod.SWIFT_PODS) {
             var pod = new ItemStack(item.get(), 2);
             player.setItemInHand(HAND, pod);
             aim(player, craft);
             craft.interact(player, HAND);
             test.assertTrue(craft.payload().is(item.get()), "First click failed for " + item.get());
+            for(int tick=0;tick<6;tick++) craft.tick();
+            assertSupported(test,craft,OrientedBox.Part.MOTOR);
+            test.assertTrue(Math.abs(craft.getY()+craft.pivot()-frameY)<.002, "Pod lifted the motors");
             aim(player, craft);
             craft.interact(player, HAND);
             test.assertTrue(craft.payload().is(item.get()) && pod.getCount() == 1, "Duplicate insert for " + item.get());
@@ -254,6 +342,7 @@ public class SwiftGameTests {
             craft.interact(player, HAND);
             test.assertTrue(player.getMainHandItem().is(item.get()) && craft.payload().isEmpty()
                     && craft.signal(), "Unable to remove just the payload");
+            assertSupported(test,craft,OrientedBox.Part.MOTOR);
             player.setShiftKeyDown(false);
         }
         test.assertTrue(masses.size() == 8, "Missing Swift variant");

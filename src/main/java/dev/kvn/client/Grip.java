@@ -436,11 +436,12 @@ public final class Grip implements IClientItemExtensions {
 
         Aircraft(EntityRendererProvider.Context context) {
             super(context);
-            shadowRadius = 0.38f * Drone.SCALE;
+            shadowRadius = 0;
         }
 
         @Override
         public void render(Drone entity, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
+            var shadow=AircraftShadow.begin(entity,partial,pose,.5*Drone.SCALE,1.34f);
             pose.pushPose();
             pose.translate(0, 0.5 * Drone.SCALE, 0);
             pose.mulPose(entity.orientation(partial));
@@ -450,6 +451,7 @@ public final class Grip implements IClientItemExtensions {
             var renderer = Minecraft.getInstance().getItemRenderer();
             var next = renderer.getModel(model, entity.level(), null, 0);
             if (next != baked) splitModel(next);
+            if (shadow!=null) shadow.add(pose,next,frame);
             var vertices = buffers.getBuffer(RenderType.entityCutout(TextureAtlas.LOCATION_BLOCKS));
             renderer.renderQuadList(pose, vertices, frame, model, light, OverlayTexture.NO_OVERLAY);
             for (int i = 0; i < rotors.size(); i++) {
@@ -459,10 +461,12 @@ public final class Grip implements IClientItemExtensions {
                 pose.translate(rotor.x, 0, rotor.z);
                 pose.mulPose(Axis.YP.rotation(rotor.direction * entity.rotorAngle(i, partial)));
                 pose.translate(-rotor.x, 0, -rotor.z);
+                if (shadow!=null) shadow.add(pose,next,rotor.faces);
                 renderer.renderQuadList(pose, vertices, rotor.faces, model, light, OverlayTexture.NO_OVERLAY);
                 pose.popPose();
             }
             pose.popPose();
+            if (shadow!=null) shadow.draw(entity,pose,buffers);
             super.render(entity, yaw, partial, pose, buffers, light);
         }
 

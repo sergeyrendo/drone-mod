@@ -54,7 +54,9 @@ public final class Handheld {
             if (face == Direction.UP) base = base.with(Direction.Axis.Y, context.getClickLocation().y);
             var stand = ground ? DroneStand.facing(player.getDirection()) : null;
             boolean addStand = ground && player.mayBuild() && level.isEmptyBlock(pos) && stand.canSurvive(level, pos);
-            if (addStand || ground && level.getBlockState(pos).is(KvnMod.DRONE_STAND.get())) {
+            boolean onStand = addStand || ground && level.getBlockState(pos).is(KvnMod.DRONE_STAND.get());
+            if (onStand) {
+                if (!addStand) stand = level.getBlockState(pos);
                 if (addStand && !level.isUnobstructed(stand, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()))
                     return InteractionResult.FAIL;
                 base = Vec3.atBottomCenterOf(pos).add(0, stand.getShape(level, pos).max(Direction.Axis.Y), 0);
@@ -68,7 +70,7 @@ public final class Handheld {
             if (!level.isClientSide) {
                 Drone drone = type.create(level);
                 if (drone == null) return InteractionResult.FAIL;
-                drone.place(player, base);
+                drone.place(player, base, onStand ? DroneStand.yaw(stand, player.getYRot()) : player.getYRot());
                 if (!(drone instanceof Swift)) drone.loadCharge(context.getItemInHand());
                 if (drone instanceof Swift swift && !swift.fits()) return InteractionResult.FAIL;
                 if (drone instanceof Mavic mavic) {

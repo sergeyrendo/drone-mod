@@ -29,7 +29,7 @@ final class SwiftModel extends EntityRenderer<Swift> {
 
     SwiftModel(EntityRendererProvider.Context context) {
         super(context);
-        shadowRadius = 0.3f;
+        shadowRadius = 0;
         for (int i = 0; i < 5; i++) parts.add(new ArrayList<>());
     }
 
@@ -48,15 +48,21 @@ final class SwiftModel extends EntityRenderer<Swift> {
         var renderer = Minecraft.getInstance().getItemRenderer();
         var model = renderer.getModel(frame, drone.level(), null, 0);
         if (cached != model) split(model);
+        var shadow=AircraftShadow.begin(drone,partial,pose,drone.pivot(),.98f);
         pose.pushPose();
         pose.translate(0, drone.pivot(), 0);
         pose.mulPose(drone.orientation(partial));
+        if (shadow!=null) {
+            shadow.item(pose,drone.battery(),drone);
+            shadow.item(pose,drone.payload(),drone);
+        }
         if (drone.netted()) ChipaModel.wrap(pose, buffers, light, Swift.NET_X, Swift.NET_Y, Swift.NET_Z);
         renderer.renderStatic(drone.battery(), ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                 pose, buffers, drone.level(), 0);
         renderer.renderStatic(drone.payload(), ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                 pose, buffers, drone.level(), 0);
         pose.translate(-0.5, -0.5, -0.5);
+        if (shadow!=null) shadow.add(pose,model,parts.getFirst());
         var vertices = buffers.getBuffer(RenderType.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS));
         renderer.renderQuadList(pose, vertices, parts.getFirst(), ItemStack.EMPTY, light, OverlayTexture.NO_OVERLAY);
         for (int i = 0; i < 4; i++) {
@@ -67,10 +73,12 @@ final class SwiftModel extends EntityRenderer<Swift> {
             pose.translate(x, 0, z);
             pose.mulPose(Axis.YP.rotation(rotor.sign() * drone.rotorAngle(i, partial)));
             pose.translate(-x, 0, -z);
+            if (shadow!=null) shadow.add(pose,model,parts.get(i+1));
             renderer.renderQuadList(pose, vertices, parts.get(i + 1), ItemStack.EMPTY, light, OverlayTexture.NO_OVERLAY);
             pose.popPose();
         }
         pose.popPose();
+        if (shadow!=null) shadow.draw(drone,pose,buffers);
         super.render(drone, yaw, partial, pose, buffers, light);
     }
 

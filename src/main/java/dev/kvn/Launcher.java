@@ -87,6 +87,19 @@ public final class Launcher extends Entity {
     @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.LAUNCHER.get()); }
     public boolean loaded() { return !aircraft().isEmpty(); }
 
+    // The controller creates a live entity for the video feed before Y.
+    // Keep drawing it in the exact same rail pose until the motor starts.
+    public Hornet waitingAircraft() {
+        int id=entityData.get(RIDER);
+        return id>=0 && level().getEntity(id) instanceof Hornet wing && wing.awaitingStart() ? wing : null;
+    }
+
+    public boolean displays(Hornet wing) {
+        // The spawn and the launcher's item update can arrive one frame apart.
+        return waitingAircraft()==wing || loaded() && WingVariant.aircraft(aircraft())==wing.variant()
+                && wing.position().distanceToSqr(mountedPosition(wing))<.01;
+    }
+
     private boolean accessible(Player player) {
         return !isRemoved() && !player.isSpectator() && player.mayBuild() && level().mayInteract(player, blockPosition())
                 && (owner == null || owner.equals(player.getUUID()) || player.isCreative())

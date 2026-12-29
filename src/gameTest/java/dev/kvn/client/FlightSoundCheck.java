@@ -37,6 +37,8 @@ import java.util.HashMap;
 public final class FlightSoundCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.sound.benchmark");
     private static final boolean DEPARTURE=Boolean.getBoolean("kvn.sound.departure");
+    private static final boolean SHOCK=Boolean.getBoolean("kvn.sound.shock");
+    private static net.minecraft.client.sounds.SoundEngine engine;
     private static final HashMap<String,Integer> starts=new HashMap<>();
     private static boolean driving;
     private static final IglaView.Signal signal=new IglaView.Signal();
@@ -50,13 +52,14 @@ public final class FlightSoundCheck {
 
     @SubscribeEvent public static void played(PlaySoundEvent event) {
         if (!ENABLED || event.getSound()==null) return;
+        engine=event.getEngine();
         var key=event.getSound().getLocation();
         if (!key.getNamespace().equals(KvnMod.ID)) return;
         if (key.getPath().startsWith("flight_") && event.getSound().getSource()!=SoundSource.BLOCKS)
             throw new AssertionError("Wrong mixer category for "+key);
         // A real player may also fly a KVN in this test world. Only measure the
         // scripted sources, plus the one sound scheduled via playDelayed.
-        if (DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
+        if (SHOCK || DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
                 || ((key.getPath().equals("flight_kvn_blast_far") || key.getPath().equals("flight_blast_echo"))
                     && clock>=581 && clock<=590)
                 || (clock>=1580 && key.getPath().startsWith("flight_"))) {
@@ -68,7 +71,13 @@ public final class FlightSoundCheck {
     private static void decode(Minecraft mc) {
         int count=0;
         var rng=RandomSource.create(321);
-        for (var id:BuiltInRegistries.SOUND_EVENT.keySet()) {
+        var ids=new HashSet<>(BuiltInRegistries.SOUND_EVENT.keySet());
+        for (var kind:FlightNoise.Blast.values()) {
+            if (kind!=FlightNoise.Blast.AIR && kind!=FlightNoise.Blast.DROP)
+                ids.add(kind.sound().near().get().getLocation().withSuffix("_close"));
+        }
+        for (var id:ids) {
+            if (SHOCK && !id.getPath().endsWith("_blast_close")) continue;
             if (!id.getNamespace().equals(KvnMod.ID) ||
                     !(id.getPath().startsWith("flight_") || id.getPath().startsWith("igla_"))) continue;
             var event=mc.getSoundManager().getSoundEvent(id);
@@ -123,10 +132,50 @@ public final class FlightSoundCheck {
         if (mc.level==null || mc.player==null || mc.getOverlay()!=null || (clock==0 && mc.screen!=null)) return;
         driving=true;
         try {
-            if (DEPARTURE) departure(mc);
+            if (SHOCK) shock(mc);
+            else if (DEPARTURE) departure(mc);
             else scenario(mc);
         } finally {
             driving=false;
+        }
+    }
+
+    private static void shock(Minecraft mc) {
+        int t=clock++;
+        var ear=mc.player.getEyePosition();
+        if (t==0) decode(mc);
+        if (t==30) DroneAudio.explosion(mc,KvnMod.AIR_BLAST,ear,1,true);
+        if (t==40) {
+            if (BlastShock.muffled()) throw new AssertionError("Unexpected Igla shock");
+            DroneAudio.explosion(mc,KvnMod.KVN_BLAST,ear.add(0,3,0),1,false);
+        }
+        if (t==36 || t==43 || t==54 || t==112) {
+            net.minecraft.client.Screenshot.grab(mc.gameDirectory,"blast-"+t+".png",mc.getMainRenderTarget(),
+                    message->System.out.println(message.getString()));
+            var ambient=new net.minecraft.client.resources.sounds.SimpleSoundInstance(KvnMod.HORNET_BREAK.near().get(),
+                    SoundSource.BLOCKS,1,1,RandomSource.create(1),ear.x,ear.y,ear.z);
+            ambient.resolve(mc.getSoundManager());
+            try {
+                var volume=engine.getClass().getDeclaredMethod("calculateVolume",net.minecraft.client.resources.sounds.SoundInstance.class);
+                volume.setAccessible(true);
+                float ratio=(float)volume.invoke(engine,ambient)/ambient.getVolume();
+                float dark=BlastShock.listener.darkness(0);
+                System.out.println("BLAST_SHOCK "+t+" volume="+ratio+" darkness="+dark);
+                if (Math.abs(ratio-BlastShock.listener.worldGain())>.001 || t==43 && (ratio>.2f || dark<.65f)
+                        || (t==36 || t==112) && (ratio!=1 || dark!=0))
+                    throw new AssertionError("Incorrect world gain or overlay at "+t);
+            } catch (ReflectiveOperationException ex) {
+                throw new AssertionError(ex);
+            }
+        }
+        if (t==114) DroneAudio.explosion(mc,KvnMod.FPV_BLAST,ear.add(0,14,0),1,false);
+        if (t==126) {
+            for (String id:new String[]{"flight_kvn_blast_close","flight_fpv_blast_close","flight_fpv_blast"})
+                if (starts.getOrDefault(id,0)!=1) throw new AssertionError(id);
+            if (starts.containsKey("flight_kvn_blast") || starts.getOrDefault("flight_blast_echo",0)!=3)
+                throw new AssertionError("Duplicate transient or return "+starts);
+            System.out.println("BLAST_SHOCK_OK");
+            mc.stop();
         }
     }
 
@@ -268,8 +317,9 @@ public final class FlightSoundCheck {
         } else if (t==2060) {
             System.out.println("SOUND_EVENTS "+starts);
             for (String id:new String[]{"vog_blast","vog17_blast","mavic_ofsp_blast","fpv_blast","fpv_vl_blast",
-                    "fpv_ofsp_blast","fpv_tbg_blast","lancet_blast","hornet_blast","bulava_blast","blast_metal"})
-                if (starts.getOrDefault("flight_"+id,0)!=1) throw new AssertionError(id);
+                    "fpv_ofsp_blast","fpv_tbg_blast","lancet_blast","hornet_blast","bulava_blast"})
+                if (starts.getOrDefault("flight_"+id+"_close",0)!=1) throw new AssertionError(id);
+            if (starts.getOrDefault("flight_blast_metal",0)!=1) throw new AssertionError("Missing metal layer");
             if (starts.getOrDefault("flight_blast_soil",0)!=4 || starts.getOrDefault("flight_blast_stone",0)!=2)
                 throw new AssertionError("Unexpected surface layer count");
             if (starts.getOrDefault("flight_blast_echo",0)!=15) throw new AssertionError("Missing or duplicated returns");
@@ -277,7 +327,7 @@ public final class FlightSoundCheck {
                 throw new AssertionError("Unexpected sound from drone camera");
             for (String id:new String[]{"flight_hornet_flyby","flight_bulava_flyby","flight_lancet_flyby",
                     "igla_search","igla_locked","flight_kvn_flyby",
-                    "igla_motor","igla_pass","igla_fire","flight_air_blast","flight_kvn_blast","flight_kvn_blast_far",
+                    "igla_motor","igla_pass","igla_fire","flight_air_blast","flight_kvn_blast_close","flight_kvn_blast_far",
                     "flight_fpv_blast_far","flight_hornet_blast_far"}) {
                 if (starts.getOrDefault(id,0)!=1) throw new AssertionError(id);
             }

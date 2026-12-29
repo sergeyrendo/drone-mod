@@ -90,7 +90,7 @@ final class WingHud {
         if (cursor && (changed || switching)) scan(craft);
         int vehicle = cursor ? contact(gui,craft,partial,mark == null ? -1 : mark.target()) : -1;
         if (mode == WingControls.Mode.SEARCH || mode == WingControls.Mode.ATTACK) bars(gui);
-        cross(gui,CX,CY);
+        if (!cursor) cross(gui,CX,CY);
         if (focus != null) {
             Point p = HornetHud.project(focus);
             if (onScreen(p)) {
@@ -107,6 +107,7 @@ final class WingHud {
             coordinates(gui, mark != null && mark.directionOnly() ? null : pos);
         }
         status(gui,mode);
+        if (cursor) HornetHud.pointer(gui,mx,my,vehicle>=0 || attackHovered);
         double quality = 1 - craft.distanceTo(Minecraft.getInstance().player)/Hornet.RANGE;
         for (int i=0;i<4;i++) gui.fill(23+i*12, H-38-i*7,31+i*12,H-26,i<quality*4 ? 0xcaffffff : 0x59232323);
         return vehicle;

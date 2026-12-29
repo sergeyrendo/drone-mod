@@ -46,7 +46,8 @@ public final class DroneInput {
     private final int droneId;
     private final boolean pilot, mavic, hornet;
     private final float pilotYaw, pilotPitch;
-    private static final int PITCH = 0, ROLL = 1, CURSOR_X = 2, CURSOR_Y = 3;
+    private static final int PITCH = 0, ROLL = 1;
+    static final int CURSOR_X = 2, CURSOR_Y = 3;
     private final float[] look = new float[4];
     private final float[] sticks = new float[4];
     private final GLFWGamepadState pad = GLFWGamepadState.create();
@@ -144,11 +145,6 @@ public final class DroneInput {
             key.setDown(false);
             while (key.consumeClick()) {}
         }
-    }
-
-    private void switchMode() {
-        wing.toggleLook();
-        look[CURSOR_X] = look[CURSOR_Y] = 0;
     }
 
     private void select(Hornet craft) {
@@ -279,8 +275,8 @@ public final class DroneInput {
             if (active.mode < 0 && drone != null) active.mode = drone.defaultFlightMode();
             if (active.live(mc)) {
                 float dx = player.getYRot() - active.pilotYaw, dy = player.getXRot() - active.pilotPitch;
-                if (active.wing != null && (!active.cursor() || active.wing.freeLook()))
-                    active.wing.move(dx, dy, active.zoom);
+                if (active.wing != null)
+                    active.wing.mouse(active.look, dx, dy, active.zoom);
                 else NativeClient.routeLook(active.look, dx, dy, active.zoom, active.hornet);
             }
         }
@@ -326,7 +322,7 @@ public final class DroneInput {
             if (canStart()) new FlightControl.StartWing(active.droneId).send();
         }
         while (OBSERVE.consumeClick()) {
-            if (wingPilot()) active.switchMode();
+            if (wingPilot()) active.wing.toggleLook();
         }
         while (ATTACK.consumeClick()) {
             if (wingPilot()) active.wing.confirm((Hornet) active.drone);
