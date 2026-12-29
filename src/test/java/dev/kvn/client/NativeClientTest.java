@@ -89,6 +89,27 @@ public final class NativeClientTest {
             }
         }
         assert passes==3;
+        var fpv=new FlightMix();
+        for (int i=0;i<40;i++) fpv.updateFpv(0,0,3);
+        for (int i=0;i<30;i++) {
+            float before=fpv.drive;
+            fpv.updateFpv(1,0,3);
+            assert fpv.drive>before && fpv.drive-before<.15f;
+            if (i==0) assert fpv.drive<.11f;
+            if (i==9) assert fpv.drive>.84f && fpv.drive<.96f;
+        }
+        for (int i=0;i<40;i++) {
+            float before=fpv.drive;
+            fpv.updateFpv(0,0,3);
+            assert fpv.drive<before && before-fpv.drive<.13f;
+        }
+        assert fpv.drive<.001f;
+        for (int range:new int[]{640,768}) {
+            float gain=FlightMix.fpvGain(10,range);
+            assert gain>.50f && gain<.60f && FlightMix.fpvGain(500,range)>.03f;
+            assert FlightMix.fpvGain(9.99,range)-FlightMix.fpvGain(10.01,range)<.001f;
+            assert FlightMix.fpvGain(range,range)==0;
+        }
         assert DroneAudio.delay(1024)==60 && DroneAudio.delay(2048)==119;
         assert FlightMix.gain(500,768)>.09f && FlightMix.gain(850,1024)>.05f;
         assert FlightMix.blastGain(1024,3072)>.25f && FlightMix.blastGain(2048,3072)>.13f;
@@ -140,6 +161,12 @@ public final class NativeClientTest {
     }
 
     private static void fires() throws IOException {
+        assert SwiftHud.loss(0)==0 && SwiftHud.loss(32)==0;
+        assert SwiftHud.loss(80)<.11f && SwiftHud.loss(400)>.4f && SwiftHud.loss(1200)>.75f;
+        for (int i=1;i<=3000;i++) {
+            float loss=SwiftHud.loss(i);
+            assert loss>=SwiftHud.loss(i-1) && loss<=.99f && loss-SwiftHud.loss(i-1)<.003f;
+        }
         var order = new FireOrder();
         for (int size : new int[]{3000, 33, 1, 5000}) {
             order.begin();
@@ -363,12 +390,20 @@ public final class NativeClientTest {
             cloud.advance(400,1,look,right,up,0);
             assert cloud.opacity==0;
             var fire=new SkyBlast.Cell(Vec3.ZERO,0.63f,true,rng);
-            fire.advance(8,1,look,right,up,0);
-            assert fire.opacity==0 : "The flash must stay short";
+            fire.advance(30,1,look,right,up,0);
+            assert fire.opacity>.15f : "Shell cooled too early";
+            fire.advance(40,1,look,right,up,0);
+            assert fire.opacity==0;
             var smoke=new SkyBlast.Cell(Vec3.ZERO,0.78f,false,rng);
             assert smoke.life>=130 && smoke.life<=150;
+            assert FireDetail.debrisFade(3)==0 && FireDetail.debrisFade(10)==1;
+            assert FireDetail.sootFade(5,false)==0 && FireDetail.sootFade(25,false)==1;
+            smoke.advance(8,1,look,right,up,0);
+            assert smoke.opacity==0;
+            smoke.advance(20,1,look,right,up,0);
+            assert smoke.opacity>.05f && smoke.opacity<.35f;
             float previous=1;
-            for (int tick=8;tick<=150;tick++) {
+            for (int tick=40;tick<=150;tick++) {
                 smoke.advance(tick,1,look,right,up,0);
                 assert smoke.opacity<=previous : "Smoke became opaque again";
                 if (tick==60) assert smoke.opacity>0.2f && smoke.y>1 && Math.abs(smoke.depth)<smoke.r;

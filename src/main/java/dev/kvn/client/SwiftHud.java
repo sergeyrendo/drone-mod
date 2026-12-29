@@ -1,21 +1,61 @@
 package dev.kvn.client;
 
 import com.mojang.math.Axis;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.*;
 import dev.kvn.KvnMod;
 import dev.kvn.Swift;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 
 /** Swift's analog OSD. Only the instrument regions of the reference are displayed. */
-final class SwiftHud {
+@EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
+public final class SwiftHud {
     private static final ResourceLocation PANEL = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "textures/gui/swift.png");
     private static final ResourceLocation DIGITS = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, "textures/gui/swift_digits.png");
     private static final int WIDTH = 2048, HEIGHT = 1536, SPACING = 65;
     private static final String GLYPHS = "0123456789-:.";
 
     private SwiftHud() {}
+
+    private static ShaderInstance analog;
+
+    @SubscribeEvent public static void shaders(RegisterShadersEvent event) throws java.io.IOException {
+        event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"swift_video"),DefaultVertexFormat.POSITION_TEX),
+                shader -> analog=shader);
+    }
+
+    static float loss(double distance) {
+        double d=Math.max(0,distance-32);
+        return (float)Math.min(.99,d/(490+d)+.17*Math.clamp(d/1800,0,1));
+    }
+
+    static float reception(Swift drone,float partial) {
+        return loss(drone.getPosition(partial).distanceTo(Minecraft.getInstance().player.getPosition(partial)));
+    }
+
+    static boolean interference(float loss) { return loss>0 && analog!=null; }
+
+    static void video(int texture,float loss,float seconds,float aspect) {
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableBlend();
+        RenderSystem.setShader(()->analog);
+        RenderSystem.setShaderTexture(0,texture);
+        analog.safeGetUniform("Link").set(loss,seconds,aspect);
+        var b=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX);
+        b.addVertex(-1,-1,0).setUv(0,0);
+        b.addVertex(1,-1,0).setUv(1,0);
+        b.addVertex(1,1,0).setUv(1,1);
+        b.addVertex(-1,1,0).setUv(0,1);
+        BufferUploader.drawWithShader(b.buildOrThrow());
+    }
 
     static void draw(GuiGraphics g, Swift drone, int ticks, float partial, int width, int height) {
         float scale = Math.min(width / (float) WIDTH, height / (float) HEIGHT);
@@ -41,7 +81,7 @@ final class SwiftHud {
         text(g, left + 235, bottom + 1203, pair(seconds / 60) + ":" + pair(seconds % 60));
 
         // Radio values are display estimates. They do not impose a new range limit.
-        int loss = Mth.clamp(Math.round(drone.distanceTo(Minecraft.getInstance().player) / 24f), 0, 99);
+        int loss = Math.round(100*reception(drone,partial));
         int quality = 100 - loss;
         int bars = (quality + 19) / 20;
         text(g, left + 235, 315, Integer.toString(-31 - loss));

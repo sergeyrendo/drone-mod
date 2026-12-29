@@ -1,0 +1,9 @@
+{
+    "vertex": "kvn:mavic",
+    "fragment": "kvn:swift_video",
+    "attributes": ["Position", "UV0"],
+    "samplers": [{"name":"Sampler0"}],
+    "uniforms": [
+        {"name":"Link","type":"float","count":3,"values":[0,0,1]}
+    ]
+}

@@ -63,6 +63,9 @@ public final class FireFront extends TextureSheetParticle {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level==null || planes<1 || heat<=0.005f) return;
+        // The fire update can be a few ticks behind a roof collapsing. Check
+        // the actual face, including the 0.02 offset on wall and surface fires.
+        if (VoxyView.loaded(level,base.x,base.z) && !supported(level,base,footprint)) return;
         if (atlas==null) {
             AttachedFlameParticle.attachFire(key,base,footprint,axis,bend,height,heat,planes,blaze);
             return;
@@ -87,6 +90,14 @@ public final class FireFront extends TextureSheetParticle {
         f.wallZ=footprint.y>0 && footprint.z<0.1;
     }
 
+    private static boolean supported(ClientLevel level,Vec3 base,Vec3 footprint) {
+        var p=BlockPos.containing(base);
+        if (!level.getBlockState(p).isAir()) return true;
+        if (footprint.y<=0) return !level.getBlockState(BlockPos.containing(base.x,base.y-.06,base.z)).isAir();
+        if (footprint.x<.1) return !level.getBlockState(p.east()).isAir() || !level.getBlockState(p.west()).isAir();
+        return !level.getBlockState(p.north()).isAir() || !level.getBlockState(p.south()).isAir();
+    }
+
     private FireFront(ClientLevel level,long id,Vec3 base) {
         super(level,base.x,base.y,base.z);
         this.id=id;
@@ -96,7 +107,7 @@ public final class FireFront extends TextureSheetParticle {
         hasPhysics=false;
         bounds=new AABB(x-2.8,y-1.3,z-2.8,x+2.8,y+4,z+2.8);
         setSprite(atlas);
-        FireClientHooks.get().flameCreated(this,()->base,level);
+        FireClientHooks.get().flameCreated(this,()->this.base,level);
     }
 
     @Override public void tick() {

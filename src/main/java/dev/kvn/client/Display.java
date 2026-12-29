@@ -416,7 +416,9 @@ public final class Display {
             }
             return;
         }
-        if (thermal && !lcd) ensureTarget(main.width, main.height);
+        float loss=!lost && screen==0 && drone instanceof Swift swift ? SwiftHud.reception(swift,partial) : 0;
+        boolean analog=SwiftHud.interference(loss);
+        if ((thermal || analog) && !lcd) ensureTarget(main.width, main.height);
         int width = lcd ? target.width : gui.guiWidth();
         int height = lcd ? target.height : gui.guiHeight();
         var view = RenderSystem.getModelViewStack();
@@ -442,9 +444,11 @@ public final class Display {
             }
             if (scanning && drone == null) {
                 target.bindWrite(true);
-            } else if (thermal) {
+            } else if (thermal || analog) {
                 target.bindWrite(true);
-                MavicHud.thermal(main.getColorTextureId(), heatMask, (float) width / height);
+                if (thermal) MavicHud.thermal(main.getColorTextureId(), heatMask, (float) width / height);
+                else SwiftHud.video(main.getColorTextureId(),loss,(mc.level.getGameTime()%24000+partial)*.05f,
+                        (float)width/height);
                 if (!lcd) {
                     GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, target.frameBufferId);
                     GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, main.frameBufferId);
@@ -523,7 +527,7 @@ public final class Display {
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
                 optics ? 0.04f : drone instanceof Swift ? 0.069f : 0.45f * Drone.SCALE,
-                Math.max(128, mc.gameRenderer.getRenderDistance() * 4));
+                Math.max(VoxyView.active() ? VoxyView.FAR : 128, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         mc.getProfiler().push("kvn_camera");
         double previousViewScale = Entity.getViewScale();

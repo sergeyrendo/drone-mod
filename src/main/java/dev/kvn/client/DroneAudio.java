@@ -365,27 +365,28 @@ public final class DroneAudio {
         boolean changed=rotating!=running;
         running=rotating;
         float target=Mth.clamp(rpm/motor.maxRpm(),0,1);
-        float response=motor==KvnMod.FPV_MOTOR ? .43f : motor==KvnMod.MAVIC_MOTOR ? .21f : .31f;
-        mix.update(target,velocity,range,response);
+        var bands=motor.thrust();
+        if (bands!=null) mix.updateFpv(target,velocity,range);
+        else mix.update(target,velocity,range,motor==KvnMod.MAVIC_MOTOR ? .21f : .31f);
         if (!observed || (ticks+id)%6==0 || changed) {
             obstructed=range<motor.radius() && (running || mix.air>.01f) && blocked(mc,eye,source);
         }
         cover=Mth.lerp(observed?.21f:1f,cover,obstructed?1f:0f);
         float blend=farMix(range,motor.radius(),cover);
-        float gain=FlightMix.gain(range,motor.radius())*(1-.64f*cover)*signal;
+        float distanceGain=bands!=null ? FlightMix.fpvGain(range,motor.radius()) : FlightMix.gain(range,motor.radius());
+        float gain=distanceGain*(1-.64f*cover)*signal;
         if (changed && (observed || justSpawned || target<.28f)) {
             var sample=running ? motor.start() : motor.stop();
             transition=replace(transition,(blend<.5f ? sample.near() : sample.far()).get(),
-                    (running ? .48f : .42f)*gain,mix.rate*tuning);
+                    (bands!=null ? .22f : running ? .48f : .42f)*gain,mix.rate*tuning);
             if (running) started=ticks;
         }
         observed=true;
-        var bands=motor.thrust();
         if (mix.pass && gain>.05f) {
             accent=replace(accent,motor.pass().get(),.26f*gain*mix.air,mix.rate);
-        } else if (bands!=null && mix.surge!=0 && running && ticks-started>8 && blend<.75f) {
+        } else if (bands!=null && mix.surge!=0 && running && ticks-started>12 && blend<.75f) {
             accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),
-                    .32f*gain*(1-blend),mix.rate*tuning);
+                    .22f*gain*(1-blend),mix.rate*tuning);
         }
         // Obstruction and distance affect the wash before the motor tone.
         float air=.29f*mix.air;

@@ -140,7 +140,7 @@ abstract class BlockFireMixin {
         }
     }
 
-    @Redirect(method = "tick0", require = 2, at = @At(value = "INVOKE",
+    @Redirect(method = "tick0", at = @At(value = "INVOKE", ordinal = 0,
             target = "Lru/player/firesystem/client/particle/AttachedFlameParticle;attachFire(ILnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;FFIF)V"))
     private static void kvn$emit(int key, Vec3 base, Vec3 footprint, Vec3 axis, Vec3 bend,
                                  float height, float heat, int count, float blaze) {
@@ -153,4 +153,11 @@ abstract class BlockFireMixin {
         kvn$depth-=emit-1;
         FireFront.attach(key, base, footprint, axis, bend, height, heat * fade, emit, blaze);
     }
+
+    // The second AFS call creates a flame in empty space at a vent. Only
+    // the first call is attached to an actual burning block or surface.
+    @Redirect(method = "tick0", at = @At(value = "INVOKE", ordinal = 1,
+            target = "Lru/player/firesystem/client/particle/AttachedFlameParticle;attachFire(ILnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;FFIF)V"))
+    private static void kvn$skipVent(int key, Vec3 base, Vec3 footprint, Vec3 axis, Vec3 bend,
+                                    float height, float heat, int count, float blaze) {}
 }

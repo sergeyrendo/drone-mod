@@ -66,10 +66,13 @@ public final class FlightClientBenchmark {
             KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(org.lwjgl.glfw.GLFW.GLFW_KEY_F7));
         }
         if (capture != null) {
-            if (VOXY_FPV && (capture.equals("fpv-130.png") || capture.equals("fpv-230.png"))) {
+            if (VOXY_FPV && (capture.equals("fpv-130.png") || capture.equals("fpv-230.png")
+                    || capture.equals("fpv-290.png") || capture.equals("fpv-333.png"))) {
                 Drone craft=FlightControl.find(mc.level,mc.player.getMainHandItem());
                 if (craft==null || !dev.kvn.client.VoxyView.active() || mc.player.distanceTo(craft)<=32)
                     throw new AssertionError("Expected a live Voxy FPV feed beyond 32 blocks at "+capture);
+                if (capture.equals("fpv-333.png") && mc.player.distanceTo(craft)<1100)
+                    throw new AssertionError("Missing long-distance feed");
                 System.out.println("DISTANT_FPV "+capture+" "+mc.player.distanceTo(craft));
             }
             net.minecraft.client.Screenshot.grab(mc.gameDirectory, capture, mc.getMainRenderTarget(),
@@ -202,7 +205,7 @@ public final class FlightClientBenchmark {
             pilot.teleportTo(level, x+4.5, 181, z+3., 53, 10);
         }
         if (age == 10) {
-            rail = variant.launcherType().create(level);
+            rail = KvnMod.LAUNCHER_ENTITY.get().create(level);
             rail.setPos(x+.5, 180, z+6.);
             level.addFreshEntity(rail);
             pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(variant.aircraftItem()));
@@ -290,6 +293,31 @@ public final class FlightClientBenchmark {
         if (VOXY_FPV && (ticks==83 || ticks==206)) {
             fpv.setPos(x+.5,fpv instanceof Swift ? 169 : 154,z+68.);
         }
+        if (VOXY_FPV && (ticks==245 || ticks==304)) {
+            int offset=ticks==245 ? 420 : 1160;
+            var pad=new BlockPos(x+offset,162,z+21);
+            for (int i=-14;i<=14;i++) for (int j=-10;j<=16;j++) {
+                level.setBlock(pad.offset(i,0,j),(Math.abs(i)<2 ? Blocks.DIRT_PATH : Blocks.GRASS_BLOCK).defaultBlockState(),2);
+            }
+            fpv.setPos(x+offset+.5,169,z+8.);
+            fpv.getEntityData().set(Drone.ROTATION,new org.joml.Quaternionf());
+            fpv.setDeltaMovement(0,0,0);
+        }
+        if (VOXY_FPV && (ticks==86 || ticks==220 || ticks==279 || ticks==322)) {
+            var point=fpv.position().add(1,ticks<240 ? 3 : 0,13);
+            if (ticks>240 && !DroneView.cameraSees(pilot,point,SkyBurst.VIEW_RANGE))
+                throw new AssertionError("Missing remote burst");
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(pilot,new SkyBurst(ticks,SkyBurst.Kind.AIRBURST,point,
+                    new net.minecraft.world.phys.Vec3(0,0,-1)));
+        }
+        if (VOXY_FPV && (ticks==211 || ticks==260 || ticks==315)) {
+            var pad=fpv.blockPosition().offset(-5,0,14).atY(ticks==211 ? 169 : 163);
+            for (int i=-2;i<=2;i++) {
+                var base=pad.offset(i,-1,0);
+                level.setBlockAndUpdate(base,Blocks.OAK_LOG.defaultBlockState());
+                ru.player.firesystem.fire.WorldFire.get(level).igniteSurface(level,base.above(),320,(byte)0);
+            }
+        }
         if (ticks == 105) {
             fpv.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf().rotateX(.35f).rotateZ(.27f));
             fpv.getEntityData().set(Drone.POWER, 70);
@@ -303,7 +331,9 @@ public final class FlightClientBenchmark {
             fpv.getEntityData().set(Drone.ROTATION, new org.joml.Quaternionf()
                     .rotateX((float) Math.toRadians(pitch)).rotateZ((float) Math.toRadians(roll)));
         }
-        if (ticks == 95 || ticks == 130 || ticks == 230 || ticks == 245 || ticks == 255 || ticks == 290
+        if (VOXY_FPV && (ticks==272 || ticks==316))
+            fpv.getEntityData().set(Drone.ROTATION,new org.joml.Quaternionf().rotateX(.65f));
+        if (ticks == 95 || ticks == 130 || ticks == 230 || ticks == 245 || ticks == 255 || ticks == 290 || ticks==327
                 || ticks == 303 || ticks == 333 || ticks == 363) {
             capture = "fpv-" + ticks + ".png";
             var data = fpv.telemetry();

@@ -21,7 +21,7 @@ import java.util.ArrayDeque;
  * cross-section. Heat and soot share the same back-to-front depth slices. */
 final class SkyBlast extends TextureSheetParticle {
     private static final int MISSILE_SMOKE_TICKS=20*20;
-    private static final int FIRE_TICKS=8, SMOKE_TICKS=150, SMOKE_VARIATION=20, OVERLAP_FADE=16;
+    private static final int FIRE_TICKS=FireDetail.SHELL_TICKS, SMOKE_TICKS=150, SMOKE_VARIATION=20, OVERLAP_FADE=16;
     private static final ArrayDeque<SkyBlast> active=new ArrayDeque<>();
     private final SpriteSet textures;
     private final ParticleRenderType sheet;
@@ -52,17 +52,23 @@ final class SkyBlast extends TextureSheetParticle {
         if (missile) lifetime=MISSILE_SMOKE_TICKS;
         boolean air=material==SkyBurst.Kind.AIRBURST || material==SkyBurst.Kind.HORNET_HIT || missile;
         float size=missile ? SkyParticles.MISSILE_SCALE : burst.pantsirShell() ? .38f : .43f;
-        SkyDust.emit(level,center,normal,material,textures,sheet,.74f,size);
         int nearby=0;
         // Keep the previous plume alongside the new one. During sustained
         // fire, fade older overlapping smoke without cutting short the flash.
         for (var it=active.descendingIterator();it.hasNext();) {
             var old=it.next();
             if (old.center.distanceToSqr(center)>3.24) continue;
+            // Four simultaneous rounds often hit the very same surface. Keep
+            // one hot volume there instead of evicting four earlier impacts.
+            if (!missile && !old.missile && old.age==0 && old.center.distanceToSqr(center)<.81) {
+                remove();
+                return;
+            }
             nearby++;
             if (nearby>1 && !old.missile) old.lifetime=Math.min(old.lifetime,Math.max(FIRE_TICKS,old.age)+OVERLAP_FADE);
         }
-        if (active.size()>=24) active.stream().filter(b->!b.missile).findFirst().orElse(active.getFirst()).remove();
+        SkyDust.emit(level,center,normal,material,textures,sheet,.74f,size);
+        if (active.size()>=40) active.stream().filter(b->!b.missile).findFirst().orElse(active.getFirst()).remove();
         if (nearby>=3 || active.size()>=12) detail=Math.max(detail,2);
         active.addLast(this);
         int duration=missile ? 26 : FIRE_TICKS;
@@ -74,7 +80,7 @@ final class SkyBlast extends TextureSheetParticle {
             var below=BlockPos.containing(center.subtract(0,.35,0));
             if (level.getBlockState(below).isCollisionShapeFullBlock(level,below)) face=new Vec3(0,1,0);
         }
-        if (missile || nearby<3)
+        if (missile || nearby<3 && active.size()<=16)
             flash=new DronePlume(level,center,face,size,seed,detail,textures,duration);
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L);
         radius=(air ? 1.34f : 1.04f)*scale;
@@ -162,7 +168,7 @@ final class SkyBlast extends TextureSheetParticle {
             texture=fire ? 5+rng.nextInt(7) : rng.nextInt(5);
             phase=rng.nextFloat()*Mth.TWO_PI;
             spin=(rng.nextFloat()-0.5f)*0.19f;
-            life=fire ? 3.6f+rng.nextFloat()*4.2f : missile ? MISSILE_SMOKE_TICKS : SMOKE_TICKS-rng.nextFloat()*SMOKE_VARIATION;
+            life=fire ? FIRE_TICKS*(.86f+rng.nextFloat()*.14f) : missile ? MISSILE_SMOKE_TICKS : SMOKE_TICKS-rng.nextFloat()*SMOKE_VARIATION;
         }
 
         void advance(float t,float expansion,Vector3f look,Vector3f right,Vector3f up,int ambient) {
@@ -170,32 +176,31 @@ final class SkyBlast extends TextureSheetParticle {
             if (f>=1) { opacity=0; return; }
             // Turbulence slows while the cloud continues to rise. Extending
             // the lifetime alone would fling the soot outside its volume.
-            float motion=fire ? t : t/(1+0.022f*t);
+            float motion=fire ? t*.42f : t/(1+0.022f*t);
             float curl=phase+motion*spin;
             float cos=Mth.cos(curl), sin=Mth.sin(curl);
             ax=right.x*cos+up.x*sin; ay=right.y*cos+up.y*sin; az=right.z*cos+up.z*sin;
             bx=up.x*cos-right.x*sin; by=up.y*cos-right.y*sin; bz=up.z*cos-right.z*sin;
-            float drift=fire ? t*0.014f : motion*0.024f;
+            float drift=fire ? motion*0.014f : motion*0.024f;
             x=(float)direction.x*expansion+cos*drift;
             y=(float)direction.y*expansion+(fire ? drift*(1.1f+f)+0.005f*t : rise(missile ? t*0.18f : t)+drift*(0.15f+0.55f*f));
             z=(float)direction.z*expansion+sin*drift;
             depth=look.dot(x,y,z);
             if (fire) {
                 r=size*(0.71f+0.38f*expansion)*(1-0.76f*f*f);
-                color=DronePlume.temperature(1-f*f);
+                color=DronePlume.temperature(1-f*.89f);
                 opacity=(1-f*f)*0.97f;
                 light=LightTexture.FULL_BRIGHT;
             } else {
                 r=size*(0.59f+0.48f*expansion+0.72f*f);
-                float heat=Math.max(0,1-t/(missile ? 24f : 6.5f));
+                float heat=Math.max(0,1-t/(missile ? 24f : FIRE_TICKS));
                 int grey=(int)(37+sin*10+direction.y*12+f*29);
                 if (soot) grey=Math.max(10,grey-19);
                 color=(grey+(int)(heat*84))<<16 | (grey+(int)(heat*9))<<8 | grey;
                 opacity=(0.74f-0.50f*heat)*(missile ? 1-f*f*f*f*f*f : 1-f*f)*(1-0.32f*f);
                 if (soot) opacity*=1.14f;
                 // Hot gases remain translucent until the fireball cools.
-                opacity*=missile ? .025f+.975f*(float)Mth.smoothstep(Math.clamp((t-4)/21,0f,1f))
-                        : .12f+.88f*(float)Mth.smoothstep(Math.min(1,t/8));
+                opacity*=FireDetail.sootFade(t,!missile);
                 light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(heat*15)),LightTexture.sky(ambient));
             }
         }
@@ -218,7 +223,7 @@ final class SkyBlast extends TextureSheetParticle {
         if (missile) expansion*=.46f+.54f*(1-(float)Math.exp(-t*.067f));
         // Keep the smoke legible at 1024 blocks. The hot core is only a
         // fraction of the volume and still cools on the normal timeline.
-        float minRadius=5f*Mth.sqrt(SkyOptics.zoom(partial))*SkyEffectView.pixelSize(distance);
+        float minRadius=5f*SkyEffectView.footprint(distance);
         float size=Math.max(radius,minRadius)*perspective;
         // For a hit beyond the loaded terrain, center holds the original point.
         // The entire volume scales together along its true sight line.

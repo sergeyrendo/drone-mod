@@ -31,7 +31,7 @@ public record GroundBurst(Vec3 point, SkyBurst.Kind material,float scale) implem
         var ground=sample(level,source,p,scale,reach);
         if (ground==null) return;
         for (var player:level.players())
-            if ((player.distanceToSqr(p)<=range*range || DroneView.sees(player,p))
+            if ((player.distanceToSqr(p)<=range*range || DroneView.cameraSees(player,p,range))
                     && FlightControl.supports(player,FlightControl.GROUND_BURST))
                 PacketDistributor.sendToPlayer(player,ground);
     }

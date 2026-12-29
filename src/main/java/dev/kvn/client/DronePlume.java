@@ -61,8 +61,8 @@ final class DronePlume extends TextureSheetParticle {
         var rng=RandomSource.create(seed*0x9e3779b97f4a7c15L ^ BlockPos.containing(center).asLong());
         boolean ground=normal.y>.85;
         int spokes=detail==1 ? 12 : detail==2 ? 8 : 5;
-        if (broad || flash && flashTicks>=12) spokes=Math.max(spokes,9);
-        if (flash && flashTicks<12) spokes=Math.min(spokes,detail==1 ? 6 : 4);
+        if (broad || flash && scale>=1) spokes=Math.max(spokes,9);
+        if (flash && scale<1) spokes=Math.min(spokes,detail==1 ? 6 : 4);
         float angle=rng.nextFloat()*Mth.TWO_PI;
         float axis=angle;
         add(Layer.CORE,normal.scale(.55),1.65f,23,29,rng,textures);
@@ -117,7 +117,7 @@ final class DronePlume extends TextureSheetParticle {
         var wind=BlastFlow.wind().scale(style.finish().drift()*age/(age+16.0));
         float surge=.26f*(float)Math.exp(-.25f*(age-1));
         for (var l:lobes) {
-            if (age>l.life) continue;
+            if (age*clockRate>l.life) continue;
             boolean dirt=l.layer==Layer.DIRT;
             float spin=l.phase+age*.053f*style.shape().spin();
             float rise=dirt ? .015f-.0017f*age : l.lift*style.shape().height()*(1.22f+1.55f/(1+.028f*age));
@@ -129,6 +129,7 @@ final class DronePlume extends TextureSheetParticle {
                     .add((.012+roll)*Mth.cos(spin),rise+convection,(.012+roll)*Mth.sin(spin));
             // Keep the collision core stable as the visual volume expands.
             // Growing it into a wall would start the next sweep inside solid rock.
+            if (clockRate<1) delta=delta.scale(.26+.74*surge);
             l.flow.smoke(level,delta,Math.min(.27,l.radius*.27));
         }
     }
@@ -157,7 +158,7 @@ final class DronePlume extends TextureSheetParticle {
         if (perspective<1 && sightline.blocked(eye,center,distance,perspective)) return;
         float t=(age+partial)*clockRate;
         float expand=1-(float)Math.exp(-t*.52f);
-        float footprint=SkyEffectView.pixelSize(distance)*Mth.sqrt(SkyOptics.zoom(partial));
+        float footprint=SkyEffectView.footprint(distance);
         // A narrow persistent halo lets the flame and outer soot read as
         // separate volumes when the real core falls below one pixel.
         float unit=perspective*Math.max(1,4.1f*footprint/scale);
@@ -173,7 +174,7 @@ final class DronePlume extends TextureSheetParticle {
             float density;
             if (l.layer==Layer.DIRT) {
                 radius*=1+.042f*t;
-                density=1.32f*expand*(1-t/l.life)*style.finish().density();
+                density=1.32f*FireDetail.debrisFade(t)*(1-t/l.life)*style.finish().density();
                 rgb=style.finish().soil();
                 light=ambient;
             } else if (l.layer==Layer.SOOT) {
@@ -182,7 +183,7 @@ final class DronePlume extends TextureSheetParticle {
                 rgb=Math.min(255,grey+(int)(heat*220))<<16 | (grey+(int)(heat*95))<<8 | grey;
                 light=LightTexture.pack(Math.max(LightTexture.block(ambient),(int)(15*heat)),LightTexture.sky(ambient));
                 radius*=(.78f+.75f*t/(t+20)+1.45f*t/(t+125))*(1+.065f*Mth.sin(t*.075f+l.phase));
-                density=(.035f+1.35f*(1-heat)*(1-heat))*(1-t/l.life)*style.finish().density();
+                density=FireDetail.sootFade(t,false)*(.035f+1.35f*(1-heat)*(1-heat))*(1-t/l.life)*style.finish().density();
                 // Spread the same soot over a wider cross section as it rises.
                 density/=1+Math.max(0,t-32)*.023f;
             } else {

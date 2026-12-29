@@ -56,7 +56,7 @@ public final class HornetModels {
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
         for (var variant : WingVariant.values()) {
             event.registerEntityRenderer(variant.aircraftType(), context -> new Aircraft(context, variant));
-            event.registerEntityRenderer(variant.launcherType(), context -> new Frame(context, variant));
+            event.registerEntityRenderer(variant.launcherType(), Frame::new);
         }
         event.registerEntityRenderer(KvnMod.DESK_LAPTOP.get(), Desk::new);
         event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
@@ -104,28 +104,27 @@ public final class HornetModels {
     }
 
     private static class Frame extends EntityRenderer<Launcher> {
-        private final ItemStack frame, plane;
+        private static final double CENTER = 18. / 16;
+        private final ItemStack frame = new ItemStack(KvnMod.LAUNCHER.get());
 
-        Frame(EntityRendererProvider.Context context, WingVariant variant) {
+        Frame(EntityRendererProvider.Context context) {
             super(context);
-            frame = new ItemStack(variant.launcherItem());
-            plane = new ItemStack(variant.aircraftItem());
         }
 
         @Override public void render(Launcher entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
             var renderer = Minecraft.getInstance().getItemRenderer();
-            var variant = entity.variant();
+            var variant = WingVariant.aircraft(entity.aircraft());
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-            pose.translate(0,variant.frameCenter(),0);
+            pose.translate(0,CENTER,0);
             renderer.renderStatic(frame, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                     pose, buffers, entity.level(), entity.getId());
-            if (entity.loaded()) {
+            if (variant != null) {
                 var mount = variant.mount();
-                pose.translate(mount.x, mount.y - variant.frameCenter(), mount.z);
+                pose.translate(mount.x, mount.y - CENTER, mount.z);
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
-                renderer.renderStatic(plane, ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
+                renderer.renderStatic(entity.aircraft(), ItemDisplayContext.NONE, light, OverlayTexture.NO_OVERLAY,
                         pose, buffers, entity.level(), entity.getId());
             }
             pose.popPose();

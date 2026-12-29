@@ -10,6 +10,7 @@ import dev.kvn.FlightControl;
 import dev.kvn.FiberSpool;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
+import dev.kvn.Launcher;
 import dev.kvn.Swift;
 import dev.kvn.VideoDevice;
 import dev.kvn.WingVariant;
@@ -85,7 +86,9 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.video.cable").withStyle(ChatFormatting.AQUA));
         } else if (stack.is(KvnMod.LAPTOP.get()) || WingVariant.isEquipment(stack)) {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
-            if (!stack.is(KvnMod.HORNET.get()) && !stack.is(KvnMod.LAUNCHER.get())) {
+            if (stack.getItem() instanceof Launcher.Item) {
+                event.getToolTip().add(Component.translatable("hint.kvn.launcher.aircraft").withStyle(ChatFormatting.AQUA));
+            } else if (!stack.is(KvnMod.HORNET.get())) {
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.camera", DroneInput.OBSERVE.getTranslatedKeyMessage(),
                         DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));

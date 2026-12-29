@@ -184,8 +184,8 @@ public final class Hornet extends Drone {
         settingInput = 0;
         // Closing the laptop before release leaves the aircraft on its cradle.
         if (flightTicks() <= 0 && launcher != null && ((ServerLevel)level()).getEntity(launcher) instanceof Launcher frame
-                && frame.variant() == variant && !frame.loaded() && distanceToSqr(frame) < 9) {
-            frame.returnToFrame();
+                && !frame.loaded() && distanceToSqr(frame) < 9) {
+            frame.returnToFrame(variant);
             discard();
             return;
         }

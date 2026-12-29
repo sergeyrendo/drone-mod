@@ -25,25 +25,22 @@ import java.util.UUID;
 /** A reusable frame. The loaded item becomes a flight entity only when the pilot starts it. */
 public final class Launcher extends Entity {
     public static final float PITCH = -14.84f;
-    private final WingVariant variant;
-    private static final EntityDataAccessor<Boolean> LOADED =
-            SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.BOOLEAN);
+    private final WingVariant legacyVariant;
+    private static final EntityDataAccessor<ItemStack> AIRCRAFT =
+            SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.ITEM_STACK);
     private UUID owner;
     private long busyUntil;
 
     Launcher(EntityType<? extends Launcher> type, Level level, WingVariant variant) {
         super(type, level);
-        this.variant = variant;
+        this.legacyVariant = variant;
     }
 
-    public WingVariant variant() { return variant; }
+    public ItemStack aircraft() { return entityData.get(AIRCRAFT); }
 
     public static final class Item extends net.minecraft.world.item.Item {
-        private final WingVariant variant;
-
-        Item(WingVariant variant) {
+        Item() {
             super(new Properties().stacksTo(1));
-            this.variant = variant;
         }
 
         @Override public InteractionResult useOn(UseOnContext context) {
@@ -53,7 +50,7 @@ public final class Launcher extends Entity {
             if (player == null || context.getClickedFace() != Direction.UP || !level.mayInteract(player, pos)
                     || !player.mayUseItemAt(pos, Direction.UP, context.getItemInHand())) return InteractionResult.FAIL;
             if (level.isClientSide) return InteractionResult.SUCCESS;
-            Launcher frame = variant.launcherType().create(level);
+            Launcher frame = KvnMod.LAUNCHER_ENTITY.get().create(level);
             if (frame == null) return InteractionResult.FAIL;
             frame.owner = player.getUUID();
             frame.setYRot(player.getDirection().toYRot());
@@ -83,8 +80,8 @@ public final class Launcher extends Entity {
     }
 
     @Override public boolean isPickable() { return true; }
-    @Override public ItemStack getPickResult() { return new ItemStack(variant.launcherItem()); }
-    public boolean loaded() { return entityData.get(LOADED); }
+    @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.LAUNCHER.get()); }
+    public boolean loaded() { return !aircraft().isEmpty(); }
 
     private boolean accessible(Player player) {
         return !isRemoved() && !player.isSpectator() && player.mayBuild() && level().mayInteract(player, blockPosition())
@@ -98,27 +95,27 @@ public final class Launcher extends Entity {
 
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
         ItemStack held = player.getItemInHand(hand);
-        if (hand != InteractionHand.MAIN_HAND || (!held.isEmpty() && !held.is(variant.aircraftItem()))) {
+        if (hand != InteractionHand.MAIN_HAND || (!held.isEmpty() && WingVariant.aircraft(held) == null)) {
             return InteractionResult.PASS;
         }
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!accessible(player)) return InteractionResult.FAIL;
         if (held.isEmpty()) {
-            player.setItemInHand(hand, loaded() ? new ItemStack(variant.aircraftItem()) : getPickResult());
-            if (loaded()) entityData.set(LOADED, false);
+            player.setItemInHand(hand, loaded() ? aircraft().copy() : getPickResult());
+            if (loaded()) entityData.set(AIRCRAFT, ItemStack.EMPTY);
             else discard();
         } else if (!loaded()) {
-            entityData.set(LOADED, true);
+            entityData.set(AIRCRAFT, held.copyWithCount(1));
             if (!player.getAbilities().instabuild) held.shrink(1);
-            player.displayClientMessage(Component.translatable("kvn.hornet.ready", variant.aircraftItem().getDescription()), true);
+            player.displayClientMessage(Component.translatable("kvn.hornet.ready", aircraft().getHoverName()), true);
         } else return InteractionResult.FAIL;
         click();
         return InteractionResult.CONSUME;
     }
 
-    void returnToFrame() {
+    void returnToFrame(WingVariant variant) {
         busyUntil = 0;
-        entityData.set(LOADED, true);
+        entityData.set(AIRCRAFT, new ItemStack(variant.aircraftItem()));
         click();
     }
 
@@ -142,7 +139,8 @@ public final class Launcher extends Entity {
     }
 
     void launch(ServerPlayer player, ItemStack laptop) {
-        if (!accessible(player) || !loaded()) {
+        var variant = WingVariant.aircraft(aircraft());
+        if (!accessible(player) || variant == null) {
             player.displayClientMessage(Component.translatable("kvn.hornet.unavailable"), true);
             return;
         }
@@ -156,23 +154,26 @@ public final class Launcher extends Entity {
             return;
         }
         if (!level().addFreshEntity(craft)) return;
-        entityData.set(LOADED, false);
+        entityData.set(AIRCRAFT, ItemStack.EMPTY);
         busyUntil = level().getGameTime() + Hornet.START_TICKS + 8;
         StackData.update(laptop, tag -> tag.putUUID("Drone", craft.getUUID()));
         FlightControl.activate(player, laptop, craft);
         click();
     }
 
-    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(LOADED, false); }
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) { builder.define(AIRCRAFT, ItemStack.EMPTY); }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
-        tag.putBoolean("Loaded", loaded());
+        if (loaded()) tag.put("Aircraft", aircraft().save(registryAccess()));
         if (owner != null) tag.putUUID("Owner", owner);
         tag.putLong("BusyUntil", busyUntil);
     }
 
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
-        entityData.set(LOADED, tag.getBoolean("Loaded"));
+        // Before protocol 30, the entity type identified the aircraft.
+        var stack = ItemStack.parseOptional(registryAccess(), tag.getCompound("Aircraft"));
+        if (!tag.contains("Aircraft") && tag.getBoolean("Loaded")) stack = new ItemStack(legacyVariant.aircraftItem());
+        entityData.set(AIRCRAFT, WingVariant.aircraft(stack) == null ? ItemStack.EMPTY : stack.copyWithCount(1));
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
         busyUntil = tag.getLong("BusyUntil");
         setBoundingBox(makeBoundingBox());

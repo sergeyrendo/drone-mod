@@ -27,20 +27,23 @@ public class WingGameTests {
     }
 
     @GameTest(template = "flight")
-    public static void matchingRailAndCancelledLaunch(GameTestHelper test) {
+    public static void universalRailAndCancelledLaunch(GameTestHelper test) {
         var player = pilot(test);
+        var frame = test.spawn(KvnMod.LAUNCHER_ENTITY.get(), 7, 3, 7);
         for (var variant : WingVariant.values()) {
-            var frame = test.spawn(variant.launcherType(), 7, 3, 7);
-            for (var other : WingVariant.values()) {
-                if (other == variant) continue;
-                player.setItemInHand(MAIN_HAND, new ItemStack(other.aircraftItem()));
-                frame.interact(player, MAIN_HAND);
-                test.assertTrue(!frame.loaded() && player.getMainHandItem().is(other.aircraftItem()),
-                        variant + " accepted " + other);
-            }
             player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
             frame.interact(player, MAIN_HAND);
             test.assertTrue(frame.readyFor(player) && player.getMainHandItem().isEmpty(), variant + " failed to load");
+            var saved = frame.saveWithoutId(new CompoundTag());
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(!frame.loaded() && player.getMainHandItem().is(variant.aircraftItem()), "Wrong item removed");
+            frame.readAdditionalSaveData(saved);
+            for (var other : WingVariant.values()) {
+                player.setItemInHand(MAIN_HAND, new ItemStack(other.aircraftItem()));
+                frame.interact(player, MAIN_HAND);
+                test.assertTrue(frame.aircraft().is(variant.aircraftItem()) && player.getMainHandItem().is(other.aircraftItem()),
+                        variant + " overwritten by " + other);
+            }
             var laptop = new ItemStack(KvnMod.LAPTOP.get());
             player.setItemInHand(MAIN_HAND, laptop);
             frame.launch(player, laptop);
@@ -54,7 +57,30 @@ public class WingGameTests {
             frame.interact(player, MAIN_HAND);
             test.assertTrue(!frame.loaded() && player.getMainHandItem().is(variant.aircraftItem()),
                     variant + " unloaded the wrong item");
-            frame.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void legacyRailsBecomeUniversal(GameTestHelper test) {
+        var player = pilot(test);
+        var old = new CompoundTag();
+        old.putBoolean("Loaded", true);
+        for (var variant : WingVariant.values()) {
+            var frame = test.spawn(variant.launcherType(), 7, 3, 7);
+            frame.readAdditionalSaveData(old);
+            player.setItemInHand(MAIN_HAND, ItemStack.EMPTY);
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(player.getMainHandItem().is(variant.aircraftItem()), "Lost legacy " + variant);
+            for (var other : WingVariant.values()) {
+                player.setItemInHand(MAIN_HAND, new ItemStack(other.aircraftItem()));
+                frame.interact(player, MAIN_HAND);
+                test.assertTrue(frame.aircraft().is(other.aircraftItem()), "Legacy rail rejected " + other);
+                frame.interact(player, MAIN_HAND);
+            }
+            player.setItemInHand(MAIN_HAND, ItemStack.EMPTY);
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(frame.isRemoved() && player.getMainHandItem().is(KvnMod.LAUNCHER.get()), "Wrong frame returned");
         }
         test.succeed();
     }

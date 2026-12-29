@@ -277,13 +277,19 @@ public final class DroneView {
     public static boolean seesFire(ServerPlayer player, long key) {
         DroneView link = LINKS.get(player);
         return link != null && link.level == player.level() && link.drone.distanceToSqr(
-                BlockPos.getX(key) + 0.5, BlockPos.getY(key) + 0.5, BlockPos.getZ(key) + 0.5) <= 96 * 96;
+                BlockPos.getX(key) + 0.5, BlockPos.getY(key) + 0.5, BlockPos.getZ(key) + 0.5) <= 192 * 192;
     }
 
     static boolean sees(ServerPlayer player, Vec3 pos) {
         if (distant(player,pos)) return true;
+        return cameraSees(player,pos,96);
+    }
+
+    // A remote sight and the player's own view have the same visual range.
+    // No extra chunks or entity tracking are requested for these one-shot events.
+    static boolean cameraSees(ServerPlayer player, Vec3 pos,int range) {
         DroneView link = LINKS.get(player);
-        return link != null && link.level == player.level() && link.drone.distanceToSqr(pos) <= 96 * 96;
+        return link != null && link.level == player.level() && link.drone.distanceToSqr(pos) <= range*range;
     }
 
     // A transfer between sections can briefly hide a live entity from ServerLevel.getEntity.

@@ -222,14 +222,14 @@ public final class SkyParticles {
     // the two trails come off opposite ends, even with the hull stationary.
     static void drive(Minecraft mc,SkyRanger sky,float wash) {
         if (mc.level==null || sky.isInvisible() || SkyRangerClient.inside(sky)) return;
-        double d2=sky.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition());
-        if (d2>64*64) return;
+        double range=SkyEffectView.range(mc,sky.position());
+        if (range>64) return;
         int step=switch (mc.options.particles().get()) {
             case MINIMAL -> 5;
             case DECREASED -> 2;
             default -> 1;
         };
-        if (d2>28*28) step=Math.max(step,3);
+        if (range>28) step=Math.max(step,3);
         int tick=sky.tickCount+sky.getId();
         if (tick%step!=0) return;
         budget(mc.level);
@@ -394,19 +394,17 @@ public final class SkyParticles {
         var setting = mc.options.particles().get();
         int step = setting==ParticleStatus.MINIMAL ? 4 : setting==ParticleStatus.DECREASED ? 2 : 1;
         Vec3 p = burst.point(), n = burst.vector().normalize();
-        Vec3 camera=mc.gameRenderer.getMainCamera().getPosition();
-        double distance=camera.distanceToSqr(p);
-        float range=(float)Math.sqrt(distance);
+        float range=(float)SkyEffectView.range(mc,p);
         // The aircraft sends its own breakup snapshot. Only retire the projectile here.
         if (burst.kind()==HORNET_MISSILE) {
             PantsirMissileRenderer.finish(-(int)burst.round(),p);
             return;
         }
-        SkyAudio.play(mc,burst,range);
+        SkyAudio.play(mc,burst,(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(p));
         boolean crew=mc.player!=null && mc.player.getVehicle() instanceof SkyRanger s && s.getId()==burst.vehicleId();
         if (range>SkyBurst.VIEW_RANGE && !crew) return;
-        if (distance>72*72) step=4;
-        else if (distance>32*32) step=Math.max(2,step);
+        if (range>72) step=4;
+        else if (range>32) step=Math.max(2,step);
         // Share a per-tick detail allowance across vehicles. Never drop
         // flight paths, muzzle flashes or impact cues to make room for debris.
         budget(mc.level);
@@ -527,8 +525,8 @@ public final class SkyParticles {
     static void aircraftBlast(Vec3 point,long seed,float scale,SkyBurst impact) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || blastTextures==null) return;
-        float range=(float)mc.gameRenderer.getMainCamera().getPosition().distanceTo(point);
-        if (range>SkyBurst.VIEW_RANGE && !Display.capturing()) return;
+        float range=(float)SkyEffectView.range(mc,point);
+        if (range>SkyBurst.VIEW_RANGE) return;
         Vec3 normal=Vec3.ZERO;
         scale=Mth.clamp(scale,.55f,AIRFRAME_BLAST_SCALE);
         if (impact!=null && impact.kind()!=AIRBURST) {
@@ -584,21 +582,7 @@ public final class SkyParticles {
         float heat=Mth.clamp((32f-range)/18f,0,1);
         if (hot && heat>0)
             emit(SKY_FRAGMENTS,at,n.scale(0.15),air ? 1.34f : 0.87f,4,0xffd18c,heat);
-        int tint=SkyDust.tint(burst.kind());
-        if (tint!=0 && detailBudget>=4) {
-            // Short dust front tangent to the surface. It uses the unlit smoke sheet.
-            var axis=n;
-            var u=axis.cross(Math.abs(axis.y)>0.9 ? new Vec3(1,0,0) : new Vec3(0,1,0)).normalize();
-            var v=axis.cross(u);
-            float phase=rand.nextFloat()*Mth.TWO_PI;
-            for (int i=0;i<4;i+=step) {
-                detailBudget--;
-                float a=phase+i*Mth.TWO_PI/4;
-                var outward=u.scale(Mth.cos(a)).add(v.scale(Mth.sin(a)));
-                emit(SKY_PUFF,blast.add(outward.scale(0.34)),outward.scale(0.62).add(axis.scale(0.03)),
-                        0.59f,8,tint,0.23f);
-            }
-        }
+        // SkyDust supplies the delayed ground plume after the initial flash.
         var chips = switch (burst.kind()) {
             case WOOD -> SKY_SPLINTER;
             case GLASS -> SKY_SHARD;

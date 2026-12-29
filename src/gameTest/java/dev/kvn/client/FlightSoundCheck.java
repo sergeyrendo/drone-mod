@@ -232,6 +232,18 @@ public final class FlightSoundCheck {
                 throw new AssertionError("Unwanted restart during steady hover");
             if (starts.getOrDefault("flight_kvn_fly_far",0)<3 || starts.getOrDefault("flight_hornet_fly_far",0)<3)
                 throw new AssertionError("Missing distant engine");
+            fleet[1]=KvnMod.SWIFT_ENTITY.get().create(mc.level);
+            System.out.println("SOUND_SOLO_FPV "+clock);
+        } else if (t>2060 && t<2300) {
+            // A single operator, a throttle step and continuous departure through
+            // 10 blocks. No concurrent explosions or second engine in this pass.
+            int dt=t-2061;
+            float load=dt<30 ? .28f : dt<190 ? .89f : dt<212 ? .24f : 0;
+            double distance=3+Math.clamp((dt-76)*.5,0,53);
+            update(fleet[1],mc.player.getEyePosition().add(0,0,distance),
+                    dt>76 && dt<=182 ? .5 : 0,17300*load);
+        } else if (t==2300) {
+            remove(fleet[1]);
             System.out.println("SOUND_BENCH_OK "+clock);
             mc.stop();
         }

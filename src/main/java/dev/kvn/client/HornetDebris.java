@@ -42,7 +42,7 @@ public final class HornetDebris {
 
     public static void trail(Vec3 p, Vec3 motion) {
         var mc=Minecraft.getInstance();
-        if (mc.level==null || p.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())>192*192) return;
+        if (mc.level==null || SkyEffectView.range(mc,p)>192) return;
         int stride=mc.options.particles().get()==ParticleStatus.ALL ? 2 : 4;
         if (mc.level.getGameTime()%stride!=0) return;
         PantsirSmoke.emit(p,motion.scale(.13).add(0,.06,0),.35f,26,0x45413e,.52f);
@@ -64,7 +64,7 @@ public final class HornetDebris {
         Vec3 p=burst.center();
         DroneAudio.detonation(mc,dev.kvn.FlightNoise.Blast.wing(burst.variant()).sound(),p,1,
                 DroneAudio.contact(mc,p,.95));
-        double distance=mc.gameRenderer.getMainCamera().getPosition().distanceTo(p);
+        double distance=SkyEffectView.range(mc,p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;
         SkyParticles.aircraftBlast(p,burst.id(),SkyParticles.AIRFRAME_BLAST_SCALE,null);

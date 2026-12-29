@@ -274,10 +274,8 @@ public final class KvnMod {
                     output.accept(MAVIC.get());
                     output.accept(MAVIC_PROMO.get());
                     output.accept(RC_PRO.get());
-                    for (var variant : WingVariant.values()) {
-                        output.accept(variant.aircraftItem());
-                        output.accept(variant.launcherItem());
-                    }
+                    for (var variant : WingVariant.values()) output.accept(variant.aircraftItem());
+                    output.accept(LAUNCHER.get());
                     output.accept(LAPTOP.get());
                     output.accept(MONITOR.get());
                     output.accept(VIDEO_CABLE.get());

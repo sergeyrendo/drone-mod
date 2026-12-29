@@ -68,7 +68,8 @@ void main() {
         local.y -= raw.g*(.35*roll.y+.15*curl.x);
         vec4 gas = field(local);
         float turbulence = .40*roll.x+.38*curl.y+.22*fine.x;
-        float temp = gas.r*(1.0+turbulence*(.57+2.28*gas.g));
+        // Only the part of a curl connected to the fuel field can ignite.
+        float temp = gas.r*(1.0+turbulence*(.57+1.92*gas.g))*smoothstep(.035,.15,raw.r);
         float hot = smoothstep(.245,.355,temp);
         float burn = (.65+6.5*temp)*hot;
         float smoke = gas.b*max(0.0,.72+.61*roll.y+.43*curl.x+.19*fine.y)*(1.0-hot);

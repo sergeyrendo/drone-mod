@@ -6,6 +6,22 @@ import net.minecraft.client.ParticleStatus;
 public final class FireDetail {
     private FireDetail() {}
 
+    static final int SHELL_TICKS=40;
+
+    // The pressure front starts immediately. Airborne material follows the light.
+    static float debrisFade(float age) {
+        return envelope(age,3,9);
+    }
+
+    static float sootFade(float age,boolean shell) {
+        return shell ? envelope(age,9,36) : envelope(age,5,25);
+    }
+
+    private static float envelope(float age,int start,int end) {
+        float f=Math.clamp((age-start)/(end-start),0f,1f);
+        return f*f*(3-2*f);
+    }
+
     // The largest density exponent is 3.4 * 2.16. Interpolating a table
     // over [0,8] keeps error below one quantisation step of the fuel texture.
     private static final float[] EXP=new float[1025];

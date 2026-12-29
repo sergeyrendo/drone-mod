@@ -1,8 +1,17 @@
 # Происхождение звуков KVN FPV
 
-Звуки аппаратов в игре представляют собой реконструкции по аналогам. Взрывы смонтированы из реальных полевых записей Freesound и звуковой дорожки видео Sounds of Changes. Оригинальные записи конкретных моделей БПЛА в игру не включены.
+Звуки аппаратов в игре представляют собой реконструкции по аналогам. Взрывы смонтированы из записей Freesound, звуковой дорожки видео Sounds of Changes и трёх роликов, предоставленных автором сборки. Модель аппарата на каждой записи не установлена.
 
-## Взрывы БПЛА в протоколе 29
+## Взрывы БПЛА в протоколе 30
+
+В этой версии для КВН и всех четырёх групп Swift основой каждого из трёх дублей служит один из присланных видеороликов. Указано время в декодированном звуке. Для воспроизведения монтажа задайте `FPV_VIDEO_DIR` с исходными файлами и запустите `scripts/mix_blasts.py` вместе с остальными записями из таблицы. В сборку вошли обработанные звуковые фрагменты. Сами ролики и музыкальная заставка исключены. Сведения о лицензии роликов не предоставлены.
+
+| Файл | Интервал, с | Применение |
+|---|---|---|
+| `7615550945006587158@uasaverbot.mp4` | 15,839–16,500 | Короткий резкий удар |
+| `Download (3).mp4` | 3,231–4,290 | Низкий удар с отражением |
+| `Download (2).mp4` | 26,913–30,520 | Раскат и короткая атака |
+| `Download (2).mp4` | 25,810–26,880 и 11,140–12,320 | Подхват и сброс оборотов КВН и Swift, события `_up` и `_cut` |
 
 В `assets/kvn/sounds/flight` находятся 11 профилей. У каждого по три дубля и две дистанции. В таблице ниже «все профили» означает `kvn`, `fpv`, `fpv_vl`, `fpv_ofsp`, `fpv_tbg`, `vog`, `vog17`, `mavic_ofsp`, `lancet`, `hornet`, `bulava`. К префиксу добавляется `_blast`, затем номер 2 или 3 со второго дубля, для дальнего варианта ещё `_far`, затем `.ogg`. Слои поверхности и отражений имеют три дубля без дальнего варианта.
 
@@ -25,7 +34,7 @@
 
 ## Исходные звуки полёта, техники, «Иглы» и предыдущего монтажа
 
-Следующая таблица документирует и прошлую версию. Для взрывов аппаратов в текущей сборке применяется таблица протокола 29.
+Следующая таблица документирует и прошлую версию. Для взрывов аппаратов в текущей сборке применяется таблица протокола 30.
 
 ## Лицензированные записи
 
@@ -36,15 +45,15 @@
 | [Quadcopter Drone Stalking Hovering 1 — qubodup](https://freesound.org/people/qubodup/sounds/854353/) | CC0 | 0,04–6,26 | kvn_high, fpv_fly. Резерв vector_x4, p1_sun |
 | [Quadcopter Drone Stalking Hovering 2 — qubodup](https://freesound.org/people/qubodup/sounds/854354/) | CC0 | 0,03–4,98 | fpv_low, fpv_high, lancet_fly. Резерв yolka |
 | [Quadcopter Drone Start Launch Flying Away 1 — qubodup](https://freesound.org/people/qubodup/sounds/854355/) | CC0 | 0,006–0,66 | kvn_start, bulava_start |
-| [Quadcopter Drone Start Launch Flying Away 2 — qubodup](https://freesound.org/people/qubodup/sounds/854356/) | CC0 | 0,049–0,69 | fpv_start, lancet_start, kvn_up, fpv_up |
+| [Quadcopter Drone Start Launch Flying Away 2 — qubodup](https://freesound.org/people/qubodup/sounds/854356/) | CC0 | 0,049–0,69 | fpv_start, lancet_start |
 | [Big Slow Heavy Drone Hovering Idle Loop — qubodup](https://freesound.org/people/qubodup/sounds/854382/) | CC0 | 0,05–7,05 | kvn_fly, bulava_fly. Уже обработанная запись винтов. Резерв baba_yaga |
-| [FPV Drone Flight 1 — qubodup](https://freesound.org/people/qubodup/sounds/854464/) | CC0 | 0,275–0,957 | kvn_up, fpv_up. Короткий фрагмент набора оборотов |
+| [FPV Drone Flight 1 — qubodup](https://freesound.org/people/qubodup/sounds/854464/) | CC0 | 0,275–0,957 | Прежний вариант kvn_up и fpv_up |
 | [UAS Drone Hover 01.wav — DCPoke](https://freesound.org/people/DCPoke/sounds/387985/) | CC0 | 7–41 | Висение Phantom. kvn и fpv (low, fly, high), lancet_fly, bulava_fly, hornet_fly, обдув, резерв |
 | [Tiny Hawk 2 short flight.wav — Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/677833/) | CC0 | 17–30 | fpv_high, выделена середина |
 | [Dji Mavic Mini 2 descent and landing — Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/683297/) | CC0 | 11,92–13,36 | Все stop, замедление винтов |
 | [Dji Mavic Mini 2 hover above ground UP-DOWN XY mic placement Zoom H5.wav — Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/683298/) | CC0 | 4–24,7 | mavic_fly, bulava_fly, узкие полосы для igla_search и igla_locked. Резерв supercam, bramor |
 | [Dji Mavic Mini 2 propeller start-up — Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/683299/) | CC0 | 0,71–15,44 | kvn_low, mavic_fly, lancet_fly, hornet_fly, mavic_start, hornet_start. Резерв darts, darts_twin и prop |
-| [Drone / Multicopter Flyby Mavic 2 Pro — Lukzus](https://freesound.org/people/Lukzus/sounds/522673/) | CC0 | 2,25–2,89 и фрагменты 8,89–9,75 и 21,15–22,24 | kvn_cut, fpv_cut, flyby у kvn, mavic, bulava, hornet. У пролётов ослаблены тональные пики |
+| [Drone / Multicopter Flyby Mavic 2 Pro — Lukzus](https://freesound.org/people/Lukzus/sounds/522673/) | CC0 | 2,25–2,89 и фрагменты 8,89–9,75 и 21,15–22,24 | Прежние kvn_cut, fpv_cut и текущие flyby у kvn, mavic, bulava, hornet. У пролётов ослаблены тональные пики |
 | [Quadcopter Flyby (Multiple) — 5deMayo](https://freesound.org/people/5deMayo/sounds/524331/) | CC0 | 0,72–1,4 и 9,26–9,94 | fpv_flyby, lancet_flyby, hornet_pass. Выделен шум потока |
 | [Prop Plane — Mozfoo](https://freesound.org/people/Mozfoo/sounds/440163/) | CC0 | 17–37, в резерве до 65 | Нижняя полоса hornet_fly. Резерв geran_2, fp1, liutyi |
 | [rc plane fly-by 2.wav — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176973/) | CC0 | 3,6–5,7 | Только резерв geran_2, добавка к piston |

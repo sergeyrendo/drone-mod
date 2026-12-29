@@ -8,7 +8,14 @@ final class FlightMix {
     private boolean initialized, approaching;
     private double lastDistance;
     private int lockout, transientWait;
-    private float reference;
+    private float reference, load;
+
+    // Filter both demand and rotor speed. A one-tick stick movement must not
+    // jump straight from the low recording to the high recording.
+    void updateFpv(float rpm, float velocity, double range) {
+        load+=(rpm-load)*(rpm>load ? .34f : .28f);
+        update(load,velocity,range,load>drive ? .30f : .26f);
+    }
 
     void update(float rpm, float velocity, double range, float response) {
         double delta=initialized ? range-lastDistance : 0;
@@ -57,6 +64,13 @@ final class FlightMix {
     static float gain(double blocks, int radius) {
         double distance=blocks/(12+radius*.016);
         return (float)(edge(blocks,radius)/Math.pow(1+distance*distance,.36));
+    }
+
+    static float fpvGain(double blocks,int radius) {
+        // The near-field propeller sound drops first. Keep a quieter, more
+        // gradual tail for the motor tone, continuous through ten blocks.
+        double d=blocks/5.0;
+        return gain(blocks,radius)*(.48f+.52f/(float)(1+d*d));
     }
 
     static float blastGain(double blocks,int radius) {

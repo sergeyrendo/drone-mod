@@ -12,6 +12,19 @@ import net.minecraft.world.phys.Vec3;
 final class SkyEffectView {
     private SkyEffectView() {}
 
+    // Packets arrive between render passes. Keep effects for both the pilot
+    // and the current video feed, then cull each camera with its own frustum.
+    static double range(Minecraft mc,Vec3 point) {
+        return Math.sqrt(Math.min(point.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition()),
+                point.distanceToSqr(Display.fireEye(mc))));
+    }
+
+    static float footprint(double distance) {
+        // Use the actual lens matrix for goggles, vehicle sights, drones and JustZoom.
+        float magnification=Math.clamp(Math.abs(RenderSystem.getProjectionMatrix().m11())*.700208f,1,10);
+        return pixelSize(distance)*(float)Math.sqrt(magnification);
+    }
+
     static float depthScale(double distance) {
         // Voxy resolves its terrain depth into the extended world projection.
         // Compressing these positions would draw effects in front of hills.
@@ -28,7 +41,7 @@ final class SkyEffectView {
     }
 
     static AABB bounds(Vec3 center, double radius) {
-        Vec3 eye = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        Vec3 eye = Display.renderCamera().getPosition();
         float scale = depthScale(eye.distanceTo(center));
         Vec3 at = scale == 1 ? center : eye.lerp(center, scale);
         return new AABB(at, at).inflate(radius);
@@ -46,11 +59,10 @@ final class SkyEffectView {
             var mc = Minecraft.getInstance();
             if (mc.level == null || mc.player == null) return false;
             long now = mc.level.getGameTime();
-            if (checked == now) return blocked;
             double end = Math.min(1, mc.gameRenderer.getRenderDistance() / distance);
             if (end <= scale) return false;
             Vec3 limit = end == 1 ? point : eye.lerp(point, end);
-            if (previousEye != null && now - checked < 4 && previousEye.distanceToSqr(eye) < 0.0625
+            if (previousEye != null && now >= checked && now - checked < 4 && previousEye.distanceToSqr(eye) < 0.0625
                     && previousEnd.distanceToSqr(limit) < 0.0625) return blocked;
             previousEye = eye;
             previousEnd = limit;

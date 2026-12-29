@@ -280,7 +280,8 @@ public final class FlightControl {
         int radius=burst.iglaImpact() ? 96 : SkyBurst.VIEW_RANGE;
         FlightNoise.Report audio=null;
         for (var player : level.players()) {
-            if (player.distanceToSqr(pos) <= radius * radius || DroneView.sees(player, pos)) {
+            if (player.distanceToSqr(pos) <= radius * radius || DroneView.cameraSees(player,pos,radius)
+                    || burst.iglaImpact() && DroneView.distant(player,pos)) {
                 PacketDistributor.sendToPlayer(player, burst);
             } else {
                 if (audio==null) {
@@ -299,7 +300,7 @@ public final class FlightControl {
         final int radius = SkyBurst.VIEW_RANGE;
         for (var player : level.players()) {
             if (player.getVehicle()==sky || player.distanceToSqr(burst.point())<=radius*radius
-                    || DroneView.sees(player,burst.point())) {
+                    || DroneView.cameraSees(player,burst.point(),radius)) {
                 PacketDistributor.sendToPlayer(player, burst);
             }
         }
@@ -401,7 +402,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("29");
+        var registrar = event.registrar("30");
         registrar.optional().playToClient(IGLA_FLASH,StreamCodec.of(
                 (buf,flash)->buf.writeVec3(flash.point()),buf->new IglaFlash(buf.readVec3())),
                 (flash,ctx)->dev.kvn.client.GrenadeParticles.iglaFlash(flash.point()));

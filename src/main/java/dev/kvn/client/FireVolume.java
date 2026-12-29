@@ -15,7 +15,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import ru.player.firesystem.api.client.FireClientHooks;
@@ -233,18 +234,20 @@ public final class FireVolume {
         if (start>=0) image.upload(0,0,start,0,start,SIDE,end-start,true,false,false,false);
     }
 
-    @SubscribeEvent public static void draw(RenderLevelStageEvent event) {
-        if (event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || fields.isEmpty() || shader==null) return;
+    // Composite just after clouds, before the smoke sheet. Both passes use
+    // this camera's terrain depth, including in a second FPV pass.
+    public static void draw(Camera camera,Frustum frustum,Matrix4f modelView,Matrix4f projection,float partial) {
+        if (fields.isEmpty() || shader==null) return;
         var mc=Minecraft.getInstance();
         if (mc.level==null) return;
         boolean any=false,dirty=false;
         for (var field:fields) {
-            field.visible=event.getFrustum().isVisible(field.bounds);
+            field.visible=frustum.isVisible(field.bounds);
             any|=field.visible;
             dirty|=field.visible && !field.uploaded;
         }
         if (!any) return;
-        Vec3 eye=event.getCamera().getPosition();
+        Vec3 eye=camera.getPosition();
         var target=mc.getMainRenderTarget();
         var previous=RenderSystem.getShader();
         int a=RenderSystem.getShaderTexture(0), b=RenderSystem.getShaderTexture(1), c=RenderSystem.getShaderTexture(2);
@@ -261,9 +264,9 @@ public final class FireVolume {
             RenderSystem.setShaderTexture(0,fuel.getId());
             RenderSystem.setShaderTexture(1,scene.getDepthTextureId());
             RenderSystem.setShaderTexture(2,noise.getId());
-            var view=new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+            var view=new Matrix4f(projection).mul(modelView);
             shader.safeGetUniform("InverseView").set(new Matrix4f(view).invert());
-            float time=(mc.level.getGameTime()%24000+event.getPartialTick().getGameTimeDeltaPartialTick(false))*.05f;
+            float time=(mc.level.getGameTime()%24000+partial)*.05f;
             shader.safeGetUniform("Flow").set((float)(eye.x%256),(float)(eye.y%256),(float)(eye.z%256),time);
             // Regions are packed nearest first. Blend in reverse order.
             for (int i=fields.size()-1;i>=0;i--) {

@@ -10,6 +10,11 @@ FF = os.getenv('FFMPEG','build/sky-audio-tools/package/ffmpeg.exe')
 R = 48000
 studio = Path('build/BlastStudio')
 assets = Path('src/main/resources/assets/kvn/sounds/flight')
+video_dir = Path(os.getenv('FPV_VIDEO_DIR',studio/'source'))
+# Seconds relative to the decoded audio stream, excluding speech and the outro.
+impacts = [('Download (2).mp4',26.913,30.52),
+           ('7615550945006587158@uasaverbot.mp4',15.839,16.50),
+           ('Download (3).mp4',3.231,4.29)]
 stats = []
 def read(path):
     data=sp.check_output([FF,'-loglevel','error','-i',str(path),'-vn','-ac','1','-ar',str(R),'-f','f32le','-'])
@@ -22,6 +27,7 @@ def save(path,x,*args):
 
 @lru_cache(None)
 def raw(k):
+    if isinstance(k,str) and k.endswith('.mp4'): return read(video_dir/k)
     if k in (788692,752681): raise ValueError('Comparison only')
     if k==768370: return read('build/FieldAudio/source/768370.mp3')
     return read(studio/'source'/('velenje.webm' if k=='video' else f'{k}.mp3'))
@@ -133,6 +139,41 @@ def mix(params,i):
         y[:]=unit(np.tanh(unit(y)*1.47))*v
     return x,far
 
+def fpv_mix(params,i):
+    # Keep each recording's first arrival and its natural returns together.
+    # The old field bed carries the decay past the end of short phone clips.
+    near,far=mix(params,i)
+    _,_,_,_,_,_,volume,family=params
+    take=(i+[1,2,0,1,0][family])%3
+    file,a,b=impacts[take]
+    rate=[1.09,1.04,.98,.91,1.0][family]
+    hit=cut(file,a,b,rate,46,10400)
+    # Tame the phone mic's handling bump without normalising it into a second hit.
+    time=np.arange(len(hit))/R
+    hit=hit*np.interp(time,[0,.15,.36,.73,1.75,4],[1,1,.63,.55,.49,.24])
+    core=np.zeros_like(near)
+    place(core,hit,0,0.38/len(near)*R)
+    if take==2:
+        place(core,cut(impacts[0][0],26.913,26.993,rate,950,9600),0,.26,10)
+    # Same clock and sign for both perspectives, no second Doppler shift.
+    result=[]
+    for body,bed,level in [(core,near,volume),(band(core,48,860),far,volume*.89)]:
+        y=unit(body)+.25*unit(bed)
+        fade(y,.00065,.19*len(y)/R)
+        result.append(unit(np.tanh(y*1.12))*level)
+    return result
+
+def motor_load():
+    # Brief changes in load, never looped. Let the running bands carry pitch.
+    for family,speed in [('kvn',.84),('fpv',1.)]:
+        for name,a,b,attack,release in [('up',25.81,26.88,.32,.38),('cut',11.14,12.32,.23,.52)]:
+            x=cut(impacts[0][0],a,b,speed,245,6600).copy()
+            fade(x,attack,release)
+            x*=min(.28/peak(x),.056/rms(x))
+            key=family+'_'+name
+            save(studio/'motors'/(key+'.wav'),x,'-c:a','pcm_s24le')
+            save(assets/(key+'.ogg'),x,'-c:a','libvorbis','-q:a','6')
+
 def surface(kind,i):
     x=np.zeros(round((1.16+i*.11)*R))
     if kind=='soil':
@@ -151,11 +192,12 @@ def surface(kind,i):
     return fade(unit(x)*.51,.004,.18)
 
 def main():
+    motor_load()
     demo=[]
     for name,args in profiles.items():
         for i in range(3):
             key=name+'_blast'+('' if not i else str(i+1))
-            near,far=mix(args,i)
+            near,far=(fpv_mix if name.startswith('fpv') or name=='kvn' else mix)(args,i)
             x=export(key,near)
             y=export(key+'_far',far)
             if name in ('vog','fpv','kvn','lancet','hornet','bulava') and i==0:

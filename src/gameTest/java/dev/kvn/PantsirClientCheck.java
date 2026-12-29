@@ -257,6 +257,18 @@ public final class PantsirClientCheck {
                     player.teleportTo(level,p.x+range,y,p.z,90,tick==34 ? 9 : 5);
                     level.setBlockAndUpdate(BlockPos.containing(p.x+range,y-1,p.z),Blocks.STONE.defaultBlockState());
                 }
+                case 43 -> {
+                    if (!Boolean.getBoolean("kvn.wave.check")) break;
+                    for (int side:new int[]{-1,1}) {
+                        var id=side<0 ? SkyBurst.pantsirRound(truck,0) : SkyBurst.key(remoteSky,123);
+                        var point=p.add(0,11,side*9);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new SkyBurst(id,SkyBurst.Kind.AIRBURST,point,new Vec3(1,0,0)));
+                    }
+                }
+                case 47,64,73,88 -> {
+                    if (Boolean.getBoolean("kvn.wave.check")) capture="shell-pair-"+(tick-43)+".png";
+                }
                 case 65 -> capture="voxy-192.png";
                 case 105 -> {
                     if (!Boolean.getBoolean("kvn.wave.check")) break;

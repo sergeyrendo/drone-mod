@@ -106,7 +106,7 @@ public final class FireHeat {
 
     public static void flash(Vec3 pos,float energy,float radius,int life) {
         var mc=Minecraft.getInstance();
-        if (mc.level==null || pos.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())>48*48) return;
+        if (mc.level==null || SkyEffectView.range(mc,pos)>48) return;
         long now=mc.level.getGameTime();
         for (var f:flashes)
             if (f.start==now && f.position.distanceToSqr(pos)<2.25 && f.energy>=energy) return;

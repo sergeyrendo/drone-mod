@@ -108,7 +108,7 @@ final class SkyDust extends TextureSheetParticle {
         flow=ground ? new BlastFlow[puffs.length] : null;
         this.waveSize=waveSize;
         var mc=Minecraft.getInstance();
-        int rays=ground && active.size()<12 ? frontCount(point.distanceTo(mc.gameRenderer.getMainCamera().getPosition()),
+        int rays=ground && active.size()<12 ? frontCount(SkyEffectView.range(mc,point),
                 waveSize,mc.options.particles().get()) : 0;
         front=new Front[rays];
         float start=random.nextFloat()*Mth.TWO_PI;
@@ -221,8 +221,8 @@ final class SkyDust extends TextureSheetParticle {
 
     @Override public void render(VertexConsumer out,Camera camera,float partial) {
         if (!isAlive()) return;
-        float opacity=Mth.lerp(partial,previous,current);
-        if (opacity<0.1f) return;
+        float opacity=Mth.lerp(partial,previous,current)*FireDetail.debrisFade(age+partial);
+        if (opacity<0.005f) return;
         Vec3 eye=camera.getPosition();
         double range=eye.distanceTo(center);
         float scale=SkyEffectView.depthScale(range);
@@ -237,7 +237,7 @@ final class SkyDust extends TextureSheetParticle {
         float t=age+partial;
         float spread=t/(t+12);
         float rise=t/(t+74);
-        float size=scale*Math.max(1,4f*Mth.sqrt(SkyOptics.zoom(partial))*SkyEffectView.pixelSize(range));
+        float size=scale*Math.max(1,4f*SkyEffectView.footprint(range));
         float x=(float)(center.x-eye.x)*scale;
         float y=(float)(center.y-eye.y)*scale;
         float z=(float)(center.z-eye.z)*scale;
@@ -297,7 +297,7 @@ final class SkyDust extends TextureSheetParticle {
                 Vec3 at=(age>f.stop ? f.path.position : f.path.previous.lerp(f.path.position,t-age)).subtract(center);
                 var puff=puffs[i%puffs.length];
                 float width=(.44f+.57f*waveSize)*puff.radius*(.66f+.35f*t/(t+2)+rest*.08f)*waveUnit;
-                float density=(.24f+.25f*(float)puff.offset.y)*Math.min(1,t*.62f)*(1-rest*.1f);
+                float density=(.24f+.25f*(float)puff.offset.y)*FireDetail.debrisFade(t)*(1-rest*.1f);
                 if (detail==2) { width*=1.55f; density*=1.44f; }
                 float lift=width*(.10f+.038f*rest);
                 volume(out,camera,puff.texture,x+waveUnit*(float)at.x,y+waveUnit*(float)at.y+lift,

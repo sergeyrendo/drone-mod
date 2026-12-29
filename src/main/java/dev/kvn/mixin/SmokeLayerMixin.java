@@ -2,6 +2,8 @@ package dev.kvn.mixin;
 
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.kvn.client.SkyParticles;
+import dev.kvn.client.FireVolume;
+import org.joml.Matrix4f;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.particle.ParticleEngine;
@@ -40,7 +42,10 @@ abstract class SmokeLayerMixin {
             target="Lnet/minecraft/client/renderer/LevelRenderer;renderDebug(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/client/Camera;)V"))
     private void kvn$drawSmoke(CallbackInfo ci,@Local(argsOnly=true) DeltaTracker time,
                                @Local(argsOnly=true) Camera camera,@Local(argsOnly=true) LightTexture light,
-                               @Local Frustum frustum) {
+                               @Local Frustum frustum,
+                               @Local(argsOnly=true,ordinal=0) Matrix4f view,
+                               @Local(argsOnly=true,ordinal=1) Matrix4f projection) {
+        FireVolume.draw(camera,frustum,view,projection,time.getGameTimeDeltaPartialTick(false));
         if (kvn$pendingSmoke==null) return;
         var engine=kvn$pendingSmoke;
         kvn$pendingSmoke=null;
