@@ -47,11 +47,13 @@ final class WingHud {
         visible.clear();
         for (var entity : Minecraft.getInstance().level.entitiesForRendering()) {
             if (!(entity instanceof SkyRanger sky) || sky.distanceToSqr(craft) > Hornet.LOCK_RANGE * Hornet.LOCK_RANGE) continue;
-            if (onScreen(HornetHud.project(Hornet.targetCenter(sky))) && craft.canLock(sky)) visible.add(sky.getId());
+            var centre = Hornet.targetCenter(sky);
+            if (onScreen(HornetHud.project(centre)) && craft.canMark(centre) && craft.canLock(sky)) visible.add(sky.getId());
         }
     }
 
     private static int contact(GuiGraphics gui, Hornet craft, float partial, int selected) {
+        if (visible.isEmpty() || !craft.inObservationArc(HornetHud.cursorRay())) return -1;
         double nearest = Double.POSITIVE_INFINITY;
         int result = -1;
         Point closest = null;

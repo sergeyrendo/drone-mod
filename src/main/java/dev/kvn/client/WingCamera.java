@@ -15,9 +15,12 @@ final class WingCamera {
     // Start X at the displayed direction, even when leaving a previous lock.
     void beginLook() {
         var front = lens.transformPositiveZ(new Vector3f());
-        double offset = Math.atan2(front.x,front.z) - lastHeading;
-        yaw = (float)Math.clamp(Math.IEEEremainder(Math.toDegrees(offset),360), -YAW_LIMIT,YAW_LIMIT);
+        yaw = Math.clamp(relativeYaw(front.x, front.z), -YAW_LIMIT, YAW_LIMIT);
         pitch = (float)-Math.toDegrees(Math.asin(Math.clamp(front.y,-1f,1f)));
+    }
+
+    private float relativeYaw(double x, double z) {
+        return (float)Math.IEEEremainder(Math.toDegrees(Math.atan2(x,z) - lastHeading),360);
     }
 
     void pan(float dx, float dy, float zoom) {
@@ -38,19 +41,29 @@ final class WingCamera {
         lastTime = now;
         var forward = attitude.transformPositiveZ(new Vector3f());
         lastHeading = (float)Math.atan2(forward.x,forward.z);
-        if (!body && point != null) {
-            Vec3 d = point.subtract(eye);
-            // Show the airframe's bank during a turn, keeping the selected point
-            // in the centre. Stay level when only the camera is moving.
-            float roll = mode == WingControls.Mode.ATTACK
-                    ? .5f * attitude.getEulerAnglesYXZ(new Vector3f()).z : 0;
-            if (d.lengthSqr() > .01) {
-                attitude.rotationY((float)Math.atan2(d.x,d.z))
-                        .rotateX((float)-Math.atan2(d.y,d.horizontalDistance())).rotateZ(roll);
+        boolean limited = !body && (point != null || mode == WingControls.Mode.ACQUIRE);
+        if (limited) {
+            float roll = 0;
+            if (point != null) {
+                Vec3 d = point.subtract(eye);
+                if (mode == WingControls.Mode.ATTACK)
+                    roll = .5f * attitude.getEulerAnglesYXZ(new Vector3f()).z;
+                if (d.lengthSqr() > .01) {
+                    float offset = relativeYaw(d.x,d.z);
+                    // A passed point must not flip the lens to the opposite
+                    // stop as its bearing wraps from +180 to -180.
+                    if (Math.abs(offset) <= YAW_LIMIT) yaw = offset;
+                    else if (!atStop()) yaw = Math.copySign(YAW_LIMIT,offset);
+                    pitch = (float)-Math.toDegrees(Math.atan2(d.y,d.horizontalDistance()));
+                }
             }
-        } else if (!body && mode == WingControls.Mode.ACQUIRE) {
-            attitude.rotationY(lastHeading + (float)Math.toRadians(yaw))
-                    .rotateX((float)Math.toRadians(pitch));
+            // Between opposite stops the shorter quaternion arc can go via
+            // the tail. Aim the interpolation through the front instead.
+            var current = lens.transformPositiveZ(new Vector3f());
+            float from = relativeYaw(current.x,current.z);
+            float next = from + Math.clamp(yaw-from,-120f,120f);
+            attitude.rotationY(lastHeading + (float)Math.toRadians(next))
+                    .rotateX((float)Math.toRadians(pitch)).rotateZ(roll);
         }
 
         // Use the shorter quaternion arc. A duplicate pass at the same instant
@@ -63,6 +76,13 @@ final class WingCamera {
             double f = -Math.expm1(-dt / .075);
             magnification *= (float)Math.exp(Math.log(zoom / magnification) * f);
             if (Math.abs(zoom-magnification)<.001f) magnification=zoom;
+        }
+        if (limited) {
+            // The airframe itself may rotate between two rendered frames.
+            var current = lens.transformPositiveZ(new Vector3f());
+            float offset = relativeYaw(current.x,current.z);
+            float excess = offset - Math.clamp(offset,-YAW_LIMIT,YAW_LIMIT);
+            if (excess != 0) lens.rotateLocalY((float)-Math.toRadians(excess)).normalize();
         }
         attitude.set(lens);
         return magnification;

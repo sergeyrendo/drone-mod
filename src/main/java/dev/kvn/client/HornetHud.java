@@ -84,10 +84,14 @@ final class HornetHud {
 
     static Aim aim(Hornet craft, int hovered, boolean click) {
         if (entity != craft.getId() || eye == null) return null;
-        if (hovered >= 0 && craft.level().getEntity(hovered) instanceof SkyRanger sky && craft.canLock(sky)) {
-            return new Aim(Hornet.targetCenter(sky), sky.getId());
-        }
         Vec3 direction = cursorRay();
+        // At a side stop, part of the picture is behind the wing. Reject the
+        // actual pixel before vehicle snapping, terrain tracing or Voxy depth.
+        if (craft.hasObservationCamera() && !craft.inObservationArc(direction)) return null;
+        if (hovered >= 0 && craft.level().getEntity(hovered) instanceof SkyRanger sky && craft.canLock(sky)) {
+            Vec3 centre = Hornet.targetCenter(sky);
+            return craft.canMark(centre) ? new Aim(centre, sky.getId()) : null;
+        }
         Vec3 end = eye.add(direction.scale(256));
         var level = craft.level();
         var block = level.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
@@ -120,7 +124,10 @@ final class HornetHud {
             if (VoxyView.loaded((net.minecraft.client.multiplayer.ClientLevel)level,far.x,far.z)) return null;
             return new Aim(far,-1,eye,true);
         }
-        return new Aim(point, vehicle != null && craft.canLock(vehicle) ? vehicle.getId() : -1);
+        if (vehicle != null && craft.canLock(vehicle)) {
+            return craft.canMark(Hornet.targetCenter(vehicle)) ? new Aim(point,vehicle.getId()) : null;
+        }
+        return !craft.hasObservationCamera() || craft.canMark(point) ? new Aim(point,-1) : null;
     }
 
     static Point project(Vec3 point) {

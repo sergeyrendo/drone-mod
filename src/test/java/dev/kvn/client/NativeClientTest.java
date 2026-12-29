@@ -613,6 +613,7 @@ public final class NativeClientTest {
             var before = new Quaternionf(view);
             var point = lens.add(frame<=90?-10:10,0,0);
             mag = camera.mount(view.identity(),lens,point,WingControls.Mode.LOCKED,false,10,frame/60.);
+            assert view.transformPositiveZ(new Vector3f()).z >= -.00001f : "crossed the rear arc";
             assert Math.abs(before.dot(view)) >= Math.cos(Math.toRadians(2.02)/2);
             if (frame==1) assert mag>1 && mag<3;
             if (frame==90) assert view.transformPositiveZ(new Vector3f()).distance(-1,0,0)<.0001f;
@@ -640,6 +641,15 @@ public final class NativeClientTest {
             pan.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,i/60.);
         assert view.transformPositiveZ(new Vector3f()).distance(1,0,0)<.0001f;
         for (int sign : new int[]{-1,1}) {
+            var tracked = new WingCamera();
+            tracked.mount(view.identity(),lens,null,WingControls.Mode.ACQUIRE,false,1,0);
+            for (int frame=1;frame<=180;frame++) {
+                var behind = lens.add(frame<=90 ? sign : -sign,0,-100);
+                tracked.mount(view.identity(),lens,behind,WingControls.Mode.LOCKED,false,1,frame/60.);
+                var facing = view.transformPositiveZ(new Vector3f());
+                assert facing.z >= -.00001f && sign*facing.x > 0 : "rear wrap at frame "+frame;
+            }
+            assert tracked.atStop();
             var controls = new WingControls();
             controls.toggleLook();
             controls.move(sign*400,0,1);

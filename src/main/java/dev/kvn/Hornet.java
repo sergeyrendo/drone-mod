@@ -223,6 +223,19 @@ public final class Hornet extends Drone {
         return sky.armor().boxes().getFirst().center;
     }
 
+    // The laptop's horizontal stops are relative to the airframe. Looking up
+    // or down must not turn a rearward click into a valid one.
+    public boolean inObservationArc(Vec3 direction) {
+        Vector3f forward = orientation(1).transformPositiveZ(new Vector3f());
+        double heading = Math.atan2(forward.x,forward.z);
+        double along = direction.x * Math.sin(heading) + direction.z * Math.cos(heading);
+        return along >= -1e-6 * direction.horizontalDistance();
+    }
+
+    public boolean canMark(Vec3 point) {
+        return inObservationArc(point.subtract(position()));
+    }
+
     public boolean canLock(SkyRanger sky) {
         if (!hasObservationCamera() || flightTicks() < 0 || damaged() || sky == null
                 || sky.level() != level() || !sky.isAlive() || sky.isInvisible()) return false;
@@ -233,7 +246,7 @@ public final class Hornet extends Drone {
     }
 
     void lock(ServerPlayer player, SkyRanger sky) {
-        if (!controlledBy(player) || !available(player) || !canLock(sky)) return;
+        if (!controlledBy(player) || !available(player) || !canLock(sky) || !canMark(targetCenter(sky))) return;
         entityData.set(LOCK, Optional.empty());
         entityData.set(TARGET, sky.getId());
     }
@@ -275,7 +288,7 @@ public final class Hornet extends Drone {
         Vec3 delta = point.subtract(position().add(0, variant.pivot(), 0));
         if (!Double.isFinite(delta.lengthSqr()) || delta.lengthSqr() < 1e-6
                 || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)
-                || !hasObservationCamera() && delta.dot(getLookAngle()) <= 0) return;
+                || (hasObservationCamera() ? !inObservationArc(delta) : delta.dot(getLookAngle()) <= 0)) return;
         setWaypoint(point);
     }
 

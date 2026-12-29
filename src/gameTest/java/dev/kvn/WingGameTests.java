@@ -140,11 +140,17 @@ public class WingGameTests {
             }
             test.assertTrue(wing.waypoint() == null, variant + " kept old course in observation");
             wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false));
-            Vec3 side = wing.position().add(100, -3, -1);
+            Vec3 side = wing.position().add(100, -3, 0);
             wing.designate(player, side);
             wing.steer(player, 1, 0, 0, 0);
             test.assertTrue(wing.waypoint() != null && side.distanceToSqr(wing.waypoint()) < 1e-6,
                     variant + " lost marked point when accelerating");
+            for (int sign : new int[]{-1,1}) {
+                wing.designate(player,wing.position().add(sign*100, -3, -1));
+                wing.designate(player,wing.position().add(sign*500, 20, -800));
+                test.assertTrue(side.distanceToSqr(wing.waypoint()) < 1e-6,
+                        variant + " replaced the side marker with a rear click");
+            }
             wing.steer(player, 0, 0, .3f, 0);
             test.assertTrue(wing.waypoint() == null, variant + " ignored pilot override");
             wing.discard();
@@ -195,6 +201,12 @@ public class WingGameTests {
                 test.assertTrue(craft.lockedTarget() == null && craft.waypoint() != null
                                 && point.distanceToSqr(craft.waypoint()) < 1e-6,
                         variant + " ignored manual waypoint");
+                Vec3 original = sky.position();
+                sky.setPos(craft.position().add(0, -2, -10));
+                craft.lock(player, sky);
+                test.assertTrue(craft.lockedTarget() == null && point.distanceToSqr(craft.waypoint()) < 1e-6,
+                        variant + " locked a vehicle behind the camera stop");
+                sky.setPos(original);
                 craft.lock(player, sky);
                 test.assertTrue(craft.lockedTarget() == sky, variant + " failed to reacquire");
                 sky.discard();

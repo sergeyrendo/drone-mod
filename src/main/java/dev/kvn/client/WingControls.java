@@ -37,10 +37,8 @@ final class WingControls {
     }
 
     void select(HornetHud.Aim aim) {
-        if (aim == null) {
-            lost();
-            return;
-        }
+        // Clicking outside the gimbal's sector must not drop an existing lock.
+        if (aim == null) return;
         observe(true);
         mark = aim;
         mode = Mode.LOCKED;
@@ -62,6 +60,8 @@ final class WingControls {
             lost();
             return;
         }
+        Vec3 focus = mark.focus(craft,1);
+        if (focus == null || !craft.canMark(focus)) return;
         mode = Mode.ATTACK;
         cancel = false;
         pending = 20;

@@ -4,7 +4,9 @@ import dev.kvn.FlightControl;
 import dev.kvn.Hornet;
 import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.InputEvent;
 
 /** Drive the virtual mouse through the displayed lens, without sending a lock packet directly. */
 public final class LaptopCheck {
@@ -60,6 +62,19 @@ public final class LaptopCheck {
         Vec3 along = mark.point().subtract(mark.origin());
         marked = mark.origin().add(along.scale((448-mark.origin().z)/along.z));
         System.out.println("FAR_MARK expected "+marked);
+    }
+
+    public static void edgeClick(Minecraft mc, Hornet wing, boolean forward) {
+        var controls = DroneInput.wingControls(wing);
+        var before = controls.marked();
+        var ray = HornetHud.cursorRay();
+        if (before == null || controls.mode()!=WingControls.Mode.LOCKED || wing.inObservationArc(ray)!=forward)
+            throw new AssertionError("Unexpected camera at side click "+controls.mode()+" "+ray);
+        DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+                0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
+        if (controls.mode()!=WingControls.Mode.LOCKED || (controls.marked()!=before)!=forward)
+            throw new AssertionError("Incorrect lock after side click "+ray);
+        System.out.println("LAPTOP edge click forward="+forward+" ray="+ray);
     }
 
     public static void inspect(Minecraft mc, int targetId) {

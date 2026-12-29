@@ -41,6 +41,7 @@ public final class FlightClientBenchmark {
     private static Drone fpv;
     private static volatile int targetId = -1;
     private static volatile int wingInput;
+    private static int sideCheckStart;
     private static volatile boolean cableViewReady;
     private static volatile boolean stopping;
     private static int drainTicks;
@@ -257,7 +258,7 @@ public final class FlightClientBenchmark {
                     mc.player.setXRot(mc.player.getXRot() + 5);
                 }
             }
-            case 99,129,174 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+            case 99,129,174,224 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
                     0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
             case 100, 137 -> mc.player.setYRot(mc.player.getYRot() + 14);
             case 102 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 18, false, false, false, 0, 0));
@@ -270,9 +271,13 @@ public final class FlightClientBenchmark {
             case 123,125,127 -> dev.kvn.client.LaptopCheck.hover(mc,targetId,step==123);
             case 139 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(thermal));
             case 115,134 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
-            case 140 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+            case 140,200 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
             case 148 -> dev.kvn.client.LaptopCheck.ground(mc,0);
             case 183 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
+            case 204 -> mc.player.setYRot(mc.player.getYRot()-148);
+            case 227 -> mc.player.setYRot(mc.player.getYRot()-54);
+            case 230,234,238,244 -> dev.kvn.client.LaptopCheck.edgeClick(mc,aircraft,step==244);
+            case 240 -> mc.player.setYRot(mc.player.getYRot()+108);
         }
     }
 
@@ -384,6 +389,19 @@ public final class FlightClientBenchmark {
     // Visit a wall first so Voxy can cache it, then fly from outside its chunk area.
     private static void farCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
+        if (sideCheckStart != 0) {
+            int age = ++ticks - sideCheckStart;
+            switch (age) {
+                case 4,24,27,30,34,38,40,44 -> wingInput=200+age;
+                case 36 -> capture="side-lock.png";
+                case 48 -> {
+                    if (fpv.isRemoved() || ((Hornet)fpv).waypoint()!=null)
+                        throw new AssertionError("Mouse clicks changed course before Z");
+                    stopping=true;
+                }
+            }
+            return;
+        }
         switch (++ticks) {
             case 1 -> {
                 level.setDayTime(1000);
@@ -431,7 +449,15 @@ public final class FlightClientBenchmark {
                 System.out.println("FAR_MARK resolved on loaded terrain "+point);
                 if(point.distanceToSqr(dev.kvn.client.LaptopCheck.marked)>.01)
                     throw new AssertionError("Distant marker moved off the clicked ray");
-                stopping=true;
+                // The straight flight must not end at the calibration wall
+                // while the operator is looking out of the side of the frame.
+                var gate = BlockPos.containing(point);
+                for (int i=-8;i<=8;i++) for (int j=-6;j<=6;j++)
+                    level.setBlock(gate.offset(i,j,0),Blocks.AIR.defaultBlockState(),2);
+                // Repeat the clicks at the left edge of TARGET LOCKED, then
+                // click back towards the nose to check input still works.
+                sideCheckStart=ticks;
+                wingInput=200;
             } else if (ticks>480 || fpv.isRemoved()) throw new AssertionError("Distant marker never resolved: "+point);
         }
     }
