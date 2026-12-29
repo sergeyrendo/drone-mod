@@ -651,8 +651,11 @@ public final class PantsirClientCheck {
             }
             int area=shot.getWidth()*shot.getHeight();
             System.out.println("ROOF_CHECK "+frame+" hot="+hot+" sky="+sky);
-            if (collapsed ? hot>area/500 : hot<area/50 || sky>area/2000)
+            if (collapsed ? hot>area/500 : hot<area/50 || sky>area/2000) {
+                try { shot.writeToFile(mc.gameDirectory.toPath().resolve("screenshots/failed-"+frame)); }
+                catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
                 throw new AssertionError("Unexpected flame at "+frame+" hot="+hot+" sky="+sky);
+            }
         }
     }
 

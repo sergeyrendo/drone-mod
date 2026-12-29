@@ -71,6 +71,7 @@ neoForge {
                 if (soundBench && project.hasProperty('departureCheck')) systemProperty 'kvn.sound.departure', 'true'
                 if (!pantsirBench && !soundBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
+                    systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
                 }
                 programArguments.addAll '--quickPlaySingleplayer', 'FlightBench', '--width', '960', '--height', '540'

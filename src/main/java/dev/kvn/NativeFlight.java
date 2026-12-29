@@ -95,7 +95,7 @@ final class NativeFlight implements AutoCloseable {
     private void course(Drone d, Vec3 position) {
         in[25] = 0;
         if (!(d instanceof Hornet wing)) return;
-        Vec3 point = wing.waypoint();
+        Vec3 point = wing.flightPoint();
         if (point == null) return;
         in[25] = wing.lockedTarget() == null ? 1 : 2;
         in[26] = point.x - position.x;

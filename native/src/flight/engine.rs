@@ -121,10 +121,11 @@ impl Aircraft {
             .wing
             .and_then(|w| w.speed_range)
             .map(|[min, max]| min + (max - min) * selection);
-        let camera_wing = fixed && model != HORNET;
-        let observing = camera_wing && v[2] == 1. && c.armed;
-        let point_attack = camera_wing && v[25] == 1.;
-        let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
+        let observing = fixed && v[2] == 1. && c.armed;
+        // Hornet flies a fixed waypoint on its own control surfaces, including
+        // the original dive and pull-out. Search and vehicle tracking are shared.
+        let point_attack = fixed && model != HORNET && v[25] == 1.;
+        let tracking = fixed && (observing || point_attack || v[25] == 2.) && !rail && !net;
         let destination = if observing {
             // Hold the aircraft's heading on the horizon. Camera angles stay client-side.
             let forward = b.q * DVec3::Z;
@@ -213,7 +214,16 @@ impl Aircraft {
             }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
             if tracking && !release && c.armed {
-                wing::follow(b, destination - old_pos, dt);
+                // The arcade lock can be selected off-centre at the end of
+                // a fly-by. Give its virtual stick a quicker response only
+                // while following an entity. Launch and free flight are unchanged.
+                let offset = destination - old_pos;
+                let response = if !observing && v[25] == 2. {
+                    1. + 2.5 * ((60. - offset.length()) / 20.).clamp(0., 1.)
+                } else {
+                    1.
+                };
+                wing::follow(b, offset, dt * response);
             }
             spin += b.omega * dt;
             impact.merge(world.solve(

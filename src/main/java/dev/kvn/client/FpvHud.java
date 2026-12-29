@@ -88,8 +88,9 @@ public final class FpvHud {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
             if (stack.getItem() instanceof Launcher.Item) {
                 event.getToolTip().add(Component.translatable("hint.kvn.launcher.aircraft").withStyle(ChatFormatting.AQUA));
-            } else if (!stack.is(KvnMod.HORNET.get())) {
-                event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
+            } else {
+                if (!stack.is(KvnMod.HORNET.get()))
+                    event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.camera", DroneInput.OBSERVE.getTranslatedKeyMessage(),
                         DroneInput.THERMAL.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.attack", DroneInput.ATTACK.getTranslatedKeyMessage())

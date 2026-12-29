@@ -601,20 +601,25 @@ public final class NativeClientTest {
         wing.move(9, -6, 1);
         assert wing.bank() == .5f && wing.elevator() == -.25f;
         var view = new Quaternionf().rotationZ(.45f);
-        wing.orient(view);
+        var lens = new net.minecraft.world.phys.Vec3(1024, 20, 256);
+        wing.orient(view,lens,null);
         assert view.equals(new Quaternionf().rotationZ(.45f), 1e-6f);
         wing.observe(true);
         wing.move(120, 0, 1);
-        wing.orient(view);
+        wing.orient(view,lens,lens.add(-10,0,0));
         assert wing.bank() == 0 && wing.elevator() == 0;
         assert view.transformPositiveZ(new Vector3f()).distance(-1, 0, 0) < .0001f;
         wing.move(-200, 0, 1);
-        wing.orient(view.identity());
+        wing.orient(view.identity(),lens,lens.add(10,0,0));
         assert view.transformPositiveZ(new Vector3f()).distance(1, 0, 0) < .0001f;
         wing.observe(true);
         wing.move(0, 100, 10);
-        wing.orient(view.identity());
-        assert Math.abs(view.transformPositiveZ(new Vector3f()).y + Math.sin(Math.toRadians(10))) < .0001;
+        var mark = lens.add(5,-10,20);
+        for (int tick=0;tick<10;tick++) {
+            var eye=lens.add(0,0,tick);
+            wing.orient(view.identity(),eye,mark);
+            assert view.transformPositiveZ(new Vector3f()).distance(mark.subtract(eye).normalize().toVector3f()) < .0001;
+        }
         float[] normal = new float[4], zoom = new float[4];
         NativeClient.lens(0, 0, 0, 1, 1, normal);
         NativeClient.lens(0, 0, 0, 1, 10, zoom);

@@ -181,7 +181,7 @@ public final class Display {
             if (drone instanceof Hornet hornet) {
                 setPosition(hornet.lens(partial));
                 var controls = DroneInput.wingControls(hornet);
-                if (controls != null) controls.orient(attitude);
+                if (controls != null) controls.orient(attitude, hornet, getPosition(), partial);
             } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));

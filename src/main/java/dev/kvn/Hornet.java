@@ -54,7 +54,6 @@ public final class Hornet extends Drone {
     }
 
     public WingVariant variant() { return variant; }
-    public boolean hasObservationCamera() { return variant != WingVariant.HORNET; }
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
@@ -195,7 +194,7 @@ public final class Hornet extends Drone {
 
     @Override void controls(FlightControl.Keys packet) {
         super.controls(packet);
-        if (hasObservationCamera() && packet.mode() == OBSERVE_MODE) clearCourse();
+        if (packet.mode() == OBSERVE_MODE) clearCourse();
     }
 
     @Override void steer(ServerPlayer player, int power, int yaw, float pitch, float roll) {
@@ -205,7 +204,7 @@ public final class Hornet extends Drone {
         yawInput = Integer.signum(yaw);
         pitchInput = Mth.clamp(pitch, -1, 1);
         rollInput = Mth.clamp(roll, -1, 1);
-        if (hasObservationCamera() && hasCourse()
+        if (hasCourse()
                 && (yawInput != 0 || Math.abs(pitchInput) > .05f || Math.abs(rollInput) > .05f)) clearCourse();
     }
 
@@ -219,7 +218,7 @@ public final class Hornet extends Drone {
     }
 
     public boolean canLock(SkyRanger sky) {
-        if (variant == WingVariant.HORNET || flightTicks() < 0 || damaged() || sky == null
+        if (flightTicks() < 0 || damaged() || sky == null
                 || sky.level() != level() || !sky.isAlive() || sky.isInvisible()) return false;
         Vec3 eye = lens(1), point = targetCenter(sky);
         Vec3 delta = point.subtract(eye);
@@ -254,13 +253,22 @@ public final class Hornet extends Drone {
                 new Vec3(entityData.get(OFFSET)))).orElse(null);
     }
 
+    // Keep the HUD on the actual vehicle. The game steers towards its next
+    // positions, with a short cap so a turn never sends the marker far away.
+    Vec3 flightPoint() {
+        var vehicle = lockedTarget();
+        if (vehicle == null) return waypoint();
+        Vec3 center = targetCenter(vehicle);
+        double ticks = Math.min(24, distanceTo(vehicle) / Math.max(1, getDeltaMovement().length()));
+        return center.add(vehicle.getDeltaMovement().multiply(ticks, 0, ticks));
+    }
+
     // Only steer toward a point. Never query blocks or load chunks at a packet coordinate.
     void designate(ServerPlayer player, Vec3 point) {
         if (!controlledBy(player) || !available(player) || damaged()) return;
         Vec3 delta = point.subtract(position().add(0, variant.pivot(), 0));
         if (!Double.isFinite(delta.lengthSqr()) || delta.lengthSqr() < 1e-6
-                || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)
-                || !hasObservationCamera() && delta.dot(getLookAngle()) <= 0) return;
+                || delta.lengthSqr() > (RANGE + 16.0) * (RANGE + 16.0)) return;
         setWaypoint(point);
     }
 

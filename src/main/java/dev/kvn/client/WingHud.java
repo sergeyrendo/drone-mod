@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import dev.kvn.Hornet;
 import dev.kvn.KvnMod;
 import dev.kvn.SkyRanger;
+import dev.kvn.WingVariant;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -20,7 +21,7 @@ import java.util.List;
 import static dev.kvn.client.HornetHud.H;
 import static dev.kvn.client.HornetHud.W;
 
-/** Shared Lancet and Bulava laptop overlay. The original PNGs have off-centre crosshairs. */
+/** Common laptop selection overlay. Keep Hornet's instrument panel visible. */
 final class WingHud {
     private static final ResourceLocation RETICLE = texture("wing_reticle");
     private static final ResourceLocation LOCK = texture("wing_lock");
@@ -65,13 +66,14 @@ final class WingHud {
         RenderSystem.defaultBlendFunc();
         var controls = DroneInput.wingControls(craft);
         boolean observing = controls != null && controls.observing();
+        boolean hornet = craft.variant() == WingVariant.HORNET;
         var marked = DroneInput.markedPoint(craft);
         var target = observing ? null : craft.lockedTarget();
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
         int hovered = -1;
         if (target != null) {
             // Separate the banner so it stays legible on a small laptop display.
-            gui.blit(LOCK,0,41,W,H-41,0f,90f,1918,990,1920,1080);
+            if (!hornet) gui.blit(LOCK,0,41,W,H-41,0f,90f,1918,990,1920,1080);
             gui.blit(LOCK,W/2-92,16,184,36,831f,31f,256,50,1920,1080);
             Point p = marker(target, partial);
             if (onScreen(p)) {
@@ -80,11 +82,12 @@ final class WingHud {
                     hovered = target.getId();
             }
         } else {
-            gui.blit(RETICLE,0,0,W,H,0f,0f,1228,650,1242,672);
-            drawFrame(gui, W/2, H/2);
+            if (!hornet) gui.blit(RETICLE,0,0,W,H,0f,0f,1228,650,1242,672);
+            if (!hornet || observing) drawFrame(gui, W/2, H/2);
             Vec3 point = observing ? null : craft.waypoint();
             Point course = point == null ? null : HornetHud.project(point);
             if (onScreen(course)) {
+                if (hornet) HornetHud.lock(gui,course.x,course.y);
                 gui.renderOutline(course.x-5,course.y-5,11,11,0xdf161616);
                 gui.renderOutline(course.x-4,course.y-4,9,9,0xffffffff);
             }
@@ -104,16 +107,19 @@ final class WingHud {
             }
         }
         if (marked != null) {
-            Point p = HornetHud.project(marked.point());
-            if (marked.target() != -1 && craft.level().getEntity(marked.target()) instanceof SkyRanger sky && sky.isAlive())
-                p = marker(sky, partial);
+            Vec3 focus = marked.focus(craft, partial);
+            Point p = focus == null ? null : HornetHud.project(focus);
             if (onScreen(p)) {
                 gui.renderOutline(p.x-12,p.y-12,25,25,0xff21190a);
                 gui.renderOutline(p.x-11,p.y-11,23,23,0xffffd760);
                 gui.renderOutline(p.x-10,p.y-10,21,21,0xffffd760);
             }
         }
-        status(gui, observing, marked != null, !observing && target == null && craft.waypoint() != null);
+        gui.pose().pushPose();
+        if (hornet) gui.pose().translate(0,50,0);
+        status(gui, observing, marked != null, !observing && craft.waypoint() != null);
+        gui.pose().popPose();
+        if (hornet) return hovered;
         gui.pose().pushPose();
         gui.pose().translate(W-184,H-37,0);
         AUTO_LOCK.draw(gui,false,WingHud::autoLock);

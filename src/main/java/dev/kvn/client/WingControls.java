@@ -1,30 +1,27 @@
 package dev.kvn.client;
 
+import dev.kvn.Hornet;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-/** Per-link mouse state for the Lancet and Bulava laptop. */
+/** Per-link flight sticks and independent search camera on the laptop. */
 final class WingControls {
     private boolean observing;
-    private float yaw, pitch;
     private float elevator, bank;
 
     boolean observing() { return observing; }
 
     void observe(boolean enabled) {
         observing = enabled;
-        yaw = pitch = elevator = bank = 0;
+        elevator = bank = 0;
     }
 
     void move(float dx, float dy, float zoom) {
-        if (observing) {
-            yaw = Math.clamp(yaw + dx / zoom, -90f, 90f);
-            pitch = Math.clamp(pitch + dy / zoom, -90f, 90f);
-        } else {
-            // Accumulate all render-frame deltas before sampling the virtual stick at 20 Hz.
-            bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
-            elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
-        }
+        if (observing) return;
+        // Accumulate render-frame deltas before sampling the virtual stick at 20 Hz.
+        bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
+        elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
     }
 
     void tick() {
@@ -39,11 +36,25 @@ final class WingControls {
     float bank() { return bank; }
     float elevator() { return elevator; }
 
-    void orient(Quaternionf attitude) {
-        if (!observing) return;
-        // Stabilize the horizon during the transition out of a bank. Only rotate the lens.
-        Vector3f forward = attitude.transformPositiveZ(new Vector3f());
-        attitude.rotationY((float) (Math.atan2(forward.x, forward.z) - Math.toRadians(yaw)))
-                .rotateX((float) Math.toRadians(pitch));
+    void orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial) {
+        var mark = DroneInput.markedPoint(craft);
+        Vec3 point = observing ? (mark == null ? null : mark.focus(craft, partial)) : craft.waypoint();
+        var vehicle = observing ? null : craft.lockedTarget();
+        if (vehicle != null) {
+            point = point.add(vehicle.getPosition(partial).subtract(vehicle.position()));
+        }
+        orient(attitude, eye, point);
+    }
+
+    void orient(Quaternionf attitude, Vec3 eye, Vec3 point) {
+        if (point != null) {
+            // Recompute from the moving lens, never from the pilot's yaw or the cursor.
+            Vec3 delta = point.subtract(eye);
+            attitude.rotationY((float) Math.atan2(delta.x, delta.z))
+                    .rotateX((float) -Math.atan2(delta.y, delta.horizontalDistance()));
+        } else if (observing) {
+            Vector3f forward = attitude.transformPositiveZ(new Vector3f());
+            attitude.rotationY((float) Math.atan2(forward.x, forward.z));
+        }
     }
 }

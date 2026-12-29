@@ -4,6 +4,7 @@ uniform sampler2D Sampler1; // opaque scene depth
 uniform sampler2D Sampler2; // paired periodic noise
 uniform mat4 InverseView;
 uniform vec4 Origin, Grid, Flow;
+uniform vec3 ClipMin, ClipMax;
 in vec2 uv;
 out vec4 fragColor;
 
@@ -34,20 +35,21 @@ void main() {
     vec3 ray = normalize(point.xyz);
     float depth = length(point.xyz)/max(abs(point.w),0.000001);
     vec3 inv = 1.0/(ray+vec3(0.0000001));
-    vec3 a = Origin.xyz*inv;
-    vec3 b = (Origin.xyz+(Grid.xyz-1.0)/Origin.w)*inv;
+    vec3 a = ClipMin*inv;
+    vec3 b = ClipMax*inv;
     vec3 nearFace = min(a,b), farFace = max(a,b);
     float lo = max(0.02,max(nearFace.x,max(nearFace.y,nearFace.z)));
     float hi = min(depth,min(farFace.x,min(farFace.y,farFace.z)));
     if (hi<=lo) discard;
-    float stepSize = max((hi-lo)/64.0,0.078);
+    // Two samples per fuel cell, bounded for long rays through a large fire.
+    float stepSize = max((hi-lo)/48.0,0.5/Origin.w);
     // Integrate the final partial step up to the terrain. Jitter inside
     // the interval so grazing views have no contour bands at the contact.
     float jitter = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.005837))));
     float t = lo;
     vec3 radiance = vec3(0.0);
     float through = 1.0;
-    for (int i=0;i<64;++i,t+=stepSize) {
+    for (int i=0;i<48;++i,t+=stepSize) {
         if (t>=hi || through<0.01) break;
         float segment = min(stepSize,hi-t);
         vec3 p = ray*(t+segment*(0.34+0.32*jitter));

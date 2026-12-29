@@ -35,7 +35,7 @@ public final class FireVolume {
     private static DynamicTexture fuel,noise;
     private boolean visible,uploaded;
     private final List<FireFront> sources=new ArrayList<>();
-    private AABB bounds;
+    private AABB bounds, occupied;
     private int width,height,depth,columns,row,rows;
 
     static int transferredRows() {
@@ -133,6 +133,7 @@ public final class FireVolume {
     // sustains almost the same heat halfway between them as at either centre.
     private void fill(NativeImage image) {
         image.fillRect(0,row,SIDE,rows,0);
+        int minX=width,minY=height,minZ=depth,maxX=-1,maxY=-1,maxZ=-1;
         for (var f:sources) {
             var source=start(f);
             var limits=GasSpace.limits(Minecraft.getInstance().level,source.add(f.direction.scale(.025)));
@@ -166,7 +167,9 @@ public final class FireVolume {
                 for (int z=back;z<front;z++) {
                   double pz=(double)z/GRID,dz=pz-base.z;
                   double side=Math.min(limits.maxY-source.y-dy,Math.min(pz-z0,z1-pz));
+                  if (side<=0) continue;
                   double slope=dy*up.y+dz*up.z;
+                  int first=width,last=-1;
                   for (int x=left;x<right;x++) {
                     double px=(double)x/GRID,dx=px-base.x;
                     double along=dx*up.x+slope;
@@ -192,10 +195,28 @@ public final class FireVolume {
                     int blue=Math.max((old>>16)&255,(int)(soot*115));
                     int alpha=Math.max(old>>>24,alphaByte);
                     image.setPixelRGBA(ox+x,oz+z,red|green<<8|blue<<16|alpha<<24);
+                    if (red+blue>=3) {
+                        first=Math.min(first,x);
+                        last=x;
+                    }
+                  }
+                  if (last>=0) {
+                      minX=Math.min(minX,first); maxX=Math.max(maxX,last);
+                      minY=Math.min(minY,y); maxY=Math.max(maxY,y);
+                      minZ=Math.min(minZ,z); maxZ=Math.max(maxZ,z);
                   }
                 }
             }
         }
+        // The shader samples unwarped fuel before any turbulence. Leave a full
+        // cell for trilinear support, but skip all empty padding beyond that.
+        occupied=maxX<0 ? null : new AABB(
+                bounds.minX+Math.max(0,minX-1)/(double)GRID,
+                bounds.minY+Math.max(0,minY-1)/(double)GRID,
+                bounds.minZ+Math.max(0,minZ-1)/(double)GRID,
+                bounds.minX+Math.min(width-1,maxX+1)/(double)GRID,
+                bounds.minY+Math.min(height-1,maxY+1)/(double)GRID,
+                bounds.minZ+Math.min(depth-1,maxZ+1)/(double)GRID);
     }
 
     // R/G and B/A hold two independent random fields and their next Z
@@ -242,7 +263,8 @@ public final class FireVolume {
         if (mc.level==null) return;
         boolean any=false,dirty=false;
         for (var field:fields) {
-            field.visible=frustum.isVisible(field.bounds);
+            AABB box=field.uploaded ? field.occupied : field.bounds;
+            field.visible=box!=null && frustum.isVisible(box);
             any|=field.visible;
             dirty|=field.visible && !field.uploaded;
         }
@@ -271,7 +293,7 @@ public final class FireVolume {
             // Regions are packed nearest first. Blend in reverse order.
             for (int i=fields.size()-1;i>=0;i--) {
                 var f=fields.get(i);
-                if (f.visible) f.render(eye,view);
+                if (f.visible && f.occupied!=null) f.render(eye,view);
             }
         } finally {
             target.bindWrite(true);
@@ -286,10 +308,11 @@ public final class FireVolume {
     }
 
     private void render(Vec3 eye,Matrix4f view) {
-        var box=bounds.move(-eye.x,-eye.y,-eye.z);
+        var box=occupied.move(-eye.x,-eye.y,-eye.z);
+        var p=new org.joml.Vector4f();
         float x0=1,y0=1,x1=-1,y1=-1;
         for (int i=0;i<8;i++) {
-            var p=new org.joml.Vector4f((float)((i&1)==0?box.minX:box.maxX),
+            p.set((float)((i&1)==0?box.minX:box.maxX),
                     (float)((i&2)==0?box.minY:box.maxY),(float)((i&4)==0?box.minZ:box.maxZ),1).mul(view);
             if (p.w<.01f) { x0=y0=-1; x1=y1=1; break; }
             x0=Math.min(x0,p.x/p.w); y0=Math.min(y0,p.y/p.w);
@@ -298,7 +321,10 @@ public final class FireVolume {
         x0=Math.max(-1,x0); x1=Math.min(1,x1);
         y0=Math.max(-1,y0); y1=Math.min(1,y1);
         if (x0>=x1 || y0>=y1) return;
-        shader.safeGetUniform("Origin").set((float)box.minX,(float)box.minY,(float)box.minZ,(float)GRID);
+        shader.safeGetUniform("Origin").set((float)(bounds.minX-eye.x),(float)(bounds.minY-eye.y),
+                (float)(bounds.minZ-eye.z),(float)GRID);
+        shader.safeGetUniform("ClipMin").set((float)box.minX,(float)box.minY,(float)box.minZ);
+        shader.safeGetUniform("ClipMax").set((float)box.maxX,(float)box.maxY,(float)box.maxZ);
         shader.safeGetUniform("Grid").set((float)width,(float)height,(float)depth,(float)row);
         var quad=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX);
         quad.addVertex(x0,y0,0).setUv(.5f+.5f*x0,.5f+.5f*y0);

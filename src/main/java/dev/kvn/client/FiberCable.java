@@ -5,6 +5,7 @@ import dev.kvn.Airframe;
 import dev.kvn.Drone;
 import dev.kvn.KvnMod;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -23,6 +24,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -35,8 +37,11 @@ public final class FiberCable {
     private static final int LIMIT = NativeClient.FIBER_NODES;
     private final double[] nodes = new double[LIMIT * 6], floors = new double[LIMIT];
     private final Vec3 outlet;
-    // Older sections stop simulating but stay visible, including near the pilot.
-    private final List<Vec3> laid = new ArrayList<>();
+    // The short tension solver follows the spool. Released fibre still has weight.
+    private final List<Released> laid = new ArrayList<>();
+    private final BitSet falling = new BitSet();
+    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+    private int supportPhase;
     private int count = 2;
     private Vec3 payout;
 
@@ -58,42 +63,91 @@ public final class FiberCable {
                 Mth.lerp(partial, nodes[i + 4], nodes[i + 1]), Mth.lerp(partial, nodes[i + 5], nodes[i + 2]));
     }
 
-    private void update(Drone drone, Vec3 tail) {
-        // A new observer or teleport must not create kilometres of particles in a single tick.
-        if (payout.distanceTo(tail) > STEP * LIMIT) {
-            laid.clear();
-            count = 2;
-            payout = tail.add(payout.subtract(tail).normalize().scale(STEP * (LIMIT - 2)));
-            pin(0, payout);
+    private static final class Released {
+        Vec3 p;
+        double previousY;
+
+        Released(Vec3 p, double previousY) {
+            this.p = p;
+            this.previousY = previousY;
         }
+
+        Vec3 at(float partial) {
+            return p.y == previousY ? p : new Vec3(p.x, Mth.lerp(partial, previousY, p.y), p.z);
+        }
+    }
+
+    private double surface(ClientLevel level, double x, double y, double z) {
+        // Wait for real collision data instead of dropping through a placeholder chunk.
+        if (!VoxyView.loaded(level, x, z)) return y;
+        pos.set(x, y, z);
+        double floor = level.getMinBuildHeight();
+        for (int dy = 0; dy <= 1; dy++, pos.move(Direction.DOWN)) {
+            var shape = level.getBlockState(pos).getCollisionShape(level, pos);
+            if (shape.isEmpty()) continue;
+            double height = shape.max(Direction.Axis.Y, z - pos.getZ(), x - pos.getX());
+            floor = Math.max(floor, pos.getY() + height + 0.012);
+        }
+        return floor;
+    }
+
+    // Continue the Verlet step from native/src/fiber.rs without pulling on settled runs.
+    private static double fall(double y, double previousY, double floor) {
+        if (floor >= y) return floor;
+        double velocity = Mth.clamp((y - previousY) * .955, -.45, .45);
+        return Math.max(floor, y + velocity - .024);
+    }
+
+    private void settle(ClientLevel level) {
+        // Recheck resting runs once a second for removed supports or reloaded chunks.
+        // Index zero is always the modem, even after it leaves the active buffer.
+        for (int start = supportPhase * 32; start < laid.size(); start += 20 * 32) {
+            falling.set(Math.max(1, start), Math.min(start + 32, laid.size()));
+        }
+        supportPhase = (supportPhase + 1) % 20;
+        for (int i = falling.nextSetBit(1); i >= 0; i = falling.nextSetBit(i + 1)) {
+            Released node = laid.get(i);
+            Vec3 p = node.p;
+            double floor = surface(level, p.x, p.y, p.z);
+            double y = fall(p.y, node.previousY, floor);
+            node.previousY = p.y;
+            if (y != p.y) node.p = new Vec3(p.x, y, p.z);
+            else if (y == floor) falling.clear(i);
+        }
+    }
+
+    private void update(ClientLevel level, Vec3 tail) {
+        // Interpolate a long tracking gap sparsely, retaining the modem and a full
+        // resolution tip. Never replace the plug with an anchor in mid-air.
+        Vec3 direction = tail.subtract(payout).normalize();
+        double gap = payout.distanceTo(tail) - STEP * (LIMIT - 2);
+        double spacing = Math.max(STEP, gap / LIMIT);
         while (payout.distanceToSqr(tail) > STEP * STEP) {
             if (count == LIMIT) {
-                laid.add(point(0, 1));
+                if (!laid.isEmpty()) falling.set(laid.size());
+                laid.add(new Released(point(0, 1), nodes[4]));
                 count--;
                 System.arraycopy(nodes, 6, nodes, 0, 6 * count);
-                pin(0, point(0, 1));
             }
-            payout = payout.add(tail.subtract(payout).normalize().scale(STEP));
+            double length = gap > STEP ? spacing : STEP;
+            payout = payout.add(direction.scale(length));
+            gap -= length;
             pin(count - 1, payout);
             count++;
         }
         pin(count - 1, tail);
-        var level = drone.level();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        if (!laid.isEmpty()) {
+            settle(level);
+            // The native solver pins both ends. Its moving boundary must fall too.
+            double y = nodes[1];
+            nodes[1] = fall(y, nodes[4], surface(level, nodes[0], y, nodes[2]));
+            nodes[3] = nodes[0];
+            nodes[4] = y;
+            nodes[5] = nodes[2];
+        }
         for (int i = 1; i < count - 1; i++) {
             int j = i * 6;
-            double x = nodes[j], y = nodes[j + 1], z = nodes[j + 2];
-            pos.set(x, y, z);
-            floors[i] = y;
-            if (!level.hasChunkAt(pos)) continue;
-            floors[i] = level.getMinBuildHeight();
-            // Sample the surface under the particle, including partial blocks and stairs.
-            for (int dy = 0; dy <= 1; dy++, pos.move(Direction.DOWN)) {
-                var shape = level.getBlockState(pos).getCollisionShape(level, pos);
-                if (shape.isEmpty()) continue;
-                double height = shape.max(Direction.Axis.Y, z - pos.getZ(), x - pos.getX());
-                floors[i] = Math.max(floors[i], pos.getY() + height + 0.012);
-            }
+            floors[i] = surface(level, nodes[j], nodes[j + 1], nodes[j + 2]);
         }
         NativeClient.fiber(nodes, floors, count, STEP);
     }
@@ -116,7 +170,7 @@ public final class FiberCable {
                 CABLES.put(drone, fiber);
             }
             var pivot = drone.position().add(0, Drone.SCALE * 0.5, 0);
-            fiber.update(drone, local(pivot, drone.orientation(1), 0, 10.65f, -40.75f));
+            fiber.update(mc.level, local(pivot, drone.orientation(1), 0, 10.65f, -40.75f));
         }
     }
 
@@ -127,6 +181,12 @@ public final class FiberCable {
 
     static boolean hasCables() {
         return !CABLES.isEmpty();
+    }
+
+    static FiberCable attached(Drone drone) { return CABLES.get(drone); }
+    int size() { return laid.size() + count; }
+    Vec3 sample(int index, float partial) {
+        return index < laid.size() ? laid.get(index).at(partial) : point(index - laid.size(), partial);
     }
 
     @SubscribeEvent
@@ -154,7 +214,7 @@ public final class FiberCable {
             Drone drone = entry.getKey();
             if (drone.level() != mc.level || drone.isRemoved() || drone.cableAnchor().isEmpty()) continue;
             var fiber = entry.getValue();
-            fiber.drawLaid(mc, buffers, view);
+            fiber.drawLaid(mc, buffers, view, t);
             var pivot = drone.getPosition(t).add(0, Drone.SCALE * 0.5, 0);
             if (pivot.distanceToSqr(view.eye) > 256 * 256) continue;
             Quaternionf rotation = drone.orientation(t);
@@ -196,15 +256,15 @@ public final class FiberCable {
         }
     }
 
-    private void drawLaid(Minecraft mc, MultiBufferSource.BufferSource buffers, CableView view) {
+    private void drawLaid(Minecraft mc, MultiBufferSource.BufferSource buffers, CableView view, float partial) {
         // Cull runs of about 32 m together. End a triangle strip before skipping terrain.
         for (int first = 0; first < laid.size(); first += 64) {
-            Vec3 from = laid.get(first);
+            Vec3 from = sample(first, partial);
             if (from.distanceToSqr(view.eye) > 192 * 192) continue;
             var vertices = buffers.getBuffer(RenderType.leash());
             int light = view.light(mc, BlockPos.containing(from));
             for (int i = first + 1; i <= Math.min(first + 64, laid.size()); i++) {
-                Vec3 to = i < laid.size() ? laid.get(i) : point(0, 1);
+                Vec3 to = sample(i, partial);
                 view.segment(vertices, light, from, to);
                 from = to;
             }

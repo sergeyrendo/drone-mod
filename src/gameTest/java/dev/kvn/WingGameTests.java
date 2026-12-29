@@ -131,48 +131,48 @@ public class WingGameTests {
             test.assertTrue(wing.waypoint() != null, variant + " missed normal waypoint");
             wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false,
                     Hornet.OBSERVE_MODE, -2, 0, 0, 0, 0, 0, 1, 1, 1));
-            if (variant == WingVariant.HORNET) {
-                test.assertTrue(wing.waypoint() != null, "Hornet switched to observation");
-            } else {
-                test.assertTrue(wing.waypoint() == null, variant + " kept old course in observation");
-                wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false));
-                Vec3 side = wing.position().add(100, -3, -1);
-                wing.designate(player, side);
-                wing.steer(player, 1, 0, 0, 0);
-                test.assertTrue(wing.waypoint() != null && side.distanceToSqr(wing.waypoint()) < 1e-6,
-                        variant + " lost marked point when accelerating");
-                wing.steer(player, 0, 0, .3f, 0);
-                test.assertTrue(wing.waypoint() == null, variant + " ignored pilot override");
-            }
+            test.assertTrue(wing.waypoint() == null, variant + " kept old course in observation");
+            wing.controls(new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false));
+            Vec3 side = wing.position().add(100, -3, -1);
+            wing.designate(player, side);
+            wing.steer(player, 1, 0, 0, 0);
+            test.assertTrue(wing.waypoint() != null && side.distanceToSqr(wing.waypoint()) < 1e-6,
+                    variant + " lost marked point when accelerating");
+            wing.steer(player, 0, 0, .3f, 0);
+            test.assertTrue(wing.waypoint() == null, variant + " ignored pilot override");
             wing.discard();
         }
         test.succeed();
     }
 
     @GameTest(template = "flight")
-    public static void skyRangerLockFollowsVisibleVehicle(GameTestHelper test) {
+    public static void lockFollowsBothVehicles(GameTestHelper test) {
         var level = test.getLevel();
         var player = pilot(test);
         for (var variant : WingVariant.values()) {
-            var sky = test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 6, 3, 10);
-            var craft = test.spawn(variant.aircraftType(), 6, 5, 2);
-            craft.setYRot(0);
-            craft.setXRot(0);
-            var saved = craft.saveWithoutId(new CompoundTag());
-            saved.putLong("Start", level.getGameTime() - 90);
-            craft.readAdditionalSaveData(saved);
-            craft.connect(player);
-            var wall = BlockPos.containing(craft.lens(1).lerp(Hornet.targetCenter(sky), .5));
-            level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
-            craft.lock(player, sky);
-            test.assertTrue(craft.lockedTarget() == null, variant + " locked through a wall");
-            level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
-            craft.lock(player, sky);
-            if (variant == WingVariant.HORNET) {
-                test.assertTrue(craft.lockedTarget() == null && craft.waypoint() == null, "Hornet acquired a vehicle");
-            } else {
+            for (boolean pantsir : new boolean[]{false, true}) {
+                SkyRanger sky = pantsir ? test.spawn(KvnMod.PANTSIR_ENTITY.get(), 6, 3, 10)
+                        : test.spawn(KvnMod.SKYRANGER_ENTITY.get(), 6, 3, 10);
+                var craft = test.spawn(variant.aircraftType(), 6, 5, 2);
+                craft.setYRot(0);
+                craft.setXRot(0);
+                var saved = craft.saveWithoutId(new CompoundTag());
+                saved.putLong("Start", level.getGameTime() - 90);
+                craft.readAdditionalSaveData(saved);
+                craft.connect(player);
+                var wall = BlockPos.containing(craft.lens(1).lerp(Hornet.targetCenter(sky), .5));
+                level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+                craft.lock(player, sky);
+                test.assertTrue(craft.lockedTarget() == null, variant + " locked through a wall");
+                level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+                craft.lock(player, sky);
                 test.assertTrue(craft.lockedTarget() == sky, variant + " failed to lock visible SkyRanger");
                 var before = craft.waypoint();
+                sky.setDeltaMovement(.3, 0, 0);
+                test.assertTrue(craft.flightPoint().x > before.x && craft.waypoint().equals(before),
+                        variant + " failed to lead the moving vehicle independently of the marker");
+                sky.setDeltaMovement(Vec3.ZERO);
+                test.assertTrue(craft.flightPoint().equals(before), variant + " overshot a stationary vehicle");
                 sky.setPos(sky.position().add(2, 0, 0));
                 Vec3 velocity = craft.flightVelocity(new Vec3(0, 0, 1.2), true);
                 test.assertTrue(velocity.z > 0 && craft.lockedTarget() == sky
@@ -189,9 +189,8 @@ public class WingGameTests {
                 craft.disconnect();
                 test.assertTrue(craft.lockedTarget() == null && craft.waypoint() == null && craft.power() == 0,
                         variant + " kept a stale waypoint");
+                craft.discard();
             }
-            if (!sky.isRemoved()) sky.discard();
-            craft.discard();
         }
         test.succeed();
     }

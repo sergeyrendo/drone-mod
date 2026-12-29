@@ -42,10 +42,20 @@ final class HornetHud {
     // Use the last displayed image, not the pilot's crosshair or next server tick.
     // The camera looks along -Z. The inverse projection below also accounts for bank.
     record Aim(Vec3 point, int target) {
+        boolean valid(Hornet craft) {
+            return target == -1 || craft.level().getEntity(target) instanceof SkyRanger sky && craft.canLock(sky);
+        }
+
+        Vec3 focus(Hornet craft, float partial) {
+            if (target == -1) return point;
+            if (!(craft.level().getEntity(target) instanceof SkyRanger sky) || !sky.isAlive()) return null;
+            return Hornet.targetCenter(sky).add(sky.getPosition(partial).subtract(sky.position()));
+        }
+
         void send(Hornet craft) {
-            if (target != -1 && craft.level().getEntity(target) instanceof SkyRanger sky && craft.canLock(sky))
+            if (target == -1) FlightControl.designate(craft, point);
+            else if (craft.level().getEntity(target) instanceof SkyRanger sky)
                 FlightControl.lock(craft, sky);
-            else FlightControl.designate(craft, point);
         }
     }
 
@@ -83,8 +93,8 @@ final class HornetHud {
     static void draw(GuiGraphics gui, Hornet craft, Camera camera) {
         eye = camera.getPosition();
         rotation.set(camera.rotation());
-        mouseX = craft.hasObservationCamera() ? 0 : DroneInput.cursorX();
-        mouseY = craft.hasObservationCamera() ? 0 : DroneInput.cursorY();
+        mouseX = DroneInput.cursorX();
+        mouseY = DroneInput.cursorY();
         long tick = craft.level().getGameTime();
         boolean changed = entity != craft.getId() || lastTick != tick || zoom != DroneInput.zoom() || thermal != DroneInput.thermal();
         lastTick = tick;
@@ -94,19 +104,14 @@ final class HornetHud {
 
         int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
         if (craft.variant() == WingVariant.HORNET) {
-            hovered = -1;
             gui.pose().pushPose();
             gui.pose().translate(-9, H-330, 0);
             gui.pose().scale(0.65f,0.65f,1);
             XaeroDisplay.draw(gui,craft);
             gui.pose().popPose();
             PANEL.draw(gui,changed,g -> instruments(g,craft));
-            Vec3 point = craft.waypoint();
-            Point p = point == null ? null : project(point);
-            if (p != null) lock(gui,Mth.clamp(p.x,30,W-30),Mth.clamp(p.y,30,H-30));
-        } else {
-            hovered = WingHud.draw(gui,craft,changed,x,y);
         }
+        hovered = WingHud.draw(gui,craft,changed,x,y);
         // The middle cross already marks the exact click point at rest.
         if (craft.variant() == WingVariant.HORNET || x != CX || y != CY) {
             gui.pose().pushPose();
@@ -127,7 +132,7 @@ final class HornetHud {
         g.draw(arrow);
     }
 
-    private static void lock(GuiGraphics gui, int x, int y) {
+    static void lock(GuiGraphics gui, int x, int y) {
         for (int i=0; i<2; i++) {
             int color = i==0 ? 0xb3083910 : 0xff44f34c, w = i==0 ? 3 : 1;
             for (int sx=-1; sx<=1; sx+=2) for (int sy=-1; sy<=1; sy+=2) {
