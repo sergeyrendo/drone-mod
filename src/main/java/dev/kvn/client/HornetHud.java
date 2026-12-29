@@ -24,8 +24,8 @@ final class HornetHud {
     static final int W = 960, H = 590;
     private static final int CX = W/2, CY = H/2;
     private static final InstrumentPanel PANEL = new InstrumentPanel("hornet", W, H);
-    private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 40, 50);
-    private static final InstrumentPanel HOVER = new InstrumentPanel("hornet/hover", 40, 50);
+    private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 24, 30, 4);
+    private static final InstrumentPanel HOVER = new InstrumentPanel("hornet/hover", 24, 30, 4);
     private static final Color GREEN = new Color(90,255,140), INK = new Color(13,20,24,211);
     private static final Color WHITE = new Color(245,248,251), GOLD = new Color(255,209,94);
     private static final Color SHADOW = new Color(6,22,14,195), RED = new Color(252,94,83);
@@ -177,23 +177,34 @@ final class HornetHud {
             gui.drawCenteredString(font, line, 0, 0, craft.awaitingStart() ? 0xffffd36a : 0xff75ffae);
             gui.pose().popPose();
         }
-        if (!craft.hasObservationCamera()) pointer(gui,x,y,false);
+        if (!craft.hasObservationCamera()) pointer(gui,false);
+        else WingHud.drawPointer(gui,hovered);
         RenderSystem.disableBlend();
     }
 
-    static void pointer(GuiGraphics gui,int x,int y,boolean hover) {
+    static void pointer(GuiGraphics gui,boolean hover) {
         gui.pose().pushPose();
-        gui.pose().translate(x-2,y-2,0);
-        gui.pose().scale(.5f,.5f,1);
+        gui.pose().translate(CX*(1+mouseX)-3,CY*(1+mouseY)-3,0);
         (hover ? HOVER : CURSOR).draw(gui,false,g -> {
-            // The arrow tip at (4,4) is exactly the selected image pixel.
-            var arrow=new Polygon(new int[]{4,4,13,20,27,20,34},
-                    new int[]{4,38,29,45,42,27,27},7);
-            g.setStroke(new BasicStroke(3.2f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
-            g.setColor(new Color(10,15,20));
+            var arrow=new java.awt.geom.Path2D.Float();
+            arrow.moveTo(3,3);
+            arrow.lineTo(3,22);
+            arrow.lineTo(8,17.6);
+            arrow.lineTo(11.8,26);
+            arrow.lineTo(15.8,24.2);
+            arrow.lineTo(12,16);
+            arrow.lineTo(19,16);
+            arrow.closePath();
+            g.translate(.6,1.35);
+            g.setStroke(new BasicStroke(3f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.setColor(new Color(0,0,0,72));
             g.draw(arrow);
+            g.translate(-.6,-1.35);
             g.setColor(hover ? GOLD : Color.WHITE);
             g.fill(arrow);
+            g.setColor(new Color(12,17,23));
+            g.setStroke(new BasicStroke(1.45f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.draw(arrow);
         });
         gui.pose().popPose();
     }

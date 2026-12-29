@@ -49,6 +49,7 @@ public final class FlightClientBenchmark {
     private static volatile int wingInput;
     private static int sideCheckStart;
     private static volatile boolean cableViewReady;
+    private static volatile boolean laptopReady;
     private static volatile boolean stopping;
     private static int drainTicks;
     private static Launcher rail;
@@ -92,6 +93,7 @@ public final class FlightClientBenchmark {
         // Let synthetic input run while FlightBench is in the background.
         // This only changes the test client's input flag, not desktop focus.
         if (WING) {
+            if (mc.screen==null && mc.getOverlay()==null) laptopReady=true;
             if (RAIL || STAIRS) mc.options.hideGui=true;
             if (STAIRS) mc.options.fov().set(ticks<99 ? 70 : 30);
             if (!mc.isWindowActive()) mc.setWindowActive(true);
@@ -310,10 +312,9 @@ public final class FlightClientBenchmark {
             case 82, 91 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(
                     0, step == 82 ? 18 : -18, false, false, false, 0, 0));
             case 95 -> {
-                // Allow room for the second Z and the vehicle check after the
-                // first click. At 30 blocks the wing can already be on the ground.
+                // Leave room to cancel the dive at the increased flight speed.
                 if (aircraft.hasObservationCamera())
-                    dev.kvn.client.LaptopCheck.ground(mc,(float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,65)));
+                    dev.kvn.client.LaptopCheck.ground(mc,(float)Math.toDegrees(Math.atan2(aircraft.lens(1).y-180,110)));
                 else {
                     mc.player.setYRot(mc.player.getYRot() - 4);
                     mc.player.setXRot(mc.player.getXRot() + 5);
@@ -346,6 +347,7 @@ public final class FlightClientBenchmark {
     // -PflightBench -PwingCheck: exercise real laptop input, both optical modes and the lock packet.
     private static void wingCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
+        if (ticks==9 && !laptopReady) return;
         if (STAIRS) {
             stairCheck(pilot);
             return;
@@ -365,14 +367,14 @@ public final class FlightClientBenchmark {
             z = 48;
             level.setDayTime(1000);
             for (int i = -29; i <= 12; i++)
-                for (int j = -2; j < 116; j++)
+                for (int j = -2; j < 148; j++)
                     level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
             level.setBlockAndUpdate(new BlockPos(x+4, 180, z+3), Blocks.STONE.defaultBlockState());
             if (RAIL) pilot.teleportTo(level,x+5.5,180,z+6.,90,1);
             else pilot.teleportTo(level, x+4.5, 181, z+3., 53, 10);
         }
         if (age == 10) {
-            var pad = new net.minecraft.world.phys.AABB(x-30,175,z-5,x+15,195,z+116);
+            var pad = new net.minecraft.world.phys.AABB(x-30,175,z-5,x+15,195,z+148);
             for (var old:level.getEntitiesOfClass(SkyRanger.class,pad)) old.discard();
             for (var old:level.getEntitiesOfClass(Hornet.class,pad)) old.discard();
             for (var old:level.getEntitiesOfClass(Launcher.class,pad)) old.discard();
@@ -384,9 +386,10 @@ public final class FlightClientBenchmark {
             rail.interact(pilot, InteractionHand.MAIN_HAND);
             vehicle = variant == WingVariant.BULAVA ? KvnMod.PANTSIR_ENTITY.get().create(level)
                     : KvnMod.SKYRANGER_ENTITY.get().create(level);
-            vehicle.setPos(x-11., 180, z+89.);
+            int vehicleZ = variant == WingVariant.HORNET || RAIL ? 89 : 121;
+            vehicle.setPos(x-11., 180, z+vehicleZ);
             for (int i = -18; i <= -4; i++)
-                for (int j = 82; j <= 96; j++)
+                for (int j = vehicleZ-7; j <= vehicleZ+7; j++)
                     level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
             if (!level.addFreshEntity(vehicle)) throw new AssertionError("Test vehicle missing");
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
@@ -684,7 +687,6 @@ public final class FlightClientBenchmark {
                     pilot.teleportTo(world,204.5,186,548.5,180,3);
                     break;
                 }
-                if (VOXY_FPV) world.setChunkForced(fpv.chunkPosition().x,fpv.chunkPosition().z,false);
                 pilot.teleportTo(world,269.5,151,200.5,215,18);
             }
             case 388 -> { if (VOXY_FPV) capture="fiber-voxy.png"; }
@@ -693,10 +695,30 @@ public final class FlightClientBenchmark {
             case 417 -> pilot.teleportTo(world,269.5,151,200.5,215,18);
             case 425 -> capture="fiber-ready.png";
             case 438 -> {
+                if (VOXY_FPV) world.setChunkForced(fpv.chunkPosition().x,fpv.chunkPosition().z,false);
                 System.out.println("FIBER blast id="+fpv.getId()+" removed="+fpv.isRemoved()+" current="+world.getEntity(fpv.getUUID()));
                 fpv.detonate(world,0,fpv.position(),null);
             }
-            case 570, 2110, 2260 -> capture="fiber-rest-"+ticks+".png";
+            case 600 -> {
+                world.setBlockAndUpdate(new BlockPos(271,145,201),Blocks.STONE.defaultBlockState());
+                pilot.teleportTo(world,271.5,146,201.5,180,-9);
+                for (int dz=-3;dz<=3;dz++) {
+                    world.setBlockAndUpdate(start.offset(132,-1,dz),Blocks.AIR.defaultBlockState());
+                    for (int dx=138;dx<148;dx++)
+                        world.setBlockAndUpdate(start.offset(dx,-1,dz),Blocks.AIR.defaultBlockState());
+                }
+            }
+            case 570, 680, 2110, 2260 -> capture="fiber-rest-"+ticks+".png";
+            case 685 -> {
+                world.setBlockAndUpdate(new BlockPos(271,146,192),Blocks.STONE.defaultBlockState());
+                pilot.teleportTo(world,271.5,147,192.45,180,0);
+            }
+            case 700 -> capture="fiber-rest-push.png";
+            case 704 -> pilot.teleportTo(world,271.5,146,201.5,180,-9);
+            case 730 -> capture="fiber-rest-return.png";
+            case 740 -> {
+                if (Boolean.getBoolean("kvn.flight.stopCheck")) stopping=true;
+            }
             case 2270 -> {
                 world.setBlockAndUpdate(start,Blocks.AIR.defaultBlockState());
                 stopping=true;

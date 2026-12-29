@@ -1019,6 +1019,41 @@ public class KvnGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void fiberCut(GameTestHelper test) {
+        var level=test.getLevel();
+        var player=new FakePlayer(level,new GameProfile(UUID.randomUUID(),"wire-cut"));
+        var hand=InteractionHand.MAIN_HAND;
+        player.setItemInHand(hand,new ItemStack(KvnMod.CUTTERS.get()));
+        var drone=test.spawn(KvnMod.FLYING_DRONE.get(),8,5,6);
+        for (int x=6;x<=10;x++) for (int z=4;z<=8;z++)
+            test.setBlock(new BlockPos(x,0,z),Blocks.BEDROCK);
+        var pos=test.absolutePos(new BlockPos(2,5,6));
+        level.setBlockAndUpdate(pos,KvnMod.FIBER_MODEM.get().defaultBlockState());
+        var port=(FiberModem.Port)level.getBlockEntity(pos);
+        test.assertTrue(port.connect(player,drone,5000),"modem connection");
+        drone.tick();
+        var a=drone.fiberOutlet();
+        var b=dev.kvn.client.FiberLine.port(drone.position().add(0,Drone.SCALE*.5,0),drone.orientation(1));
+        var point=a.lerp(b,.5);
+        player.moveTo(point.x,point.y-player.getEyeHeight(),point.z-7,0,0);
+        test.assertTrue(!FiberCutters.cut(player,hand),"cut beyond reach");
+        player.moveTo(point.x,point.y-player.getEyeHeight(),point.z-3,0,0);
+        var wall=BlockPos.containing(point.add(0,0,-1.5));
+        level.setBlockAndUpdate(wall,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        test.assertTrue(!FiberCutters.cut(player,hand),"cut through wall");
+        level.removeBlock(wall,false);
+        test.assertTrue(FiberCutters.cut(player,hand),"missed visible cable");
+        test.assertTrue(!drone.signal() && drone.power()==0 && !port.occupied() && !drone.isRemoved(),"cut must only disconnect");
+        test.assertTrue(!FiberCutters.cut(player,hand),"cut twice");
+        double y=drone.getY();
+        test.runAtTickTime(3,()->test.assertTrue(!drone.isRemoved() && drone.getY()<y,"must fall before impact"));
+        test.runAtTickTime(55,()->{
+            test.assertTrue(drone.isRemoved(),"did not explode on impact");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "flight")
     public static void fiberConnection(GameTestHelper test) {
         var level = test.getLevel();
         var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "fiber-test"));

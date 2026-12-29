@@ -130,6 +130,8 @@
   "kvn.fiber.connected": "KVN connected • %s km. Turn on the TX12",
   "kvn.fiber.unplugged": "Cable disconnected",
   "kvn.fiber.empty": "Out of fiber. KVN link lost",
+  "kvn.fiber.cut": "Fiber cut. KVN link lost",
+  "item.kvn.fiber_cutters": "Fiber cutters",
   "kvn.fiber.remaining": "Fiber  %s m",
   "subtitles.kvn.sky_gun": "SkyRanger 35 fires",
   "subtitles.kvn.sky_blast": "Shell explodes",

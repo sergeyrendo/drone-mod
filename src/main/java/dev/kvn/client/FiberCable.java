@@ -35,7 +35,8 @@ import java.util.WeakHashMap;
 
 /** Cosmetic paid-out fibre. Only the server decides when a propeller jams. */
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
-public final class FiberCable {
+public final class FiberCable extends FiberLine {
+    private FiberCable(Vec3 outlet) { super(outlet); }
     private static final Map<Drone, FiberCable> CABLES = new WeakHashMap<>();
     private static final LinkedHashMap<Integer,FiberCable> FALLEN = new LinkedHashMap<>();
     private static final Map<Integer,FiberCable> RECENT = new LinkedHashMap<>();
@@ -53,129 +54,6 @@ public final class FiberCable {
                         .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
                         .setWriteMaskState(COLOR_WRITE).createCompositeState(false));
     }
-    private static final double STEP = 0.5;
-    // Centre of the eight vertices on the rear ferrule in block/drone.obj,
-    // in the same 32-unit coordinates as the rotor pivots.
-    private static final float PORT_Y=10.65f, PORT_Z=-40.755f;
-    private static final int LIMIT = NativeClient.FIBER_NODES;
-    private final double[] nodes = new double[LIMIT * 6], floors = new double[LIMIT];
-    private final Vec3 outlet;
-    // The short tension solver follows the spool. Released fibre still has weight.
-    private final List<Released> laid = new ArrayList<>();
-    private final BitSet falling = new BitSet();
-    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-    private int supportPhase;
-    private int count = 2;
-    private Vec3 payout;
-
-    private FiberCable(Vec3 outlet) {
-        this.outlet = payout = outlet;
-        pin(0, outlet);
-    }
-
-    private void pin(int index, Vec3 p) {
-        int i = index * 6;
-        nodes[i] = nodes[i + 3] = p.x;
-        nodes[i + 1] = nodes[i + 4] = p.y;
-        nodes[i + 2] = nodes[i + 5] = p.z;
-    }
-
-    private Vec3 point(int index, float partial) {
-        int i = index * 6;
-        return new Vec3(Mth.lerp(partial, nodes[i + 3], nodes[i]),
-                Mth.lerp(partial, nodes[i + 4], nodes[i + 1]), Mth.lerp(partial, nodes[i + 5], nodes[i + 2]));
-    }
-
-    private static final class Released {
-        Vec3 p;
-        double previousY;
-
-        Released(Vec3 p, double previousY) {
-            this.p = p;
-            this.previousY = previousY;
-        }
-
-        Vec3 at(float partial) {
-            return p.y == previousY ? p : new Vec3(p.x, Mth.lerp(partial, previousY, p.y), p.z);
-        }
-    }
-
-    private double surface(ClientLevel level, double x, double y, double z) {
-        // Wait for real collision data instead of dropping through a placeholder chunk.
-        if (!VoxyView.loaded(level, x, z)) return y;
-        pos.set(x, y, z);
-        double floor = level.getMinBuildHeight();
-        for (int dy = 0; dy <= 1; dy++, pos.move(Direction.DOWN)) {
-            var shape = level.getBlockState(pos).getCollisionShape(level, pos);
-            if (shape.isEmpty()) continue;
-            double height = shape.max(Direction.Axis.Y, z - pos.getZ(), x - pos.getX());
-            floor = Math.max(floor, pos.getY() + height + 0.012);
-        }
-        return floor;
-    }
-
-    // Continue the Verlet step from native/src/fiber.rs without pulling on settled runs.
-    private static double fall(double y, double previousY, double floor) {
-        if (floor >= y) return floor;
-        double velocity = Mth.clamp((y - previousY) * .955, -.45, .45);
-        return Math.max(floor, y + velocity - .024);
-    }
-
-    private void settle(ClientLevel level) {
-        // Recheck resting runs once a second for removed supports or reloaded chunks.
-        // Once the drone is gone, the plug can also fall if the modem is removed.
-        int first = count == 0 ? 0 : 1;
-        for (int start = supportPhase * 32; start < laid.size(); start += 20 * 32) {
-            falling.set(Math.max(first, start), Math.min(start + 32, laid.size()));
-        }
-        supportPhase = (supportPhase + 1) % 20;
-        for (int i = falling.nextSetBit(first); i >= 0; i = falling.nextSetBit(i + 1)) {
-            Released node = laid.get(i);
-            Vec3 p = node.p;
-            double floor = surface(level, p.x, p.y, p.z);
-            double y = fall(p.y, node.previousY, floor);
-            node.previousY = p.y;
-            if (y != p.y) node.p = new Vec3(p.x, y, p.z);
-            else if (y == floor) falling.clear(i);
-        }
-    }
-
-    private void update(ClientLevel level, Vec3 tail) {
-        // Interpolate a long tracking gap sparsely, retaining the modem and a full
-        // resolution tip. Never replace the plug with an anchor in mid-air.
-        Vec3 direction = tail.subtract(payout).normalize();
-        double gap = payout.distanceTo(tail) - STEP * (LIMIT - 2);
-        double spacing = Math.max(STEP, gap / LIMIT);
-        while (payout.distanceToSqr(tail) > STEP * STEP) {
-            if (count == LIMIT) {
-                if (!laid.isEmpty()) falling.set(laid.size());
-                laid.add(new Released(point(0, 1), nodes[4]));
-                count--;
-                System.arraycopy(nodes, 6, nodes, 0, 6 * count);
-            }
-            double length = gap > STEP ? spacing : STEP;
-            payout = payout.add(direction.scale(length));
-            gap -= length;
-            pin(count - 1, payout);
-            count++;
-        }
-        pin(count - 1, tail);
-        if (!laid.isEmpty()) {
-            settle(level);
-            // The native solver pins both ends. Its moving boundary must fall too.
-            double y = nodes[1];
-            nodes[1] = fall(y, nodes[4], surface(level, nodes[0], y, nodes[2]));
-            nodes[3] = nodes[0];
-            nodes[4] = y;
-            nodes[5] = nodes[2];
-        }
-        for (int i = 1; i < count - 1; i++) {
-            int j = i * 6;
-            floors[i] = surface(level, nodes[j], nodes[j + 1], nodes[j + 2]);
-        }
-        NativeClient.fiber(nodes, floors, count, STEP);
-    }
-
     // The impact packet carries the entity id. Do not leave trails for ordinary
     // disconnections, inventory pickups or entities leaving the tracking range.
     static void impact(int id) {
@@ -185,13 +63,26 @@ public final class FiberCable {
             var entry = it.next();
             if (entry.getKey().getId() != id) continue;
             line = entry.getValue();
+            var cut=entry.getKey().fiberCut();
+            if (cut.isPresent()) {
+                var center=Vec3.atCenterOf(cut.get());
+                double nearest=Double.MAX_VALUE;
+                for (int i=0;i<line.size()-1;i++) {
+                    double d=line.sample(i,1).lerp(line.sample(i+1,1),.5).distanceToSqr(center);
+                    if (d<nearest) {
+                        nearest=d;
+                        line.split=i;
+                    }
+                }
+                line.falling.set(0,line.size());
+            }
             it.remove();
             break;
         }
         if (line == null) return;
         int offset = line.laid.size();
         for (int i=0; i<line.count; i++)
-            line.laid.add(new Released(line.point(i,1), line.nodes[i*6+4]));
+            line.laid.add(new Released(line.point(i,1), line.nodes[i*6+4],line.landed[i]));
         line.falling.set(offset, line.laid.size());
         line.count = 0;
         line.remaining = RETENTION;
@@ -233,7 +124,14 @@ public final class FiberCable {
         while (retired.hasNext()) {
             var line = retired.next();
             if (--line.remaining <= 0) retired.remove();
-            else line.settle(mc.level);
+            else {
+                line.settle(mc.level);
+                line.bodies(mc.level);
+            }
+        }
+        if (!CABLES.isEmpty()) {
+            for (var d : CABLES.keySet().stream().filter(d -> d.fiberCut().isPresent()).toList())
+                impact(d.getId());
         }
         CABLES.keySet().removeIf(d -> d.isRemoved() || d.level() != mc.level || d.cableAnchor().isEmpty());
         for (var entity : mc.level.entitiesForRendering()) {
@@ -253,15 +151,6 @@ public final class FiberCable {
         }
     }
 
-    private static Vec3 local(Vec3 pivot, Quaternionf rotation, float x, float y, float z) {
-        Vector3f v = rotation.transform(new Vector3f(x, y - 16, z)).mul(Drone.SCALE / 32);
-        return pivot.add(v.x, v.y, v.z);
-    }
-
-    static Vec3 port(Vec3 pivot,Quaternionf rotation) {
-        return local(pivot,rotation,0,PORT_Y,PORT_Z);
-    }
-
     private static Vec3 renderPivot(Drone drone, CableView view, float t) {
         // LevelRenderer interpolates xOld/yOld/zOld. The separate distant
         // pass uses getPosition (xo/yo/zo), which can differ after a packet.
@@ -277,11 +166,6 @@ public final class FiberCable {
 
     static FiberCable attached(Drone drone) { return CABLES.get(drone); }
     static FiberCable fallen(int id) { return FALLEN.get(id); }
-    int size() { return laid.size() + count; }
-    Vec3 sample(int index, float partial) {
-        return index < laid.size() ? laid.get(index).at(partial) : point(index - laid.size(), partial);
-    }
-
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
@@ -330,7 +214,7 @@ public final class FiberCable {
             // node. If the drone turns back, route it around the lower lip.
             Vec3 from = local(pivot,rotation,0,PORT_Y,PORT_Z-2.4f);
             view.segment(vertices,light,tail,from);
-            Vec3 middle = fiber.point(fiber.count - 2, t);
+            Vec3 middle = fiber.sample(fiber.size() - 2, t);
             Vec3 axis=from.subtract(tail).normalize();
             double reverse=middle.subtract(from).dot(axis);
             if (reverse<0) {
@@ -359,7 +243,7 @@ public final class FiberCable {
             // Round the corners between particles without moving either plug.
             Vec3 previous = from;
             for (int i = fiber.count - 3; i >= 0; i--) {
-                Vec3 next = fiber.point(i, t);
+                Vec3 next = fiber.sample(fiber.laid.size()+i, t);
                 Vec3 a = middle.lerp(previous, 0.22), b = middle.lerp(next, 0.22);
                 view.segment(vertices, light, from, a);
                 view.segment(vertices, light, a, b);
@@ -387,7 +271,10 @@ public final class FiberCable {
             int light = view.light(mc, BlockPos.containing(from));
             for (int i = first; i < last; i += stride) {
                 Vec3 to = sample(Math.min(i+stride,last), partial);
-                view.segment(vertices, light, from, to);
+                if (i<=split && i+stride>split) {
+                    buffers.endBatch(view.type());
+                    vertices=buffers.getBuffer(view.type());
+                } else view.segment(vertices, light, from, to);
                 from = to;
             }
             buffers.endBatch(view.type());

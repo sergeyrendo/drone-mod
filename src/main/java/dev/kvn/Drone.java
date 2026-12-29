@@ -53,6 +53,11 @@ public class Drone extends Entity {
     private static final EntityDataAccessor<Direction> OUTLET = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.DIRECTION);
     private static final EntityDataAccessor<Integer> REMAINING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     private int fiberMeters;
+    private static final EntityDataAccessor<Optional<BlockPos>> CUT =
+            SynchedEntityData.defineId(Drone.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
+    dev.kvn.client.FiberLine serverFiber;
+    private boolean cutFall;
+    public Optional<BlockPos> fiberCut() { return entityData.get(CUT); }
     private double paidOut;
     private static final EntityDataAccessor<Integer> WINDING = SynchedEntityData.defineId(Drone.class, EntityDataSerializers.INT);
     // Prediction must distinguish the initial throttle setting from a released W key.
@@ -119,7 +124,7 @@ public class Drone extends Entity {
     }
 
     protected boolean canService(Player player) {
-        return pilot == null && (!damaged() || onGround()) && (owner == null || owner.equals(player.getUUID()));
+        return !cutFall && pilot == null && (!damaged() || onGround()) && (owner == null || owner.equals(player.getUUID()));
     }
 
     void connect(ServerPlayer player) {
@@ -176,6 +181,7 @@ public class Drone extends Entity {
     void attachFiber(ServerPlayer player, BlockPos pos, Direction facing, int meters, double initial) {
         owner = player.getUUID();
         entityData.set(ANCHOR, Optional.of(pos.immutable()));
+        entityData.set(CUT, Optional.empty());
         entityData.set(OUTLET, facing);
         fiberMeters = meters;
         paidOut = initial;
@@ -207,6 +213,7 @@ public class Drone extends Entity {
     }
 
     void clearFiber() {
+        serverFiber=null;
         if (holdingThrottle) disconnect();
         entityData.set(ANCHOR, Optional.empty());
         entityData.set(REMAINING, 0);
@@ -221,12 +228,24 @@ public class Drone extends Entity {
         paidOut = Math.max(paidOut + travel.length(), position().distanceTo(fiberOutlet()));
         entityData.set(REMAINING, Mth.ceil(Math.max(0, fiberMeters - paidOut)));
         if (paidOut < fiberMeters) return;
+        dropLink("kvn.fiber.empty");
+    }
+
+    void cutFiber(Vec3 point) {
+        if (cableAnchor().isEmpty()) return;
+        cutFall=!onGround();
+        entityData.set(CUT,Optional.of(BlockPos.containing(point)));
+        dropLink("kvn.fiber.cut");
+        disconnect();
+    }
+
+    private void dropLink(String message) {
         var port = port();
         if (port != null) port.release();
         clearFiber();
         if (pilot != null) {
             FlightControl.stop(VideoDevice.controls(pilot), level());
-            pilot.displayClientMessage(Component.translatable("kvn.fiber.empty"), true);
+            pilot.displayClientMessage(Component.translatable(message), true);
             armLocator();
             pilot = null;
             disconnect();
@@ -527,6 +546,14 @@ public class Drone extends Entity {
         setPos(position);
         setDeltaMovement(next);
         payOut(travel);
+        if (cableAnchor().isPresent()) {
+            if (serverFiber==null) serverFiber=new dev.kvn.client.FiberLine(fiberOutlet());
+            serverFiber.update(level(),dev.kvn.client.FiberLine.port(position().add(0,SCALE*.5,0),orientation(1)));
+        }
+        if (cutFall && onGround()) {
+            detonate((ServerLevel)level(),0,position(),null);
+            return;
+        }
         checkInsideBlocks();
         if (netted()) {
             if (state[45] > 4.8) level().playSound(null, blockPosition(), SoundEvents.WOOL_FALL, SoundSource.NEUTRAL, .8f, .7f);
@@ -688,6 +715,7 @@ public class Drone extends Entity {
         builder.define(BROKEN_ROTORS, 0);
         builder.define(NETTED, false);
         builder.define(ANCHOR, Optional.empty());
+        builder.define(CUT, Optional.empty());
         builder.define(OUTLET, Direction.NORTH);
         builder.define(REMAINING, 0);
         builder.define(WINDING, 0);
@@ -696,6 +724,7 @@ public class Drone extends Entity {
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        cutFall=tag.getBoolean("FiberCutFall");
         levelFrame();
         entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
         entityData.set(NETTED, tag.getBoolean("Netted"));
@@ -738,6 +767,7 @@ public class Drone extends Entity {
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
+        if (cutFall) tag.putBoolean("FiberCutFall",true);
         if (netted()) tag.putBoolean("Netted", true);
         if (locating() || pilot != null && (this instanceof Swift || getType() == KvnMod.FLYING_DRONE.get()))
             tag.putBoolean("Locator", true);

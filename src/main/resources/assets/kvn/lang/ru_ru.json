@@ -317,6 +317,8 @@
   "kvn.fiber.connected": "КВН подключён • %s км. Включите пульт TX12",
   "kvn.fiber.unplugged": "Кабель отсоединён",
   "kvn.fiber.empty": "Кабель закончился. Связь с КВН потеряна",
+  "kvn.fiber.cut": "Оптоволокно перерезано. Связь с КВН потеряна",
+  "item.kvn.fiber_cutters": "Кусачки для оптоволокна",
   "kvn.fiber.remaining": "Волокно  %s м",
   "item.kvn.fpv_goggles": "FPV-очки",
   "item.kvn.chuyka": "Чуйка • графит",

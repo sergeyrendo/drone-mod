@@ -192,6 +192,7 @@ public final class KvnMod {
     public static final Supplier<Item> MODEM_ITEM = ITEMS.register("fiber_modem",
             () -> new BlockItem(FIBER_MODEM.get(), new Item.Properties().stacksTo(1)));
     public static final Supplier<Item> FIBER_5KM = ITEMS.register("fiber_cable_5km", () -> new FiberSpool(5000));
+    public static final Supplier<Item> CUTTERS = ITEMS.register("fiber_cutters", FiberCutters::new);
     public static final Supplier<Item> FIBER_10KM = ITEMS.register("fiber_cable_10km", () -> new FiberSpool(10000));
     public static final Supplier<Item> FIBER_15KM = ITEMS.register("fiber_cable_15km", () -> new FiberSpool(15000));
     public static final Supplier<Item> CONTROLLER = ITEMS.register("controller",
@@ -269,6 +270,7 @@ public final class KvnMod {
                     for (var pod : SWIFT_PODS) output.accept(pod.get());
                     output.accept(MODEM_ITEM.get());
                     output.accept(FIBER_5KM.get());
+                    output.accept(CUTTERS.get());
                     output.accept(FIBER_10KM.get());
                     output.accept(FIBER_15KM.get());
                     output.accept(CHUYKA.get());

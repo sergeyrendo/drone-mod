@@ -19,12 +19,19 @@ import java.util.function.Consumer;
 /** Transparent camera instruments in a texture independent of Minecraft's GUI scale. */
 final class InstrumentPanel {
     private final ResourceLocation id;
-    private final int width, height;
+    private final int width, height, density;
     private final BufferedImage image;
     private final IntBuffer pixels;
     private DynamicTexture texture;
 
     InstrumentPanel(String name, int width, int height) {
+        this(name,width,height,1);
+    }
+
+    InstrumentPanel(String name, int width, int height, int density) {
+        this.density=density;
+        width*=density;
+        height*=density;
         this.width = width;
         this.height = height;
         id = ResourceLocation.fromNamespaceAndPath(KvnMod.ID, name + "/instruments");
@@ -48,6 +55,7 @@ final class InstrumentPanel {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 g.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+                g.scale(density,density);
                 paint.accept(g);
             } finally { g.dispose(); }
             pixels.clear();
@@ -60,6 +68,11 @@ final class InstrumentPanel {
         }
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
+        if (density>1) {
+            gui.pose().pushPose();
+            gui.pose().scale(1f/density,1f/density,1);
+        }
         gui.blit(id,0,0,0f,0f,width,height,width,height);
+        if (density>1) gui.pose().popPose();
     }
 }

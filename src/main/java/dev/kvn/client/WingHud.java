@@ -25,8 +25,13 @@ final class WingHud {
     private static final int CX = W/2, CY = H/2, BOX = 20;
     private static final List<Integer> visible = new ArrayList<>();
     private static WingControls displayed;
-    private static final InstrumentPanel STATUS = new InstrumentPanel("wing/status", 124, 42);
-    private static final InstrumentPanel POSITION = new InstrumentPanel("wing/position", 140, 84);
+    private static final InstrumentPanel STATUS = new InstrumentPanel("wing/status", 140, 48, 3);
+    private static final InstrumentPanel SPEED = new InstrumentPanel("wing/speed", 120, 38, 3);
+    private static int lastSpeed = -1;
+    private static final InstrumentPanel POSITION = new InstrumentPanel("wing/position", 152, 82, 3);
+    private static final InstrumentPanel MARK = new InstrumentPanel("wing/mark", 62, 62, 4);
+    private static final InstrumentPanel HIGHLIGHT = new InstrumentPanel("wing/hover", 62, 62, 4);
+    private static boolean lastHover;
     private static final Font FONT = new Font(Font.SANS_SERIF,Font.BOLD,12);
     private static WingControls.Mode lastMode;
     private static BlockPos lastPosition;
@@ -90,13 +95,9 @@ final class WingHud {
         if (cursor && (changed || switching)) scan(craft);
         int vehicle = cursor ? contact(gui,craft,partial,mark == null ? -1 : mark.target()) : -1;
         if (mode == WingControls.Mode.SEARCH || mode == WingControls.Mode.ATTACK) bars(gui);
-        if (!cursor) cross(gui,CX,CY);
         if (focus != null) {
             Point p = HornetHud.project(focus);
-            if (onScreen(p)) {
-                corners(gui,p.x,p.y,25,WHITE);
-                diamond(gui,p.x,p.y);
-            }
+            if (onScreen(p)) corners(gui,p.x,p.y,25,WHITE);
         }
         if (mode == WingControls.Mode.ACQUIRE && (changed || switching || lastMode != mode)) {
             var aim = HornetHud.aim(craft,vehicle,false);
@@ -107,47 +108,72 @@ final class WingHud {
             coordinates(gui, mark != null && mark.directionOnly() ? null : pos);
         }
         status(gui,mode);
-        if (cursor) HornetHud.pointer(gui,mx,my,vehicle>=0 || attackHovered);
+        speed(gui,craft);
         double quality = 1 - craft.distanceTo(Minecraft.getInstance().player)/Hornet.RANGE;
         for (int i=0;i<4;i++) gui.fill(23+i*12, H-38-i*7,31+i*12,H-26,i<quality*4 ? 0xcaffffff : 0x59232323);
         return vehicle;
     }
 
+    private static void speed(GuiGraphics gui,Hornet craft) {
+        var t = craft.telemetry();
+        double mps = t[29] > 0 ? Math.sqrt(t[0]*t[0]+t[1]*t[1]+t[2]*t[2])
+                : craft.getDeltaMovement().length()*20;
+        int kmh = craft.awaitingStart() ? 0 : (int)Math.round(mps*3.6);
+        gui.pose().pushPose();
+        gui.pose().translate(W-148,H-124,0);
+        SPEED.draw(gui,kmh!=lastSpeed,g -> {
+            g.setColor(new Color(10,18,25,211));
+            g.fillRoundRect(2,2,116,34,9,9);
+            g.setColor(new Color(0xc9dde9));
+            g.drawRoundRect(2,2,116,34,9,9);
+            label(g,Integer.toString(kmh),37,18,23,Color.WHITE);
+            label(g,"км/ч",88,20,14,new Color(0xc9dde9));
+        });
+        gui.pose().popPose();
+        lastSpeed = kmh;
+    }
+
+    static void drawPointer(GuiGraphics gui,int vehicle) {
+        if (displayed!=null && displayed.cursor()) HornetHud.pointer(gui,vehicle>=0 || attackHovered);
+    }
+
     private static void bars(GuiGraphics g) {
-        for (int i=0;i<2;i++) {
-            int s = i==0 ? 2 : 0, c = i==0 ? 0xc3111111 : 0xccececec;
-            g.fill(0,CY-s,CX-88,CY+1+s,c);
-            g.fill(CX+88,CY-s,W,CY+1+s,c);
-            g.fill(CX-s,CY-127,CX+s+1,CY-87,c);
-            g.fill(CX-s,CY+87,CX+s+1,H-26,c);
+        // Leave the centre open. Single fine guides with a one-sided shadow.
+        for (int i=1;i>=0;i--) {
+            int c=i==1 ? 0x9203090e : 0xdfedf4f7;
+            g.fill(CX-152,CY+i,CX-42,CY+i+1,c);
+            g.fill(CX+42,CY+i,CX+152,CY+i+1,c);
+            g.fill(CX+i,CY-100,CX+i+1,CY-42,c);
+            g.fill(CX+i,CY+42,CX+i+1,CY+100,c);
         }
     }
 
-    private static void cross(GuiGraphics g, int x, int y) {
-        g.fill(x-8,y-1,x+9,y+2,DARK);
-        g.fill(x-1,y-8,x+2,y+9,DARK);
-        g.fill(x-7,y,x+8,y+1,WHITE);
-        g.fill(x,y-7,x+1,y+8,WHITE);
-    }
-
-    private static void corners(GuiGraphics g, int x, int y, int r, int color) {
-        for (int dx=-1;dx<=1;dx+=2) for (int dy=-1;dy<=1;dy+=2) {
-            int a=x+dx*r,b=y+dy*r;
-            g.fill(a+dx,b-1,a-dx*12,b+3,DARK);
-            g.fill(a-1,b+dy,a+3,b-dy*12,DARK);
-            g.fill(a+dx,b,a-dx*11,b+2,color);
-            g.fill(a,b+dy,a+2,b-dy*11,color);
-        }
-    }
-
-    private static void diamond(GuiGraphics g, int x, int y) {
-        for (int dx=-1;dx<=1;dx+=2) for (int dy=-1;dy<=1;dy+=2) {
-            for (int i=3;i<=7;i++) {
-                int a=x+dx*i, b=y+dy*(10-i);
-                g.fill(a,b+1,a+2,b+3,DARK);
-                g.fill(a,b,a+2,b+2,WHITE);
+    private static void corners(GuiGraphics gui,int x,int y,int r,int color) {
+        gui.pose().pushPose();
+        gui.pose().translate(x-31,y-31,0);
+        boolean lock=color==WHITE;
+        (lock ? MARK : HIGHLIGHT).draw(gui,false,g -> {
+            g.translate(31,31);
+            var path=new java.awt.geom.Path2D.Float();
+            for (int dx:new int[]{-1,1}) for (int dy:new int[]{-1,1}) {
+                path.moveTo(dx*(r-11),dy*r);
+                path.lineTo(dx*r,dy*r);
+                path.lineTo(dx*r,dy*(r-11));
             }
-        }
+            if (lock) {
+                path.moveTo(0,-7);
+                path.lineTo(7,0);
+                path.lineTo(0,7);
+                path.lineTo(-7,0);
+                path.closePath();
+            }
+            for (int i=1;i>=0;i--) {
+                g.setStroke(new java.awt.BasicStroke(i==1?3.1f:1.55f,1,1));
+                g.setColor(new Color(i==1 ? 0x9905090c : color,true));
+                g.draw(path);
+            }
+        });
+        gui.pose().popPose();
     }
 
     private static void label(Graphics2D g, String s, int x, int y, int size, Color color) {
@@ -162,29 +188,32 @@ final class WingHud {
         String key = binding.isDefault() ? "Z" : binding.getTranslatedKeyMessage().getString().toUpperCase(Locale.ROOT);
         boolean attack = mode == WingControls.Mode.ATTACK;
         boolean locked = mode == WingControls.Mode.LOCKED || attack;
-        attackHovered = locked && Math.abs(mx-CX)<=34 && my>=84 && my<100;
+        attackHovered = locked && Math.abs(mx-CX)<=39 && my>=84 && my<104;
         gui.pose().pushPose();
-        gui.pose().translate(CX-62,60,0);
-        STATUS.draw(gui,mode != lastMode || !key.equals(lastKey),g -> {
-            int background = switch(mode) {
-                case SEARCH -> 0xd5a7aaab;
-                case ACQUIRE -> 0xeff6d933;
-                case LOCKED, ATTACK -> 0xdf63b569;
-                case LOST -> 0xe4db5043;
-            };
-            g.setColor(new Color(background,true));
-            g.fillRoundRect(5,1,114,20,4,4);
-            g.setColor(new Color(0x852c322f,true));
-            g.drawRoundRect(5,1,114,20,4,4);
-            label(g,locked ? "TARGET LOCKED" : mode.name(),62,11,12,Color.BLACK);
+        gui.pose().translate(CX-70,58,0);
+        STATUS.draw(gui,mode != lastMode || !key.equals(lastKey) || lastHover!=attackHovered,g -> {
+            Color accent = new Color(switch(mode) {
+                case SEARCH -> 0xc9dde9;
+                case ACQUIRE -> 0xffd566;
+                case LOCKED, ATTACK -> 0x7ae8a4;
+                case LOST -> 0xff8068;
+            });
+            g.setColor(new Color(0xe4111921,true));
+            g.fillRoundRect(3,1,134,22,7,7);
+            g.setStroke(new java.awt.BasicStroke(.9f));
+            g.setColor(accent);
+            g.drawRoundRect(3,1,134,22,7,7);
+            g.fillOval(12,9,6,6);
+            label(g,locked ? "TARGET LOCKED" : mode.name(),75,12,12,Color.WHITE);
             if (locked) {
-                g.setColor(new Color(attack ? 0xcc932628 : DARK,true));
-                g.fillRoundRect(28,24,68,16,4,4);
-                g.setColor(new Color(0xb0ffffff,true));
-                g.drawRoundRect(28,24,68,16,4,4);
-                label(g,attack ? "Attack" : "Attack ("+key+")",62,32,11,Color.WHITE);
+                g.setColor(new Color(attack ? 0xf4a92928 : 0xee111921,true));
+                g.fillRoundRect(31,26,78,20,6,6);
+                g.setColor(attackHovered ? new Color(0xffd566) : Color.WHITE);
+                g.drawRoundRect(31,26,78,20,6,6);
+                label(g,attack ? "Attack" : "Attack ("+key+")",70,36,11,g.getColor());
             }
         });
+        lastHover=attackHovered;
         lastMode = mode;
         lastKey = key;
         gui.pose().popPose();
@@ -192,24 +221,29 @@ final class WingHud {
 
     private static void coordinates(GuiGraphics gui, BlockPos pos) {
         gui.pose().pushPose();
-        gui.pose().translate(CX-70,424,0);
+        gui.pose().translate(CX-76,424,0);
         POSITION.draw(gui,!java.util.Objects.equals(pos,lastPosition),g -> {
-            coordinate(g,2,"X",pos == null ? null : pos.getX(),30);
-            coordinate(g,33,"Y",pos == null ? null : pos.getY(),24);
-            coordinate(g,58,"Z",pos == null ? null : pos.getZ(),24);
+            int[] values=pos==null ? null : new int[]{pos.getX(),pos.getY(),pos.getZ()};
+            int width=90;
+            if (values!=null) for (int value:values)
+                width=Math.max(width,34+Integer.toString(value).length()*11);
+            int left=76-width/2;
+            g.setColor(new Color(0xe3101820,true));
+            g.fillRoundRect(left,2,width,78,9,9);
+            g.setStroke(new java.awt.BasicStroke(.9f));
+            g.setColor(new Color(0xbbf1f7ff,true));
+            g.drawRoundRect(left,2,width,78,9,9);
+            for (int i=0;i<3;i++) {
+                int y=15+26*i;
+                if (i>0) {
+                    g.setColor(new Color(0x50ffffff,true));
+                    g.drawLine(left+7,y-13,left+width-7,y-13);
+                }
+                label(g,"XYZ".substring(i,i+1),left+14,y,12,new Color(0xb4c8d5));
+                label(g,values==null ? "--" : Integer.toString(values[i]),87,y,16,Color.WHITE);
+            }
         });
         lastPosition = pos;
         gui.pose().popPose();
-    }
-
-    private static void coordinate(Graphics2D g,int y,String axis,Integer value,int h) {
-        String digits = value == null ? "--" : value.toString();
-        int w = Math.max(h==30?86:76,30+digits.length()*12);
-        g.setColor(new Color(0xbd0c1214,true));
-        g.fillRoundRect(70-w/2,y,w,h,5,5);
-        g.setColor(new Color(0xdfffffff,true));
-        g.drawRoundRect(70-w/2,y,w,h,5,5);
-        label(g,axis,82-w/2,y+h/2,13,new Color(0xc0cecf));
-        label(g,digits,78,y+h/2,h==30 ? 18 : 16,Color.WHITE);
     }
 }

@@ -4,6 +4,7 @@ import dev.kvn.Drone;
 import net.minecraft.client.Minecraft;
 
 public final class FiberCheck {
+    private static double sag;
     public static void overlay(Minecraft mc) {
         var marker=net.minecraft.network.chat.Component.literal("KVN");
         mc.player.displayClientMessage(marker,true);
@@ -29,6 +30,35 @@ public final class FiberCheck {
             }
             if (line==null || line.size()<100) throw new AssertionError("Missing cable after explosion, nodes="+(line==null ? "none" : line.size()));
             var tail = line.sample(line.size()-1,1);
+            if (capture.endsWith("-push.png") || capture.endsWith("-return.png")) {
+                double push=0;
+                for (int i=1;i<line.size();i++)
+                    push=Math.max(push,line.raw(i,1).distanceTo(line.sample(i,1)));
+                if (capture.endsWith("-push.png") ? push<.15 : push>.01)
+                    throw new AssertionError("Cable displacement "+capture+" "+push);
+                System.out.println("BODY "+capture+" "+push);
+            }
+            if (capture.equals("fiber-rest-680.png") || capture.equals("fiber-rest-2110.png")) {
+                double bottom=Double.POSITIVE_INFINITY;
+                for (int i=1;i<line.size();i++) {
+                    var p=line.sample(i,1);
+                    if (p.x>=260 && p.x<261) bottom=Math.min(bottom,p.y);
+                }
+                if (bottom<149.1 || bottom>=150.01) throw new AssertionError("Gap not bridged: "+bottom);
+                if (capture.equals("fiber-rest-680.png")) sag=bottom;
+                else if (Math.abs(sag-bottom)>.001) throw new AssertionError("Fibre still falling "+sag+" -> "+bottom);
+                System.out.println("BRIDGED GAP "+bottom);
+                int curved=0;
+                for (int i=1;i+1<line.size();i++) {
+                    var p=line.sample(i,1);
+                    if (p.x<267 || p.x>275) continue;
+                    double bend=line.sample(i-1,1).y+line.sample(i+1,1).y-2*p.y;
+                    if (bend<.005 || bend>.06) throw new AssertionError("Uneven arc at "+p+" bend="+bend);
+                    curved++;
+                }
+                if (curved<12) throw new AssertionError("Missing wide span");
+                System.out.println("ROUNDED SPAN "+curved);
+            }
             if (Math.abs(tail.y-150.012)>.01) throw new AssertionError("Cable tail still airborne: "+tail);
             System.out.println("FIBER "+capture+" nodes="+line.size()+" tail="+tail);
             return;
