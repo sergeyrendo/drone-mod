@@ -95,6 +95,7 @@ final class WingHud {
         if (cursor && (changed || switching)) scan(craft);
         int vehicle = cursor ? contact(gui,craft,partial,mark == null ? -1 : mark.target()) : -1;
         if (mode == WingControls.Mode.SEARCH || mode == WingControls.Mode.ATTACK) bars(gui);
+        if (!cursor) cross(gui,CX,CY);
         if (focus != null) {
             Point p = HornetHud.project(focus);
             if (onScreen(p)) corners(gui,p.x,p.y,25,WHITE);
@@ -138,14 +139,20 @@ final class WingHud {
     }
 
     private static void bars(GuiGraphics g) {
-        // Leave the centre open. Single fine guides with a one-sided shadow.
-        for (int i=1;i>=0;i--) {
-            int c=i==1 ? 0x9203090e : 0xdfedf4f7;
-            g.fill(CX-152,CY+i,CX-42,CY+i+1,c);
-            g.fill(CX+42,CY+i,CX+152,CY+i+1,c);
-            g.fill(CX+i,CY-100,CX+i+1,CY-42,c);
-            g.fill(CX+i,CY+42,CX+i+1,CY+100,c);
+        for (int i=0;i<2;i++) {
+            int s = i==0 ? 2 : 0, c = i==0 ? 0xc3111111 : 0xccececec;
+            g.fill(0,CY-s,CX-88,CY+1+s,c);
+            g.fill(CX+88,CY-s,W,CY+1+s,c);
+            g.fill(CX-s,CY-127,CX+s+1,CY-87,c);
+            g.fill(CX-s,CY+87,CX+s+1,H-26,c);
         }
+    }
+
+    private static void cross(GuiGraphics g, int x, int y) {
+        g.fill(x-8,y-1,x+9,y+2,DARK);
+        g.fill(x-1,y-8,x+2,y+9,DARK);
+        g.fill(x-7,y,x+8,y+1,WHITE);
+        g.fill(x,y-7,x+1,y+8,WHITE);
     }
 
     private static void corners(GuiGraphics gui,int x,int y,int r,int color) {

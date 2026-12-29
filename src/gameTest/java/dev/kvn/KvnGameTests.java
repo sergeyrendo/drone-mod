@@ -1019,6 +1019,46 @@ public class KvnGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void launcherGroundPlacement(GameTestHelper test) {
+        var level=test.getLevel();
+        var base=test.absolutePos(new BlockPos(7,1,7));
+        var player=new FakePlayer(level,new GameProfile(UUID.randomUUID(),"launcher-test"));
+        var hand=InteractionHand.MAIN_HAND;
+        player.getAbilities().instabuild=false;
+        var area=new AABB(base).inflate(3);
+        for (var floor:java.util.List.of(Blocks.GRASS_BLOCK,Blocks.DIRT_PATH,Blocks.STONE_SLAB)) {
+            var state=floor.defaultBlockState();
+            for (int x=-3;x<=3;x++) for (int z=-3;z<=3;z++) level.setBlock(base.offset(x,0,z),state,2);
+            double height=state.getCollisionShape(level,base).max(Direction.Axis.Y);
+            var top=Vec3.atBottomCenterOf(base).add(0,height,0);
+            var click=new BlockHitResult(top,Direction.UP,base,false);
+            for (var dir:Direction.Plane.HORIZONTAL) {
+                var feet=top.relative(dir.getOpposite(),3.5);
+                player.moveTo(feet.x,feet.y,feet.z,dir.toYRot(),30);
+                player.setItemInHand(hand,new ItemStack(KvnMod.LAUNCHER.get()));
+                var result=KvnMod.LAUNCHER.get().useOn(new UseOnContext(player,hand,click));
+                test.assertTrue(result.consumesAction() && player.getItemInHand(hand).isEmpty(),
+                        "launcher item rejected on "+floor+" facing "+dir);
+                var frames=level.getEntitiesOfClass(Launcher.class,area,Launcher::isAlive);
+                test.assertTrue(frames.size()==1,"expected one launcher");
+                var frame=frames.getFirst();
+                test.assertTrue(Math.abs(frame.getBoundingBox().minY-top.y)<1e-6
+                        && frame.getDirection()==dir,"feet not flush with "+floor+" facing "+dir);
+                frame.discard();
+            }
+        }
+        // A solid obstruction at rail height must still prevent placement and preserve the item.
+        level.setBlock(base,Blocks.STONE.defaultBlockState(),2);
+        level.setBlock(base.above(2),Blocks.STONE.defaultBlockState(),2);
+        player.setItemInHand(hand,new ItemStack(KvnMod.LAUNCHER.get()));
+        var click=new BlockHitResult(Vec3.atBottomCenterOf(base.above()),Direction.UP,base,false);
+        var result=KvnMod.LAUNCHER.get().useOn(new UseOnContext(player,hand,click));
+        test.assertTrue(result==InteractionResult.FAIL && player.getItemInHand(hand).getCount()==1
+                && level.getEntitiesOfClass(Launcher.class,area,Launcher::isAlive).isEmpty(),"launcher through obstacle");
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void modelContacts(GameTestHelper test) {
         var frame=test.spawn(KvnMod.LAUNCHER_ENTITY.get(),7,2,7);
         frame.setYRot(0);

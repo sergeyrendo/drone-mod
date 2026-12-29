@@ -34,14 +34,17 @@ final class EquipmentBounds {
         var h=new EquipmentBounds(frame);
         var pitch=new Quaternionf().rotationX((float)Math.toRadians(Launcher.PITCH));
         h.box(new Vec3(0,1.545,.02),new Vec3(.27,.19,4.85),pitch);
+        // Seat the tilted struts inside the feet. A lower endpoint at .025
+        // lets the back struts' bottom corners protrude into a flat floor.
+        double footHalfHeight=.04;
         for (int side:new int[]{-1,1}) {
-            h.strut(new Vec3(.59*side,.025,2.51),new Vec3(.21*side,2.045,2.218),.127);
-            h.strut(new Vec3(.48*side,.025,-2.296),new Vec3(.23*side,.913,-2.11),.127);
+            h.strut(new Vec3(.59*side,footHalfHeight,2.51),new Vec3(.21*side,2.045,2.218),.127);
+            h.strut(new Vec3(.48*side,footHalfHeight,-2.296),new Vec3(.23*side,.913,-2.11),.127);
             h.strut(new Vec3(.404*side,.966,2.361),new Vec3(.112*side,1.67,.939),.062);
             h.strut(new Vec3(.346*side,.477,-2.186),new Vec3(.112*side,1.047,-1.425),.062);
         }
-        h.box(new Vec3(0,.04,2.51),new Vec3(1.3,.08,.14),new Quaternionf());
-        h.box(new Vec3(0,.04,-2.3),new Vec3(1.1,.08,.14),new Quaternionf());
+        h.box(new Vec3(0,footHalfHeight,2.51),new Vec3(1.3,2*footHalfHeight,.14),new Quaternionf());
+        h.box(new Vec3(0,footHalfHeight,-2.3),new Vec3(1.1,2*footHalfHeight,.14),new Quaternionf());
         var shift=OrientedBox.rotate(pitch,new Vec3(0,0,travel));
         h.box(shift.add(0,1.46,-.75),new Vec3(.28,.13,1.3),pitch);
         for (double z:new double[]{-1.25,-.34})
