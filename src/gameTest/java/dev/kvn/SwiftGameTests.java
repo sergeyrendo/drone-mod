@@ -18,6 +18,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -29,6 +31,43 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public class SwiftGameTests {
     private static final InteractionHand HAND = InteractionHand.MAIN_HAND;
+
+    @GameTest(template="flight")
+    public static void fpvExplosionScale(GameTestHelper test) {
+        var world=test.getLevel();
+        var center=Vec3.atCenterOf(test.absolutePos(new BlockPos(5,5,5)));
+        var kvn=KvnMod.FLYING_DRONE.get().create(world);
+        var swift=KvnMod.SWIFT_ENTITY.get().create(world);
+        var drop=KvnMod.FALLING_GRENADE.get().create(world);
+        var radii=new java.util.ArrayList<Float>();
+        java.util.function.Consumer<ExplosionEvent.Start> capture=event->{
+            var source=event.getExplosion().getDirectSourceEntity();
+            if (source==kvn || source==swift || source==drop || source instanceof Hornet) {
+                radii.add(event.getExplosion().radius());
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(ExplosionEvent.Start.class,capture);
+        try {
+            kvn.setPos(center);
+            kvn.crashExplosion(world);
+            for (var variant:WingVariant.values()) {
+                var wing=variant.aircraftType().create(world);
+                wing.setPos(center);
+                wing.crashExplosion(world);
+            }
+            for (var kind:List.of(Grenade.Kind.PG_7,Grenade.Kind.PG_7VL,Grenade.Kind.OFSP_25,Grenade.Kind.TBG_7V))
+                GrenadeBurst.detonate(world,swift,null,center,kind);
+            GrenadeBurst.detonate(world,drop,null,center,Grenade.Kind.OFSP_25);
+        } finally {
+            NeoForge.EVENT_BUS.unregister(capture);
+        }
+        float[] expected={2/1.5f,2,2,2,2/1.5f,2.8f/1.5f,2.4f,2.8f,3.6f};
+        test.assertTrue(radii.size()==expected.length,"Explosion events "+radii);
+        for (int i=0;i<expected.length;i++)
+            test.assertTrue(Math.abs(radii.get(i)-expected[i])<.0001f,"Unexpected blast strength "+radii);
+        test.succeed();
+    }
 
     private static FakePlayer pilot(GameTestHelper test) {
         var player = new FakePlayer(test.getLevel(), new GameProfile(UUID.randomUUID(), "swift-test"));
@@ -407,11 +446,15 @@ public class SwiftGameTests {
         var craft = place(test, player);
         player.setItemInHand(HAND, new ItemStack(KvnMod.SWIFT_PODS.getFirst().get()));
         craft.interact(player, HAND);
-        var front = test.spawn(EntityType.IRON_GOLEM, 5, 3, 8);
-        var rear = test.spawn(EntityType.IRON_GOLEM, 5, 3, 2);
+        // The new standard Swift radius reaches 2.67 blocks. Compare directional
+        // damage at equal ranges inside it and verify the previous edge is clear.
+        var front = test.spawn(EntityType.IRON_GOLEM, 5, 3, 7);
+        var rear = test.spawn(EntityType.IRON_GOLEM, 5, 3, 3);
+        var outside = test.spawn(EntityType.IRON_GOLEM, 8, 3, 5);
         craft.detonate(test.getLevel(), 0, craft.position().add(0, 0.3, 0), player);
         test.assertTrue(front.getHealth() < rear.getHealth() && rear.getHealth() < rear.getMaxHealth(),
                 "Shaped charge should deal more damage in front of the frame");
+        test.assertTrue(outside.getHealth()==outside.getMaxHealth(),"Swift still damages the old radius");
         test.succeed();
     }
 

@@ -159,6 +159,10 @@ public final class FlightClientBenchmark {
                     throw new AssertionError("Carriage did not move and reset");
             }
             if (FIBER) dev.kvn.client.FiberCheck.inspect(mc,capture,fpv.getId());
+            if (WING && capture.equals("reel.png")) {
+                dev.kvn.client.FiberCheck.inspect(mc,"fiber-port.png",fpv.getId());
+                if (VOXY_FPV) dev.kvn.client.FiberCheck.overlay(mc);
+            }
             if (WING && (capture.endsWith("-104.png") || capture.endsWith("-132.png")))
                 dev.kvn.client.LaptopCheck.inspect(mc,capture.endsWith("-132.png") ? targetId : -1);
             if (WING && capture.endsWith("-120.png")) dev.kvn.client.LaptopCheck.cancelled(mc);
@@ -450,6 +454,26 @@ public final class FlightClientBenchmark {
                     pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                     System.out.println("Wing check " + variant + " complete");
                 }
+                case 137 -> {
+                    brickPad(pilot);
+                    var pad=new BlockPos(x-8,180,z+8);
+                    fpv=level.getEntitiesOfClass(Drone.class,new net.minecraft.world.phys.AABB(pad)).getFirst();
+                    var anchor=pad.offset(-2,0,5);
+                    level.setBlockAndUpdate(anchor,KvnMod.FIBER_MODEM.get().defaultBlockState());
+                    if (!((FiberModem.Port)level.getBlockEntity(anchor)).connect(pilot,fpv,5000))
+                        throw new AssertionError("Test spool missing");
+                    pilot.teleportTo(level,fpv.getX()+.18,180,fpv.getZ()+2.18,173,41);
+                }
+                case 163 -> capture="reel.png";
+                case 176 -> {
+                    pilot.teleportTo(level,fpv.getX()-.36,180,fpv.getZ()+2.52,192,34);
+                }
+                case 193 -> capture="reel-side.png";
+                case 200 -> {
+                    level.removeBlock(new BlockPos(x-10,180,z+13),false);
+                    for (var craft:level.getEntitiesOfClass(Drone.class,new net.minecraft.world.phys.AABB(
+                            x-10,179,z+5,x-4,182,z+11))) craft.discard();
+                }
             }
             ticks++;
             return;
@@ -664,6 +688,9 @@ public final class FlightClientBenchmark {
                 pilot.teleportTo(world,269.5,151,200.5,215,18);
             }
             case 388 -> { if (VOXY_FPV) capture="fiber-voxy.png"; }
+            case 404 -> pilot.teleportTo(world,fpv.getX()+.25,fpv.getY()-1.24,fpv.getZ()-1.95,12,8);
+            case 415 -> capture="fiber-port.png";
+            case 417 -> pilot.teleportTo(world,269.5,151,200.5,215,18);
             case 425 -> capture="fiber-ready.png";
             case 438 -> {
                 System.out.println("FIBER blast id="+fpv.getId()+" removed="+fpv.isRemoved()+" current="+world.getEntity(fpv.getUUID()));

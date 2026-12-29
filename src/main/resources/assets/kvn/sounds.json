@@ -1,4 +1,5 @@
 {
+  "concussion_ring": {"subtitle":"subtitles.kvn.concussion_ring","sounds":["kvn:flight/concussion_ring"]},
   "flight_fpv_vl_blast": {"subtitle":"subtitles.kvn.flight_fpv_vl_blast","sounds":[{"name":"kvn:flight/fpv_vl_blast","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast2","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast3","attenuation_distance":3072}]},
   "flight_fpv_vl_blast_far": {"subtitle":"subtitles.kvn.flight_fpv_vl_blast","sounds":[{"name":"kvn:flight/fpv_vl_blast_far","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast2_far","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast3_far","attenuation_distance":3072}]},
   "flight_fpv_vl_blast_close": {"subtitle":"subtitles.kvn.flight_fpv_vl_blast","sounds":[{"name":"kvn:flight/fpv_vl_blast_close","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast2_close","attenuation_distance":3072},{"name":"kvn:flight/fpv_vl_blast3_close","attenuation_distance":3072}]},

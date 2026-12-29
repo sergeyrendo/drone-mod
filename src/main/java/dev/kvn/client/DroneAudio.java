@@ -50,6 +50,7 @@ public final class DroneAudio {
     private static final int HISTORY=128, MASK=HISTORY-1;
     private static final int TIMEOUT=FlightNoise.INTERVAL*3;
     private static final SoundSource CHANNEL=SoundSource.BLOCKS;
+    private static Ring ring;
     private final FlightMix mix=new FlightMix();
     private Voice near, far, low, high, wind, transition, accent;
     private final float[] history=new float[HISTORY];
@@ -153,6 +154,38 @@ public final class DroneAudio {
         int alpha=(int)Math.round(255*dark*mc.options.darknessEffectScale().get());
         var gui=event.getGuiGraphics();
         if (alpha>0) gui.fill(0,0,gui.guiWidth(),gui.guiHeight(),alpha<<24);
+    }
+
+    public static void shock(Vec3 point) {
+        var mc=Minecraft.getInstance();
+        if (mc.level==null || mc.player==null || !mc.player.isAlive()) return;
+        // Measure from the player, including ground-level blasts, even while
+        // their camera is attached to a vehicle or a distant FPV feed.
+        var eye=ear(mc);
+        double dy=point.y-Math.clamp(point.y,mc.player.getY(),eye.y);
+        double dx=point.x-eye.x, dz=point.z-eye.z;
+        double squared=dx*dx+dy*dy+dz*dz;
+        if (!(squared<=BlastShock.RADIUS*BlastShock.RADIUS)) return;
+        BlastShock.listener.hit(Math.sqrt(squared),blocked(mc,eye,point));
+        if (ring==null || ring.isStopped()) {
+            ring=new Ring();
+            mc.getSoundManager().play(ring);
+        }
+    }
+
+    private static final class Ring extends AbstractTickableSoundInstance {
+        Ring() {
+            super(SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(KvnMod.ID,"concussion_ring")),
+                    CHANNEL,SoundInstance.createUnseededRandom());
+            relative=true;
+            looping=true;
+            attenuation=SoundInstance.Attenuation.NONE;
+            volume=BlastShock.listener.ringing()*.3f;
+        }
+        @Override public void tick() {
+            if (!BlastShock.muffled()) stop();
+            else volume=Math.min(volume+.035f,BlastShock.listener.ringing());
+        }
     }
 
     static float farMix(double range, int radius, float cover) {
@@ -261,6 +294,7 @@ public final class DroneAudio {
         float gain=wave.gain*FlightMix.blastGain(distance,sound.radius());
         if (gain<.003f) return;
         boolean wall=blocked(mc,eye,p);
+        shock(p);
         if (wall) gain*=.48f;
         float t=Math.clamp(((float)distance-12)/80,0,1);
         float far=wall ? .97f+.03f*t : t*t*(3-2*t);
@@ -269,7 +303,6 @@ public final class DroneAudio {
         float pressure=sound==KvnMod.AIR_BLAST || sound==KvnMod.DROP_BLAST ? 0 : BlastShock.proximity(distance);
         var nearId=sound.near().get().getLocation();
         if (pressure>0) {
-            BlastShock.listener.hit(pressure,wall,wave.gain);
             var closeId=nearId.withSuffix("_close");
             if (mc.getSoundManager().getSoundEvent(closeId)!=null)
                 blast(mc,p,closeId,gain*(1-far)*pressure,wave.pitch,take);
@@ -518,6 +551,10 @@ public final class DroneAudio {
         voices.values().forEach(DroneAudio::silence);
         voices.clear();
         waves.clear();
+        if (ring!=null) {
+            Minecraft.getInstance().getSoundManager().stop(ring);
+            ring=null;
+        }
         BlastShock.listener.clear();
         clock=0;
         takes.clear();

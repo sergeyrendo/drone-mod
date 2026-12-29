@@ -38,7 +38,8 @@ public final class GrenadeParticles {
             var sound=FlightNoise.Blast.of(burst).sound();
             var point=burst.center().add(burst.impact().vector().scale(.08));
             DroneAudio.detonation(mc,sound,point,1,burst.impact().kind());
-            SkyParticles.aircraftBlast(burst.center(),burst.impact().round(),SkyParticles.AIRFRAME_BLAST_SCALE,burst.impact());
+            SkyParticles.aircraftBlast(burst.center(),burst.impact().round(),
+                    SkyParticles.AIRFRAME_BLAST_SCALE*GrenadeBurst.FPV_SCALE,burst.impact());
             return;
         }
         Vec3 p = burst.center();

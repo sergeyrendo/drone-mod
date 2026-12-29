@@ -26,6 +26,7 @@ import java.util.List;
 // One server result per explosion. Clients draw the same short paths without spawning extra entities.
 public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, SkyBurst impact, Origin origin) implements CustomPacketPayload {
     public enum Origin { GRENADE, FPV, KVN }
+    public static final float FPV_SCALE=1f/1.5f;
 
     public GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths) {
         this(center, kind, paths, null, Origin.GRENADE);
@@ -52,7 +53,8 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
             forward = new Vec3(swift.orientation(1).transformPositiveZ(new Vector3f()));
         }
         var calculator = kind.shaped() ? new DirectionalDamage(source, forward) : null;
-        var blast = new Explosion(level, source, null, calculator, center.x, center.y, center.z, kind.strength,
+        float strength=source instanceof Swift ? kind.strength*FPV_SCALE : kind.strength;
+        var blast = new Explosion(level, source, null, calculator, center.x, center.y, center.z, strength,
                 false, blocks, ParticleTypes.EXPLOSION, ParticleTypes.EXPLOSION_EMITTER, SoundEvents.GENERIC_EXPLODE);
         if (EventHooks.onExplosionStart(level, blast)) return;
         blast.explode();
@@ -98,7 +100,8 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
     private static List<Vec3> fragments(ServerLevel level, Entity source, Entity owner, Vec3 center, Grenade.Kind kind) {
         List<Vec3> paths = new ArrayList<>(kind.shards);
         if (kind.shards > 0) {
-            var nearby = level.getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(kind.reach + 1),
+            double reach=source instanceof Swift ? kind.reach*FPV_SCALE : kind.reach;
+            var nearby = level.getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(reach + 1),
                     e -> e.isAlive() && e.isPickable() && !e.isSpectator());
             var struck = new HashSet<LivingEntity>();
             float phase = level.random.nextFloat() * 360;
@@ -110,7 +113,7 @@ public record GrenadeBurst(Vec3 center, Grenade.Kind kind, List<Vec3> paths, Sky
                     case 1 -> -30;
                     default -> 18;
                 };
-                Vec3 end = center.add(Vec3.directionFromRotation(pitch, yaw).scale(kind.reach));
+                Vec3 end = center.add(Vec3.directionFromRotation(pitch, yaw).scale(reach));
                 end = level.clip(new ClipContext(center, end, ClipContext.Block.COLLIDER,
                         ClipContext.Fluid.NONE, source)).getLocation();
                 LivingEntity first = null;

@@ -144,9 +144,9 @@ public final class FlightSoundCheck {
         int t=clock++;
         var ear=mc.player.getEyePosition();
         if (t==0) decode(mc);
-        if (t==30) DroneAudio.explosion(mc,KvnMod.AIR_BLAST,ear,1,true);
+        if (t==30) DroneAudio.explosion(mc,KvnMod.AIR_BLAST,ear.add(0,15.1,0),1,true);
         if (t==40) {
-            if (BlastShock.muffled()) throw new AssertionError("Unexpected Igla shock");
+            if (BlastShock.muffled()) throw new AssertionError("Concussion past 15 blocks");
             DroneAudio.explosion(mc,KvnMod.KVN_BLAST,ear.add(0,3,0),1,false);
         }
         if (t==36 || t==43 || t==54 || t==112) {
@@ -168,8 +168,14 @@ public final class FlightSoundCheck {
                 throw new AssertionError(ex);
             }
         }
-        if (t==114) DroneAudio.explosion(mc,KvnMod.FPV_BLAST,ear.add(0,14,0),1,false);
+        if (t==114) DroneAudio.explosion(mc,KvnMod.FPV_BLAST,ear.add(0,15,0),1,false);
+        if (t==117) {
+            if (!BlastShock.muffled() || BlastShock.listener.darkness(0)<.4f)
+                throw new AssertionError("Missing shock at 15 blocks");
+            DroneAudio.shock(ear);
+        }
         if (t==126) {
+            if (starts.getOrDefault("concussion_ring",0)!=2) throw new AssertionError("Missing or stacked ringing "+starts);
             for (String id:new String[]{"flight_kvn_blast_close","flight_fpv_blast_close","flight_fpv_blast"})
                 if (starts.getOrDefault(id,0)!=1) throw new AssertionError(id);
             if (starts.containsKey("flight_kvn_blast") || starts.getOrDefault("flight_blast_echo",0)!=3)

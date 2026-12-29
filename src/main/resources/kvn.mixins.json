@@ -17,7 +17,9 @@
   ],
   "client": [
     "BlastSoundMixin",
+    "ExplosionShockMixin",
     "VoxyProjectionMixin",
+    "VoxyMessageMixin",
     "VoxyDetailMixin",
     "VoxyStairsMixin",
     "VoxyEntityMixin",

@@ -54,6 +54,9 @@ public final class FiberCable {
                         .setWriteMaskState(COLOR_WRITE).createCompositeState(false));
     }
     private static final double STEP = 0.5;
+    // Centre of the eight vertices on the rear ferrule in block/drone.obj,
+    // in the same 32-unit coordinates as the rotor pivots.
+    private static final float PORT_Y=10.65f, PORT_Z=-40.755f;
     private static final int LIMIT = NativeClient.FIBER_NODES;
     private final double[] nodes = new double[LIMIT * 6], floors = new double[LIMIT];
     private final Vec3 outlet;
@@ -246,13 +249,26 @@ public final class FiberCable {
                 CABLES.put(drone, fiber);
             }
             var pivot = drone.position().add(0, Drone.SCALE * 0.5, 0);
-            fiber.update(mc.level, local(pivot, drone.orientation(1), 0, 10.65f, -40.75f));
+            fiber.update(mc.level, port(pivot,drone.orientation(1)));
         }
     }
 
     private static Vec3 local(Vec3 pivot, Quaternionf rotation, float x, float y, float z) {
         Vector3f v = rotation.transform(new Vector3f(x, y - 16, z)).mul(Drone.SCALE / 32);
         return pivot.add(v.x, v.y, v.z);
+    }
+
+    static Vec3 port(Vec3 pivot,Quaternionf rotation) {
+        return local(pivot,rotation,0,PORT_Y,PORT_Z);
+    }
+
+    private static Vec3 renderPivot(Drone drone, CableView view, float t) {
+        // LevelRenderer interpolates xOld/yOld/zOld. The separate distant
+        // pass uses getPosition (xo/yo/zo), which can differ after a packet.
+        Vec3 base=view.thermal || VoxyView.separate(drone,view.eye) ? drone.getPosition(t)
+                : new Vec3(Mth.lerp(t,drone.xOld,drone.getX()),Mth.lerp(t,drone.yOld,drone.getY()),
+                        Mth.lerp(t,drone.zOld,drone.getZ()));
+        return base.add(0,Drone.SCALE*.5,0);
     }
 
     static boolean hasCables() {
@@ -303,14 +319,26 @@ public final class FiberCable {
             if (drone.level() != mc.level || drone.isRemoved() || drone.cableAnchor().isEmpty()) continue;
             var fiber = entry.getValue();
             fiber.drawLaid(mc, buffers, view, t);
-            var pivot = drone.getPosition(t).add(0, Drone.SCALE * 0.5, 0);
+            var pivot = renderPivot(drone,view,t);
             if (pivot.distanceToSqr(view.eye) > view.rangeSquared(256)
                     && (!view.distant || fiber.point(0,t).distanceToSqr(view.eye) > view.rangeSquared(256))) continue;
             Quaternionf rotation = drone.orientation(t);
-            Vec3 tail = local(pivot, rotation, 0, 10.65f, -40.75f);
+            Vec3 tail = port(pivot,rotation);
             var vertices = buffers.getBuffer(view.type());
             int light = view.light(mc, drone.blockPosition());
-            Vec3 from = tail;
+            // The fibre leaves axially before bending toward the first free
+            // node. If the drone turns back, route it around the lower lip.
+            Vec3 from = local(pivot,rotation,0,PORT_Y,PORT_Z-2.4f);
+            view.segment(vertices,light,tail,from);
+            Vec3 middle = fiber.point(fiber.count - 2, t);
+            Vec3 axis=from.subtract(tail).normalize();
+            double reverse=middle.subtract(from).dot(axis);
+            if (reverse<0) {
+                Vec3 clear=local(pivot,rotation,0,PORT_Y-4.2f,PORT_Z-2.7f);
+                Vec3 bend=from.lerp(clear,Mth.clamp(-reverse/.10,0,1));
+                view.segment(vertices,light,from,bend);
+                from=bend;
+            }
             // The first half-turn takes up slack, then the line climbs around the rear hub.
             int winding = drone.winding();
             float turns = Math.max(0, (Math.abs(winding) - 180) / 360f);
@@ -330,7 +358,6 @@ public final class FiberCable {
             }
             // Round the corners between particles without moving either plug.
             Vec3 previous = from;
-            Vec3 middle = fiber.point(fiber.count - 2, t);
             for (int i = fiber.count - 3; i >= 0; i--) {
                 Vec3 next = fiber.point(i, t);
                 Vec3 a = middle.lerp(previous, 0.22), b = middle.lerp(next, 0.22);

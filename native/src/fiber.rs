@@ -1,6 +1,6 @@
 //! Client-side paid-out fibre. Positions are doubles to keep sub-pixel motion
 //! at large world coordinates. Minecraft supplies collision heights at 20 Hz.
-use crate::arrays::{read, write};
+use crate::arrays::check;
 use jni_sys::{jclass, jdouble, jdoubleArray, jint, JNIEnv};
 
 const NODES: usize = 192;
@@ -8,14 +8,14 @@ const NODES: usize = 192;
 const STRIDE: usize = 6;
 type State = [f64; STRIDE * NODES];
 
-fn constrain(points: &mut State, i: usize, last: usize, limit: f64) {
+fn constrain(points: &mut State, i: usize, last: usize, limit: f64) -> bool {
     let a = i * STRIDE;
     let b = a + STRIDE;
     let delta: [f64; 3] = std::array::from_fn(|k| points[b + k] - points[a + k]);
     let d2 = delta.iter().map(|d| d * d).sum::<f64>();
     // A fibre pulls in tension but does not push when the aircraft turns back.
     if d2 <= limit * limit {
-        return;
+        return false;
     }
     let fraction = (1.0 - limit / d2.sqrt()) * if i == 0 || i + 1 == last { 1.0 } else { 0.5 };
     for k in 0..3 {
@@ -27,6 +27,7 @@ fn constrain(points: &mut State, i: usize, last: usize, limit: f64) {
             points[b + k] -= correction;
         }
     }
+    true
 }
 
 fn advance(points: &mut State, ground: &[f64; NODES], count: usize, step: f64) {
@@ -52,17 +53,24 @@ fn advance(points: &mut State, ground: &[f64; NODES], count: usize, step: f64) {
     }
     // Alternate sweep direction to propagate the moving spool's impulse
     // without biasing one end. Leave a small amount of slack between samples.
+    let limit = step * 1.025;
     for pass in 0..12 {
+        let mut changed = false;
         for j in 0..last {
             let i = if pass % 2 == 0 { last - j - 1 } else { j };
-            constrain(points, i, last, step * 1.025);
+            changed |= constrain(points, i, last, limit);
         }
         for (i, &floor) in ground.iter().enumerate().take(last).skip(1) {
             let y = i * STRIDE + 1;
             if points[y] < floor {
+                changed = true;
                 points[y] = floor;
                 points[y + 3] = points[y + 3].max(floor);
             }
+        }
+        // A slack run at rest needs no further tension or contact sweeps.
+        if !changed {
+            break;
         }
     }
 }
@@ -76,14 +84,28 @@ unsafe extern "system" fn Java_dev_kvn_client_NativeClient_fiber(
     count: jint,
     step: jdouble,
 ) {
-    let Some(mut points) = read::<{ STRIDE * NODES }>(env, state) else {
+    if !check(env, state, STRIDE * NODES) || !check(env, floors, NODES) {
         return;
-    };
-    let Some(ground) = read::<NODES>(env, floors) else {
+    }
+    let count = count as usize;
+    if !(3..=NODES).contains(&count) || !step.is_finite() || step <= 0. {
         return;
-    };
-    advance(&mut points, &ground, count as usize, step);
-    write(env, state, &points);
+    }
+    // Fixed-capacity Java arrays, variable active prefix. Do not copy the
+    // unused tail or write back either of the two pins owned by Minecraft.
+    let jni = &**env;
+    let mut points = [0.; STRIDE * NODES];
+    let mut ground = [0.; NODES];
+    jni.GetDoubleArrayRegion.unwrap()(env, state, 0, (count * STRIDE) as jint, points.as_mut_ptr());
+    jni.GetDoubleArrayRegion.unwrap()(env, floors, 0, count as jint, ground.as_mut_ptr());
+    advance(&mut points, &ground, count, step);
+    jni.SetDoubleArrayRegion.unwrap()(
+        env,
+        state,
+        STRIDE as jint,
+        ((count - 2) * STRIDE) as jint,
+        points[STRIDE..].as_ptr(),
+    );
 }
 
 #[cfg(test)]

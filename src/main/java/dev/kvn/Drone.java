@@ -618,7 +618,8 @@ public class Drone extends Entity {
 
     protected void crashExplosion(ServerLevel server) {
         // Both the sound and the volumetric flash come from the same client burst.
-        server.explode(this,null,null,getX(),getY(.5),getZ(),2.0f,false,Level.ExplosionInteraction.BLOCK,
+        float strength=getType()==KvnMod.FLYING_DRONE.get() ? 2f*GrenadeBurst.FPV_SCALE : 2f;
+        server.explode(this,null,null,getX(),getY(.5),getZ(),strength,false,Level.ExplosionInteraction.BLOCK,
                 false, ParticleTypes.SMOKE, ParticleTypes.LARGE_SMOKE,
                 net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.EMPTY));
     }

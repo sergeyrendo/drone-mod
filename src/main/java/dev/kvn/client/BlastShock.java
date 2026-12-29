@@ -3,9 +3,10 @@ package dev.kvn.client;
 import dev.kvn.KvnMod;
 import net.minecraft.client.resources.sounds.SoundInstance;
 
-/** Short, local effects of an arriving drone blast. One envelope per sense, in game ticks. */
+/** Short, local effects of a nearby explosion. One envelope per sense, in game ticks. */
 public final class BlastShock {
     static final BlastShock listener=new BlastShock();
+    static final double RADIUS=15;
     private static final int EYES=28, EARS=68;
     private float sight, hearing;
 
@@ -18,8 +19,11 @@ public final class BlastShock {
         return x*x*(3-2*x);
     }
 
-    void hit(float proximity,boolean wall,float gain) {
-        float strength=proximity*(wall ? .24f : 1)*Math.clamp(gain,0,1);
+    void hit(double distance,boolean wall) {
+        if (!(distance>=0 && distance<=RADIUS)) return;
+        // Keep the hit perceptible even at the inclusive outer edge. The
+        // longer bass crossfade is independent of the concussion radius.
+        float strength=(1-.4f*smooth((float)((distance-4)/(RADIUS-4))))*(wall ? .5f : 1);
         // A weaker, later hit must never prolong a stronger blackout.
         sight=Math.max(sight,EYES*strength);
         hearing=Math.max(hearing,EARS*strength);
@@ -33,6 +37,7 @@ public final class BlastShock {
     void clear() { sight=hearing=0; }
     float darkness(float partial) { return .82f*smooth((sight-partial)/EYES); }
     float worldGain() { return 1-.88f*smooth(hearing/EARS); }
+    float ringing() { return .14f*smooth(hearing/EARS); }
 
     public static boolean muffled() { return listener.hearing>0; }
 

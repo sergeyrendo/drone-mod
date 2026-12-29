@@ -4,6 +4,21 @@ import dev.kvn.Drone;
 import net.minecraft.client.Minecraft;
 
 public final class FiberCheck {
+    public static void overlay(Minecraft mc) {
+        var marker=net.minecraft.network.chat.Component.literal("KVN");
+        mc.player.displayClientMessage(marker,true);
+        mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                "[me.cx.vy.ct.ce.rg.hl.NodeManager]: Tried processing request for pos: 4@[-45, -1, 47] but its type was a request, ignoring!"),true);
+        try {
+            var message=net.minecraft.client.gui.Gui.class.getDeclaredField("overlayMessageString");
+            message.setAccessible(true);
+            if (!marker.equals(message.get(mc.gui))) throw new AssertionError("Voxy replaced an action bar message");
+            System.out.println("VOXY duplicate request suppressed, normal overlay retained");
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
     public static void inspect(Minecraft mc,String capture,int droneId) {
         if (capture.startsWith("fiber-rest-")) {
             var line = FiberCable.fallen(droneId);
@@ -22,7 +37,10 @@ public final class FiberCheck {
             if (!(e instanceof Drone drone) || drone.getId()!=droneId || drone.cableAnchor().isEmpty()) continue;
             var line=FiberCable.attached(drone);
             if (line==null) continue;
-            if (capture.equals("fiber-ready.png")) {
+            if (capture.equals("fiber-port.png") || capture.equals("fiber-ready.png")) {
+                var port=FiberCable.port(drone.position().add(0,Drone.SCALE*.5,0),drone.orientation(1));
+                if (line.sample(line.size()-1,1).distanceToSqr(port)>1e-8)
+                    throw new AssertionError("Cable detached from spool "+capture);
                 System.out.println("FIBER ready "+drone.getId()+" nodes="+line.size());
                 return;
             }

@@ -71,7 +71,8 @@ fn envelope() {
             r.v[15] = 1.;
             r.steps(300);
             r.show("cruise");
-            assert!((34.0..39.0).contains(&r.v[8].hypot(r.v[10])));
+            // Unmodified Hornet covered 36.26 blocks/s in this free-flight run.
+            assert!((r.v[8].hypot(r.v[10]) - 36.26 * 1.5).abs() < 1.);
             r.v[15] = 0.;
             r.steps(500);
             r.show("glide");
@@ -84,7 +85,7 @@ fn envelope() {
 }
 #[test]
 fn x_wings_leave_the_rail_hold_speed_slow_down_and_glide() {
-    for (model, min, max) in [(4, 18., 40.), (5, 17., 37.)] {
+    for (model, min, max) in [(4, 27., 60.), (5, 25.5, 55.5)] {
         let mut r = Run::new(model, 200);
         r.v[10] = 0.;
         r.v[15] = 0.65;
@@ -102,7 +103,7 @@ fn x_wings_leave_the_rail_hold_speed_slow_down_and_glide() {
         assert_eq!(r.out[47], 65.);
         r.v[15] = 1.;
         r.steps(1);
-        assert!(r.v[10] > cruise && r.v[10] < cruise + 0.7);
+        assert!(r.v[10] > cruise && r.v[10] < cruise + 1.);
         r.steps(120);
         r.show("maximum");
         assert!((r.v[8].hypot(r.v[10]) - max).abs() < 0.2 && r.v[9].abs() < 0.75);
@@ -144,7 +145,10 @@ fn x_wings_observe_straight_and_take_side_waypoints() {
             }
             r.v[26..29].copy_from_slice(&delta.to_array());
             r.steps(1);
-            assert_eq!(r.out[46], 0.);
+            assert_eq!(
+                r.out[46], 0.,
+                "model {model}, offset before tick {delta:?}, nearest {nearest}"
+            );
         }
         assert!(
             nearest < 2.,

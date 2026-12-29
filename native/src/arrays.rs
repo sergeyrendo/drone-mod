@@ -16,7 +16,7 @@ unsafe fn length(env: *mut JNIEnv, array: jarray) -> Option<usize> {
     }
 }
 
-unsafe fn check(env: *mut JNIEnv, array: jarray, n: usize) -> bool {
+pub(crate) unsafe fn check(env: *mut JNIEnv, array: jarray, n: usize) -> bool {
     match length(env, array) {
         Some(size) if size == n => true,
         Some(_) => {

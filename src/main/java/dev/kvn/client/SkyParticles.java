@@ -395,6 +395,8 @@ public final class SkyParticles {
         int step = setting==ParticleStatus.MINIMAL ? 4 : setting==ParticleStatus.DECREASED ? 2 : 1;
         Vec3 p = burst.point(), n = burst.vector().normalize();
         float range=(float)SkyEffectView.range(mc,p);
+        if (burst.kind()!=SHOT && burst.kind()!=SALVO && burst.kind()!=LAUNCH)
+            DroneAudio.shock(p);
         // The aircraft sends its own breakup snapshot. Only retire the projectile here.
         if (burst.kind()==HORNET_MISSILE) {
             PantsirMissileRenderer.finish(-(int)burst.round(),p);

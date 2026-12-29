@@ -9,6 +9,10 @@ use super::{
 use glam::{DQuat, DVec3};
 use std::f64::consts::PI;
 
+// Free-flight game speed. Keep the original seven-tick carriage motion, rotor
+// response and trim. World displacement, contacts and telemetry use actual speed.
+const WING_SPEED: f64 = 1.5;
+
 /// State local to one entity, independent of the Java VM and world queries.
 #[derive(Default, Clone, Copy)]
 pub struct Aircraft {
@@ -116,12 +120,18 @@ impl Aircraft {
         let net = v[46] != 0.;
         let fixed = f.spec.wing.is_some();
         let rail = fixed && v[24] < 7. && !net;
+        let travel_scale = if fixed && !rail && !net && c.armed && c.broken == 0 && charge > 0. {
+            WING_SPEED
+        } else {
+            1.
+        };
+        let inv_scale = travel_scale.recip();
         let selection = c.power;
         let speed = f
             .spec
             .wing
             .and_then(|w| w.speed_range)
-            .map(|[min, max]| min + (max - min) * selection);
+            .map(|[min, max]| (min + (max - min) * selection) * travel_scale);
         let camera_wing = fixed && model != HORNET;
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
@@ -148,11 +158,12 @@ impl Aircraft {
             } else {
                 wind::field(b.position, t, v[30].clamp(0., 25.), v[41].clamp(0., 2.))
             };
-            let air = b.q.conjugate() * (b.velocity - wind);
+            let air = b.q.conjugate() * (b.velocity - wind) * inv_scale;
             if let Some(target) = speed.filter(|_| c.armed) {
                 // The propeller animation and energy use follow the automatic drive.
-                c.power = (0.35 + 0.65 * selection + 0.05 * (target - b.velocity.length()))
-                    .clamp(0.1, 1.);
+                c.power =
+                    (0.35 + 0.65 * selection + 0.05 * (target - b.velocity.length()) * inv_scale)
+                        .clamp(0.1, 1.);
             }
             let motor_input = if fixed {
                 [c.power.sqrt(), 0., 0., 0.]
@@ -179,9 +190,10 @@ impl Aircraft {
                 let point = (v[25] != 0. && !observing && !tracking && !release).then_some(p);
                 let surface = wing::aerodynamic(b, &f, wing, air, &c, point);
                 load.force += surface.force;
-                // The X wings trim out propeller roll so a neutral stick holds
-                // a straight course. During lock the bank comes from follow().
+                // Trim out propeller reaction and its yaw coupling during
+                // pitch changes. The aerodynamic controls still steer both axes.
                 if model != HORNET {
+                    load.torque.y = 0.;
                     load.torque.z = 0.;
                 }
                 if tracking && !release && c.armed {
@@ -206,12 +218,13 @@ impl Aircraft {
             } else {
                 b.q * load.force - DVec3::Y * (G * f.mass)
             };
-            let mut acceleration = force / f.mass;
+            let mut acceleration = force / f.mass * travel_scale;
             if let Some(target) = speed.filter(|_| !rail && c.armed && c.broken == 0) {
                 // Change only speed along the current path. Bank, lift, wind drift
                 // and the collision solver keep control of the direction of travel.
                 let path = b.velocity.normalize_or_zero();
-                let change = ((target - b.velocity.length()) * 5.).clamp(-12., 12.);
+                let ramp = 12. * travel_scale;
+                let change = ((target - b.velocity.length()) * 5.).clamp(-ramp, ramp);
                 acceleration += path * (change - acceleration.dot(path));
             }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
@@ -229,7 +242,11 @@ impl Aircraft {
                     } else {
                         0.
                     };
-                    t * t * (3. - 2. * t) * (1. + 2.5 * near * near * (3. - 2. * near))
+                    // Preserve turn radius at the higher game speed without
+                    // stacking a second multiplier on tight camera turns.
+                    t * t
+                        * (3. - 2. * t)
+                        * travel_scale.max(1. + 2.5 * near * near * (3. - 2. * near))
                 };
                 wing::follow(b, offset, dt, response);
             }

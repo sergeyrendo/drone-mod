@@ -44,20 +44,25 @@ public final class NativeClientTest {
         for (int i=0;i<300;i++)
             assert BlastShock.proximity(i/10.)>=BlastShock.proximity((i+1)/10.);
         var shock=new BlastShock();
-        shock.hit(1,true,1);
-        assert shock.worldGain()>.8f && shock.darkness(0)<.15f;
-        shock.hit(1,false,1);
+        shock.hit(15.001,false);
+        assert shock.worldGain()==1 && shock.darkness(0)==0 && shock.ringing()==0;
+        shock.hit(15,false);
+        assert shock.worldGain()<.5f && shock.darkness(0)>.5f && shock.ringing()>0;
+        shock.clear();
+        shock.hit(1,true);
+        assert shock.worldGain()>.5f && shock.darkness(0)<.45f;
+        shock.hit(1,false);
         assert shock.worldGain()<.13f && shock.darkness(0)>.8f;
         for (int i=0;i<68;i++) {
             float gain=shock.worldGain(), light=shock.darkness(0);
-            if (i==4) shock.hit(.1f,false,1);
+            if (i==4) shock.hit(15,false);
             assert shock.darkness(.5f)<=light;
             shock.tick();
             assert shock.worldGain()>=gain && shock.darkness(0)<=light;
             if (i==27) assert shock.darkness(0)==0 && shock.worldGain()<1;
         }
-        assert shock.worldGain()==1;
-        shock.hit(1,false,1);
+        assert shock.worldGain()==1 && shock.ringing()==0;
+        shock.hit(1,false);
         shock.clear();
         assert shock.worldGain()==1 && shock.darkness(0)==0;
     }
@@ -475,9 +480,11 @@ public final class NativeClientTest {
         points[1] = points[7] = points[10] = points[13] = 2;
         points[6] = points[9] = 0.45;
         points[12] = 0.9;
+        points[18] = 142;
         NativeClient.fiber(points, floors, 3, 0.5);
         assert points[1] == 2 && points[13] == 2 && points[7] < 2;
         assert points[10] == 2 && points[12] == 0.9;
+        assert points[18]==142;
         try {
             NativeClient.fiber(points, new double[1], 3, 0.5);
             throw new AssertionError("short floor array accepted");
