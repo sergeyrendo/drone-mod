@@ -86,7 +86,6 @@ function item(rotation, scale) {
 
 const hornet = read('hornet','Hornet/Hornet-Silver-Starlink');
 const launcher = read('hornet_launcher','DARTS/Пусковые/Launcher-Frame-16x');
-const laptop = read('laptop','Оборудование/Экраны и кабели/Laptop-16x');
 const body = ([x,y,z])=>[x,y-6.02,z];
 const prop = hornet.elements.find(e=>e.name.includes('Винт'));
 assert(prop);
@@ -95,24 +94,12 @@ exportPart(hornet,'propeller',[prop],body);
 exportPart(hornet,'hornet',hornet.elements,body,item([38,-36,0],0.36));
 exportPart(launcher,'hornet_launcher',launcher.elements,([x,y,z])=>[x,y-18,z],item([15,-56,0],0.19));
 
-const hinge = laptop.groups.find(g=>g.name.includes('Крышка'));
+// The articulated Fieldbook and its materials are exported by fieldbook.mjs.
 const ids = new Set();
 function collect(node) {
     if (typeof node === 'string') ids.add(node);
     else node.children.forEach(collect);
 }
-collect(laptop.outliner.find(n=>n.uuid===hinge.uuid));
-const lid = e=>ids.has(e.uuid);
-assert.equal(laptop.elements.filter(lid).length,58);
-const relative = p=>p.map((x,i)=>x-hinge.origin[i]);
-exportPart(laptop,'keyboard',laptop.elements.filter(e=>!lid(e)),relative);
-exportPart(laptop,'lid',laptop.elements.filter(lid),relative);
-exportPart(laptop,'laptop',laptop.elements, (p,e)=>{
-    const [x,y,z]=relative(p);
-    const a=lid(e) ? hinge.rotation[0]*Math.PI/180 : 0;
-    return [x,y*Math.cos(a)-z*Math.sin(a)-3,y*Math.sin(a)+z*Math.cos(a)+4];
-},item([18,-28,0],0.79));
-
 const desk = read('display','Оборудование/Экраны и кабели/Display-USB-C-HDMI-16x');
 function group(name) {
     const uuid = desk.groups.find(g=>g.name===name).uuid;

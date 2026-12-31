@@ -61,10 +61,12 @@ final class EquipmentBounds {
             h.box(new Vec3(0,.17,-.04).scale(s),new Vec3(.16,.3,.12).scale(s),new Quaternionf());
             h.box(new Vec3(0,.035,0).scale(s),new Vec3(.67,.07,.42).scale(s),new Quaternionf());
         } else {
-            h.box(new Vec3(0,.078,.045).scale(s),new Vec3(.99,.156,.807).scale(s),new Quaternionf());
-            var lid=new Quaternionf().rotationX((float)Math.toRadians(-13.5));
-            var center=OrientedBox.rotate(lid,new Vec3(0,.322,0)).add(0,2.26/16,-4.92/16);
-            h.box(center.scale(s),new Vec3(.968,.651,.091).scale(s),lid);
+            h.box(new Vec3(0,.872,0).scale(s/16),new Vec3(16.01,1.744,11.6).scale(s/16),new Quaternionf());
+            h.box(new Vec3(0,.808,6.074).scale(s/16),new Vec3(9.152,1.137,1.206).scale(s/16),new Quaternionf());
+            var lid=new Quaternionf().rotationX((float)Math.toRadians(VideoDevice.LID_OPEN));
+            var center=OrientedBox.rotate(lid,new Vec3(0,5.655,-.32).scale(1./16))
+                    .add(0,VideoDevice.HINGE_Y,VideoDevice.HINGE_Z);
+            h.box(center.scale(s),new Vec3(16.012,10.94,1.086).scale(s/16),lid);
         }
         return new ModelBounds(h.parts);
     }

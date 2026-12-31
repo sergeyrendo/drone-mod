@@ -2,12 +2,16 @@ package dev.kvn;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -24,6 +28,41 @@ public class WingGameTests {
         player.getAbilities().instabuild = false;
         player.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 3, 5))));
         return player;
+    }
+
+    @GameTest(template = "flight")
+    public static void fieldbookAndExternalMonitor(GameTestHelper test) {
+        var player=pilot(test);
+        var level=test.getLevel();
+        var devices=new VideoDevice[2];
+        for (int i=0;i<2;i++) {
+            var base=test.absolutePos(new BlockPos(3,2,7+i*2));
+            level.setBlockAndUpdate(base,Blocks.STONE.defaultBlockState());
+            var hit=new BlockHitResult(Vec3.atBottomCenterOf(base.above()),Direction.UP,base,false);
+            var item=i==0 ? KvnMod.LAPTOP.get() : KvnMod.MONITOR.get();
+            player.setItemInHand(MAIN_HAND,new ItemStack(item));
+            player.setShiftKeyDown(true);
+            test.assertTrue(item.useOn(new UseOnContext(player,MAIN_HAND,hit)).consumesAction(),"Desk placement "+i);
+            player.setShiftKeyDown(false);
+            devices[i]=level.getEntitiesOfClass(VideoDevice.class,new AABB(base.above())).getFirst();
+        }
+        var laptop=devices[0];
+        var monitor=devices[1];
+        player.setItemInHand(MAIN_HAND,new ItemStack(KvnMod.VIDEO_CABLE.get()));
+        laptop.interact(player,MAIN_HAND);
+        monitor.interact(player,MAIN_HAND);
+        test.assertTrue(laptop.other()==monitor && monitor.other()==laptop,"Cable to Fieldbook");
+        var frame=test.spawn(KvnMod.LAUNCHER_ENTITY.get(),7,3,7);
+        player.setItemInHand(MAIN_HAND,new ItemStack(WingVariant.LANCET.aircraftItem()));
+        frame.interact(player,MAIN_HAND);
+        player.setItemInHand(MAIN_HAND,ItemStack.EMPTY);
+        laptop.interact(player,MAIN_HAND);
+        var craft=FlightControl.find(level,VideoDevice.controls(player));
+        test.assertTrue(craft instanceof Hornet wing && wing.awaitingStart(),"Desk laptop connection");
+        test.assertTrue(FlightControl.find(level,monitor.other().video())==craft,"Monitor feed");
+        new FlightControl.StartWing(craft.getId()).handle(player);
+        test.assertTrue(!((Hornet)craft).awaitingStart(),"Y from Fieldbook");
+        test.succeed();
     }
 
     @GameTest(template = "flight")

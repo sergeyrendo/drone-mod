@@ -21,7 +21,7 @@ import java.awt.*;
 import java.util.Locale;
 
 final class HornetHud {
-    static final int W = 960, H = 590;
+    static final int W = 960, H = 558; // Fieldbook glass, 13.84 × 8.052 model pixels
     private static final int CX = W/2, CY = H/2;
     private static final InstrumentPanel PANEL = new InstrumentPanel("hornet", W, H);
     private static final InstrumentPanel CURSOR = new InstrumentPanel("hornet/cursor", 24, 30, 4);

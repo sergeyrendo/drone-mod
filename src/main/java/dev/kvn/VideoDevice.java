@@ -28,6 +28,9 @@ import java.util.UUID;
 /** A placed laptop retains the actual controller stack. The monitor only mirrors its video. */
 public final class VideoDevice extends Entity {
     public static final float SCALE = 0.71f;
+    // Fieldbook-16x hinge, in the same coordinates as the placed model.
+    public static final double HINGE_Y = 1.995/16, HINGE_Z = -5.235/16;
+    public static final float LID_OPEN = -19f;
     private static final int CABLE_LENGTH = 8;
     private static final int VIEW_DISTANCE = 12;
     private static final EntityDataAccessor<Integer> OTHER = SynchedEntityData.defineId(VideoDevice.class, EntityDataSerializers.INT);
@@ -155,7 +158,9 @@ public final class VideoDevice extends Entity {
             if (FlightControl.saved(server, device) instanceof Hornet craft) {
                 FlightControl.activate(server,device,craft);
             } else {
-                var frame = level().getEntitiesOfClass(Launcher.class, getBoundingBox().inflate(8),
+                // ModelBounds keeps its exact parts after inflation for hit tests.
+                // The radio link needs a proximity search independent of those parts.
+                var frame = level().getEntitiesOfClass(Launcher.class, new AABB(position(),position()).inflate(8),
                         f->f.distanceToSqr(this)<=64 && f.readyFor(server)).stream()
                         .min(Comparator.comparingDouble(f->f.distanceToSqr(this))).orElse(null);
                 if (frame == null) player.displayClientMessage(Component.translatable("kvn.video.frame"),true);

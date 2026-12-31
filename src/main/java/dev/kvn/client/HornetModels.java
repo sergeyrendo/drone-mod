@@ -1,6 +1,5 @@
 package dev.kvn.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import dev.kvn.Hornet;
@@ -191,9 +190,9 @@ public final class HornetModels {
             } else {
                 part(laptop,SOCKET,pose,buffers,light);
                 if (other != null) part(laptop,USB,pose,buffers,light);
-                pose.translate(0,2.26/16,-4.92/16);
+                pose.translate(0,VideoDevice.HINGE_Y,VideoDevice.HINGE_Z);
                 part(laptop,BASE,pose,buffers,light);
-                pose.mulPose(Axis.XP.rotationDegrees(-13.5f));
+                pose.mulPose(Axis.XP.rotationDegrees(VideoDevice.LID_OPEN));
                 part(laptop,LID,pose,buffers,light);
                 if (Display.onRadio(unit.video())) Display.drawRadio(pose,buffers);
             }
@@ -235,36 +234,12 @@ public final class HornetModels {
         return t*t*(3-2*t);
     }
 
-    static void laptop(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light,
-                       float open, float raise, boolean firstPerson) {
-        if (firstPerson) {
-            var projection = RenderSystem.getProjectionMatrix();
-            // At full extension the glass is perpendicular to the view. Fit its actual
-            // 13.817 x 8.483 aperture even when changing hand FOV or aspect ratio.
-            float distance = 0.66f;
-            float fit = 2*distance*Math.min(0.94f/(0.86356f*projection.m00()), 0.91f/(0.53019f*projection.m11()));
-            float size = Mth.lerp(raise, 0.70f, fit);
-            pose.translate(0, Mth.lerp(raise, -0.25f, -5.23f/16*fit),
-                    Mth.lerp(raise, -1.12f, -distance-0.54f/16*fit));
-            pose.scale(size, size, size);
-            pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(raise, 21f, 13.5f)));
-        } else {
-            pose.translate(0, -0.08f*raise, -0.25f + 0.28f*raise);
-            pose.scale(0.84f,0.84f,0.84f);
-        }
+    static void laptop(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light, float angle) {
         part(stack, BASE, pose, buffers, light);
-        if (firstPerson) Grip.arm(pose,buffers,light,false,-0.41f,-0.08f,0.35f);
         pose.pushPose();
-        pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(open, 90f, -13.5f)));
+        pose.mulPose(Axis.XP.rotationDegrees(angle));
         part(stack, LID, pose, buffers, light);
         if (Display.onRadio(stack)) Display.drawRadio(pose,buffers);
         pose.popPose();
-        if (firstPerson) {
-            float reach = ease(open*7) * (1-ease((open-0.62f)/0.38f));
-            float angle = Mth.lerp(open,90f,-13.5f) * Mth.DEG_TO_RAD;
-            Grip.arm(pose,buffers,light,true,0.41f-0.11f*reach,
-                    Mth.lerp(reach,-0.08f,0.61f*Mth.cos(angle)),
-                    Mth.lerp(reach,0.35f,0.61f*Mth.sin(angle)+0.04f));
-        }
     }
 }

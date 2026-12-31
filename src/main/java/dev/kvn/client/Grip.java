@@ -70,21 +70,16 @@ public final class Grip implements IClientItemExtensions {
     static void poseArms(HumanoidModel<?> model, LivingEntity player, HumanoidArm arm) {
         ItemStack stack = player.getMainHandItem();
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        if (stack.is(KvnMod.LAPTOP.get())) {
+            Fieldbook.arms(model,player,partial);
+            return;
+        }
         float press = press(stack, partial);
         float raise = raise(player, stack, partial);
         float angle = -1.12f - 0.31f * raise;
         if (stack.getItem() instanceof Chuyka) {
             model.rightArm.setRotation(-1.16f, -0.23f, 0);
             model.leftArm.setRotation(-1.16f, 0.23f, 0);
-            return;
-        }
-        if (stack.is(KvnMod.LAPTOP.get())) {
-            float open = lid(stack, partial);
-            float reach = Mth.sin(open * Mth.PI);
-            model.rightArm.setRotation(angle - reach*0.66f, -0.07f - reach*0.23f, 0);
-            model.leftArm.setRotation(angle, 0.07f, 0);
-            model.head.xRot = Mth.lerp(open,model.head.xRot,0.61f - raise*0.29f);
-            model.head.yRot *= 1-open;
             return;
         }
         if (stack.is(KvnMod.RC_PRO.get())) angle += 0.20f * raise;
@@ -112,20 +107,7 @@ public final class Grip implements IClientItemExtensions {
         return Mth.sin(t * Mth.PI);
     }
 
-    private static float laptopTime(ItemStack stack, float partial) {
-        float t = elapsed(stack, "PressedAt", partial);
-        if (FlightControl.powered(stack)) return t;
-        return StackData.has(stack) ? StackData.read(stack).getInt("OpenTicks")-t : 0;
-    }
-
-    private static float lid(ItemStack stack, float partial) {
-        return HornetModels.ease(laptopTime(stack, partial)/13);
-    }
-
     private static float raise(LivingEntity player, ItemStack stack, float partial) {
-        if (stack.is(KvnMod.LAPTOP.get())) {
-            return HornetModels.ease((laptopTime(stack,partial)-10)/12);
-        }
         var goggles = player.getItemBySlot(EquipmentSlot.HEAD);
         if (goggles.is(KvnMod.FPV_GOGGLES.get()) && (!stack.is(KvnMod.RC_PRO.get())
                 || (FlightControl.find(player.level(), stack) instanceof dev.kvn.Mavic craft && FlightControl.paired(goggles, craft)))) return 0;
@@ -173,6 +155,10 @@ public final class Grip implements IClientItemExtensions {
                 vanilla.render(pose, buffers, light, player, walk, amount, partial, age, yaw, pitch);
                 return;
             }
+            if (stack.is(KvnMod.LAPTOP.get())) {
+                Fieldbook.render(player,pose,buffers,light,partial,false);
+                return;
+            }
             float up = raise(player, stack, partial);
             pose.pushPose();
             pose.translate(0, getParentModel().rightArm.y / 16f + 0.25f - up * 0.18f, -0.59f - up * 0.095f);
@@ -182,8 +168,6 @@ public final class Grip implements IClientItemExtensions {
                 pose.scale(0.82f, 0.82f, 0.82f);
                 pose.translate(0, 0.25, 0);
                 ChuykaModel.render(stack, pose, buffers, light);
-            } else if (stack.is(KvnMod.LAPTOP.get())) {
-                HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, false);
             } else if (stack.is(KvnMod.RC_PRO.get())) {
                 pose.translate(0, -0.13f * up, 0.05f * up);
                 pose.mulPose(Axis.XP.rotationDegrees(-43 - up * 7));
@@ -212,8 +196,7 @@ public final class Grip implements IClientItemExtensions {
         if (stack.getItem() instanceof Chuyka) {
             ChuykaModel.firstPerson(stack, pose, buffers, light, partial);
         } else if (stack.is(KvnMod.LAPTOP.get())) {
-            float up = raise(Minecraft.getInstance().player, stack, partial);
-            HornetModels.laptop(stack, pose, buffers, light, lid(stack, partial), up, true);
+            Fieldbook.render(Minecraft.getInstance().player,pose,buffers,light,partial,true);
         } else if (stack.is(KvnMod.RC_PRO.get())) {
             float up = raise(Minecraft.getInstance().player, stack, partial);
             var projection = RenderSystem.getProjectionMatrix();

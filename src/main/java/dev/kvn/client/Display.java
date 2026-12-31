@@ -400,9 +400,9 @@ public final class Display {
         }
         if (radio.is(KvnMod.LAPTOP.get())) {
             // Glass coordinates are relative to the hinge, including the lid animation.
-            float x = 6.9085f / 16, bottom = 0.9885f / 16, top = 9.4715f / 16;
+            float x = Fieldbook.HALF_WIDTH, bottom = Fieldbook.BOTTOM, top = Fieldbook.TOP;
             pose.pushPose();
-            pose.translate(0, 0, 0.54 / 16 - 0.599);
+            pose.translate(0, 0, Fieldbook.GLASS_Z - 0.599);
             vertex(v, pose, -x, bottom, 0, 0);
             vertex(v, pose, x, bottom, 1, 0);
             vertex(v, pose, x, top, 1, 1);

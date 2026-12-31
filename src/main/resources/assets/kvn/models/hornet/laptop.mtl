@@ -1,4 +1,134 @@
-newmtl shell
+newmtl t0
 Ka 0 0 0
 Kd 1 1 1
 map_Kd kvn:block/laptop
+
+newmtl t1
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/02_trim
+
+newmtl t2
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/03_inserts
+
+newmtl t3
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/04_armour
+
+newmtl t4
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/deck_left
+
+newmtl t5
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/deck_centre
+
+newmtl t6
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/deck_right
+
+newmtl t7
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/guard
+
+newmtl t8
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/05_trackpad
+
+newmtl t9
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_top1
+
+newmtl t10
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_top2
+
+newmtl t11
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_top3
+
+newmtl t12
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_bottom1
+
+newmtl t13
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_bottom2
+
+newmtl t14
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/glass_bottom3
+
+newmtl t15
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_01
+
+newmtl t16
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_02
+
+newmtl t17
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_03
+
+newmtl t18
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_04
+
+newmtl t19
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_05
+
+newmtl t20
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_06
+
+newmtl t21
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_07
+
+newmtl t22
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_08
+
+newmtl t23
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_09
+
+newmtl t24
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/keys_10
+
+newmtl t25
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/function_1
+
+newmtl t26
+Ka 0 0 0
+Kd 1 1 1
+map_Kd kvn:block/fieldbook/function_2

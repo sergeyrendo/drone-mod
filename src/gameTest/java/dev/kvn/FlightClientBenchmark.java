@@ -297,6 +297,11 @@ public final class FlightClientBenchmark {
     }
 
     private static void checkWingInput(Minecraft mc, int step) {
+        if (step==15 || step==48) {
+            mc.options.setCameraType(step==15 ? net.minecraft.client.CameraType.THIRD_PERSON_FRONT
+                    : net.minecraft.client.CameraType.FIRST_PERSON);
+            return;
+        }
         var aircraft = (Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
         int thermal = aircraft.hasObservationCamera() ? GLFW.GLFW_KEY_R : GLFW.GLFW_KEY_V;
         switch (step) {
@@ -399,9 +404,21 @@ public final class FlightClientBenchmark {
             if (!level.addFreshEntity(vehicle)) throw new AssertionError("Test vehicle missing");
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
+        // Equip offline first. Starting the feed must not restart the lid animation.
+        if (age==11 && variant==WingVariant.LANCET)
+            pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.LAPTOP.get()));
+        if (variant==WingVariant.LANCET && (age==18 || age==21 || age==25 || age==30 || age==36))
+            capture="fieldbook-"+age+".png";
+        if (variant==WingVariant.BULAVA && !RAIL) {
+            if (age==15 || age==48) wingInput=age;
+            if (age==30 || age==36 || age==43) capture="fieldbook-front-"+age+".png";
+        }
         if (age == 25) {
-            var laptop = new ItemStack(KvnMod.LAPTOP.get());
-            pilot.setItemInHand(InteractionHand.MAIN_HAND, laptop);
+            var laptop = pilot.getMainHandItem();
+            if (!laptop.is(KvnMod.LAPTOP.get())) {
+                laptop=new ItemStack(KvnMod.LAPTOP.get());
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
+            }
             rail.launch(pilot, laptop);
             fpv = FlightControl.find(level, laptop);
         }
