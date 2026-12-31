@@ -85,13 +85,21 @@ public final class Airframe {
     private final AABB bounds;
 
     public Airframe(Drone drone, float partial) {
+        this(drone, partial, false);
+    }
+
+    Airframe(Drone drone, float partial, boolean simulation) {
         boolean client = drone.level().isClientSide;
         Vec3 base = client ? drone.getPosition(partial) : drone.position();
         int model = drone.flightModel();
         int layout = -1;
         float[] mounts = SOCKETS;
         Quaternionf attitude;
-        if (drone instanceof Mavic m) {
+        if (drone instanceof Hornet wing) {
+            var pose = simulation ? wing.physicsPose() : wing.modelPose(partial);
+            base = base.add(pose.offset());
+            attitude = pose.rotation();
+        } else if (drone instanceof Mavic m) {
             base = base.add(0, m.bodyOffset(), 0);
             layout = m.layout();
             attitude = m.orientation(partial);

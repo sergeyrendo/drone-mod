@@ -1305,7 +1305,13 @@ public class KvnGameTests {
         test.assertTrue(hull.pick(mavic, first.add(0, 3, 0), first.add(0, -3, 0)) != null, "ray missed the frame");
 
         var hornet = test.spawn(KvnMod.HORNET_ENTITY.get(), 9, 5, 9);
-        test.assertTrue(new Airframe(hornet, 1).boxes().size() == 15, "missing Hornet parts");
+        var parts = new Airframe(hornet, 1).boxes();
+        for (var part : java.util.List.of(OrientedBox.Part.BODY, OrientedBox.Part.ARM, OrientedBox.Part.POD,
+                OrientedBox.Part.CAMERA, OrientedBox.Part.MOTOR, OrientedBox.Part.RACK)) {
+            test.assertTrue(parts.stream().anyMatch(box -> box.part == part), "missing Hornet " + part);
+        }
+        test.assertTrue(parts.stream().filter(box -> box.part == OrientedBox.Part.BLADE).count() == 2,
+                "missing independent Hornet blades");
         test.assertTrue(hornet.flightVelocity(Vec3.ZERO, false).lengthSqr() > 0, "stationary Hornet");
         test.succeed();
     }

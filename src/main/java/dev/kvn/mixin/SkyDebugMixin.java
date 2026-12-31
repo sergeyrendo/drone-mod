@@ -2,6 +2,10 @@ package dev.kvn.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.kvn.Airframe;
+import dev.kvn.Hornet;
+import dev.kvn.Launcher;
+import dev.kvn.client.Display;
 import dev.kvn.SkyArmor;
 import dev.kvn.SkyContour;
 import dev.kvn.SkyHull;
@@ -20,6 +24,31 @@ abstract class SkyDebugMixin {
     @Inject(method = "renderHitbox", at = @At("HEAD"), cancellable = true)
     private static void kvn$drawArmor(PoseStack pose, VertexConsumer lines, Entity e, float partial,
                                       float red, float green, float blue, CallbackInfo ci) {
+        if (e instanceof Hornet || e instanceof Launcher) {
+            ci.cancel();
+            if (Display.capturing()) return;
+            var origin = e.getPosition(partial);
+            var boxes = e instanceof Hornet wing ? new Airframe(wing, partial).boxes()
+                    : ((Launcher)e).debugBoxes(partial);
+            for (var box : boxes) {
+                int color = switch (box.part) {
+                    case BLADE -> 0x54d8ff;
+                    case MOTOR -> 0xe7d15b;
+                    case CAMERA, POD -> 0xff794d;
+                    case ARM -> 0xbd9aff;
+                    default -> 0x7bffc3;
+                };
+                var p = box.center.subtract(origin);
+                var s = box.half;
+                pose.pushPose();
+                pose.translate(p.x, p.y, p.z);
+                pose.mulPose(box.rotation);
+                LevelRenderer.renderLineBox(pose, lines, -s.x, -s.y, -s.z, s.x, s.y, s.z,
+                        (color>>16)/255f, (color>>8&255)/255f, (color&255)/255f, .9f);
+                pose.popPose();
+            }
+            return;
+        }
         if (!(e instanceof SkyRanger sky)) return;
         ci.cancel();
         var mc = Minecraft.getInstance();

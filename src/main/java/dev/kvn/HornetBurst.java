@@ -13,8 +13,10 @@ public record HornetBurst(int id, WingVariant variant, Vec3 center, Vec3 velocit
     @Override public Type<HornetBurst> type() { return FlightControl.HORNET_BURST; }
 
     static void send(ServerLevel level, Hornet plane) {
-        var burst = new HornetBurst(plane.getId(), plane.variant(), plane.position().add(0,plane.variant().pivot(),0),
-                plane.getDeltaMovement(), plane.orientation(1), plane.rotorAngle(1), !plane.brokenRotor(0),
+        var pose = plane.modelPose(1);
+        var center = plane.position().add(0,plane.variant().pivot(),0).add(pose.offset());
+        var burst = new HornetBurst(plane.getId(), plane.variant(), center,
+                plane.getDeltaMovement(), pose.rotation(), plane.rotorAngle(1), !plane.brokenRotor(0),
                 plane.holes());
         GroundBurst.send(level,plane,burst.center,1.55f,.95,SkyBurst.VIEW_RANGE);
         var audio=new FlightNoise.Report(burst.center,FlightNoise.Blast.wing(burst.variant),1);

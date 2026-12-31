@@ -5,6 +5,7 @@ import dev.kvn.Drone;
 import dev.kvn.Drum;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
+import dev.kvn.Hornet;
 import dev.kvn.KvnMod;
 import dev.kvn.Mavic;
 import dev.kvn.OrientedBox;
@@ -80,6 +81,7 @@ public final class DroneHitboxes {
         var buffers = mc.renderBuffers().bufferSource();
         var lines = buffers.getBuffer(RenderType.lines());
         for (var drone : mc.level.getEntitiesOfClass(Drone.class,mc.player.getBoundingBox().inflate(debug ? 24 : 5))) {
+            if (drone instanceof Hornet) continue; // SkyDebugMixin draws the rail and the aircraft.
             if (!debug && (!(drone instanceof Mavic m) || m.layout()<0)) continue;
             for (var box : new Airframe(drone,partial).boxes()) {
                 boolean slot = box.part == OrientedBox.Part.SOCKET;

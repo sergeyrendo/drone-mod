@@ -297,6 +297,10 @@ public final class FlightClientBenchmark {
     }
 
     private static void checkWingInput(Minecraft mc, int step) {
+        if (step==12 || step==16) {
+            mc.getEntityRenderDispatcher().setRenderHitBoxes(step==12);
+            return;
+        }
         if (step==15 || step==48) {
             mc.options.setCameraType(step==15 ? net.minecraft.client.CameraType.THIRD_PERSON_FRONT
                     : net.minecraft.client.CameraType.FIRST_PERSON);
@@ -404,8 +408,15 @@ public final class FlightClientBenchmark {
             if (!level.addFreshEntity(vehicle)) throw new AssertionError("Test vehicle missing");
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
+        if (!RAIL) {
+            // The first model may take several server ticks to upload. Wait
+            // for a rendered frame before taking and retiring the debug view.
+            if (age==12 || age==16) wingInput=age;
+            if (age==13 && wingInput!=0 || age==15 && capture!=null) return;
+            if (age==14) capture="obb-"+variant.id()+".png";
+        }
         // Equip offline first. Starting the feed must not restart the lid animation.
-        if (age==11 && variant==WingVariant.LANCET)
+        if (age==(RAIL ? 11 : 16) && variant==WingVariant.LANCET)
             pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(KvnMod.LAPTOP.get()));
         if (variant==WingVariant.LANCET && (age==18 || age==21 || age==25 || age==30 || age==36))
             capture="fieldbook-"+age+".png";

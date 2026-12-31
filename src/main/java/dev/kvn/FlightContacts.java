@@ -69,7 +69,7 @@ final class FlightContacts {
                     e -> e.isAlive() && !e.isSpectator() && e.isPickable()).isEmpty()) return null;
             return new Airframe(drone, 1);
         }
-        Airframe hull = net == null ? new Airframe(drone, 1) : null;
+        Airframe hull = net == null ? new Airframe(drone, 1, true) : null;
         int parts = 2;
         if (hull != null) {
             parts = 0;
@@ -103,8 +103,8 @@ final class FlightContacts {
             part(offset.x, offset.y, offset.z, q, new Vec3(net.x, .012, net.z), 0);
         } else {
             var center = drone.position().add(0, pivot, 0);
-            // The first box in every Airframe is the unrotated fuselage.
-            // Rust uses its quaternion to undo visual interpolation.
+            // Wings use the authoritative aircraft attitude as the reference
+            // so the local wind deflection survives the simulation substeps.
             for (var box : hull.boxes()) {
                 if (box.part == OrientedBox.Part.SOCKET) continue;
                 int rotor = box.part == OrientedBox.Part.MOTOR || box.part == OrientedBox.Part.BLADE

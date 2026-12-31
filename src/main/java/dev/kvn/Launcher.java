@@ -79,6 +79,12 @@ public final class Launcher extends Entity {
         return EquipmentBounds.launcher(this,carriage,cargo);
     }
 
+    public java.util.List<OrientedBox> debugBoxes(float partial) {
+        double travel = slide(partial);
+        if (travel == carriage && getBoundingBox() instanceof ModelBounds bounds) return bounds.boxes;
+        return EquipmentBounds.launcher(this, travel, cargo).boxes;
+    }
+
     @Override public void tick() {
         super.tick();
         double next=slide(1);

@@ -180,65 +180,56 @@ impl<'a> Frame<'a> {
         }
     }
 
-    #[expect(
-        clippy::approx_constant,
-        reason = "Preserve the model's 3.14-unit wingtip depth and 0.3927 rotor offset"
-    )]
     fn hornet(&mut self) {
         // Split the taper so the tail and wing tips don't acquire a fuselage-sized box.
-        self.add(Body, 0, [0., 6., 1.], [3.95, 3.75, 18.]);
-        self.add(Body, 1, [0., 6., 13.], [3.35, 3.1, 6.]);
-        self.add(Pod, 0, [0., 6.12, 18.], [2.45, 2.25, 4.6]);
-        self.add(Camera, 0, [0., 6.43, 21.42], [1.8, 1.52, 2.36]);
-        self.add(Body, 2, [0., 6., -11.5], [2.8, 2.6, 7.]);
-        self.add(Body, 3, [0., 6., -17.], [1.65, 1.55, 4.3]);
-        self.add(Rack, 0, [0., 8.66, 0.46], [6.34, 1.55, 8.41]);
+        self.add(Body, 0, [0., 6.06, 1.], [4.22, 3.9, 18.]);
+        self.add(Body, 1, [0., 6.06, 11.5], [3.86, 3.72, 3.]);
+        self.add(Body, 1, [0., 6.16, 14.5], [3.42, 3.38, 3.]);
+        self.add(Pod, 0, [0., 6.12, 17.], [2.92, 2.72, 2.]);
+        self.add(Pod, 0, [0., 6.15, 19.15], [2.45, 2.54, 2.3]);
+        self.add(Camera, 0, [0., 6.43, 21.42], [1.8, 1.92, 2.36]);
+        self.add(Body, 2, [0., 6.13, -9.1], [3.65, 3.62, 2.2]);
+        self.add(Body, 2, [0., 6.11, -12.6], [3.4, 3.04, 4.8]);
+        self.add(Body, 3, [0., 6.14, -16.25], [2.22, 2.22, 2.5]);
+        self.add(Body, 3, [0., 6., -18.325], [1.65, 1.55, 1.65]);
+        self.add(Body, 4, [0., 7.1, -18.4], [1.46, 0.8, 1.]);
+        self.add(Rack, 0, [0., 8.66, 0.46], [6.34, 1.55, 8.45]);
         for (i, side) in [-1., 1.].into_iter().enumerate() {
-            self.add(Arm, i, [side * 11.25, 7.35, 0.48], [19.5, 1.02, 4.04]);
-            self.add(Arm, i, [side * 22.4, 7.35, 0.48], [2.95, 0.69, 3.14]);
+            self.add(Arm, i, [side * 2.475, 7.345, 0.48], [2.25, 1.07, 4.13]);
+            self.add(Arm, i, [side * 12.61, 7.425, 0.475], [18.02, 0.87, 3.88]);
+            self.add(Arm, i, [side * 22.78, 7.34, 0.45], [2.33, 0.68, 3.73]);
         }
-        self.add(Arm, 2, [0., 5.75, -17.38], [15.96, 0.53, 2.95]);
+        self.add(Arm, 2, [0., 5.75, -17.385], [15.96, 0.54, 2.97]);
         self.oriented(
             Body,
             4,
-            [0., 9., -18.],
-            [0.72, 5.05, 2.8],
-            Rotation::X(-0.4),
+            [0., 8.789, -17.885],
+            [0.54, 5.11, 2.75],
+            Rotation::X(-std::f32::consts::FRAC_PI_8),
         );
         self.add(Motor, 0, [0., 6.02, -19.95], [1.46, 1.38, 1.68]);
-        if self.broken & 1 == 0 {
-            self.oriented(
-                Blade,
-                0,
-                [0., 6.02, -20.45],
-                [7.24, 0.57, 0.2],
-                Rotation::Z(self.spin[0] + 0.3927),
-            );
-        }
+        self.pusher_blades(-20.445, 2, 22.5, [3.615, 0.57, 0.2]);
     }
 
-    // Mirror one tapered wing segment into all four quadrants. The endpoints
-    // are measured from the shaft in the mesh, with the chord along local Z.
-    fn panels(&mut self, first: usize, root: [f64; 2], tip: [f64; 2], z: [f64; 2], thickness: f64) {
-        let dx = tip[0] - root[0];
-        let dy = tip[1] - root[1];
-        let angle = dy.atan2(dx);
-        let size = [dx.hypot(dy), thickness, z[1] - z[0]];
-        for i in 0..4 {
-            let sx = if i & 2 == 0 { 1. } else { -1. };
-            let sy = if i & 1 == 0 { 1. } else { -1. };
-            let center = [
-                sx * (root[0] + tip[0]) / 2.,
-                self.origin + sy * (root[1] + tip[1]) / 2.,
-                (z[0] + z[1]) / 2.,
-            ];
-            self.oriented(
-                Arm,
-                first + i,
-                center,
-                size,
-                Rotation::Z((sx * sy * angle) as f32),
-            );
+    // OBJ sections in the wing's own axes: span, surface normal, chord.
+    // Mirror the taper about the shaft without filling the gaps in the X.
+    fn panels(&mut self, first: usize, degrees: f32, sections: &[[f64; 6]]) {
+        let angle = degrees.to_radians();
+        let (sin, cos) = f64::from(angle).sin_cos();
+        for &[a, b, lo, hi, back, front] in sections {
+            let x = (cos * (a + b) - sin * (lo + hi)) / 2.;
+            let y = (sin * (a + b) + cos * (lo + hi)) / 2.;
+            for i in 0..4 {
+                let sx = if i & 2 == 0 { 1. } else { -1. };
+                let sy = if i & 1 == 0 { 1. } else { -1. };
+                self.oriented(
+                    Arm,
+                    first + i,
+                    [sx * x, self.origin + sy * y, (back + front) / 2.],
+                    [b - a, hi - lo, front - back],
+                    Rotation::Z((sx * sy) as f32 * angle),
+                );
+            }
         }
     }
 
@@ -249,43 +240,91 @@ impl<'a> Frame<'a> {
             [0., self.origin, z + 0.47],
             [diameter, diameter, 1.96],
         );
+        self.pusher_blades(z, blades, rest_deg, size);
+    }
+
+    fn pusher_blades(&mut self, z: f64, blades: usize, rest_deg: f32, size: V) {
         if self.broken & 1 != 0 {
             return;
         }
+        let root = 0.25;
+        let radius = (root + size[0]) / 2.;
         for i in 0..blades {
             let angle = rest_deg.to_radians()
                 + self.spin[0]
                 + i as f32 * std::f32::consts::TAU / blades as f32;
             let (s, c) = (angle as f64).sin_cos();
-            let center = [c * size[0] / 2., self.origin + s * size[0] / 2., z];
-            self.oriented(Blade, 0, center, size, Rotation::Z(angle));
+            let center = [c * radius, self.origin + s * radius, z];
+            self.oriented(
+                Blade,
+                0,
+                center,
+                [size[0] - root, size[1], size[2]],
+                Rotation::Z(angle),
+            );
         }
     }
 
     fn lancet(&mut self) {
-        self.add(Body, 0, [0., 6., -1.5], [3.92, 3.86, 23.]);
-        self.add(Body, 1, [0., 6., -14.75], [3.6, 3.54, 3.5]);
-        self.add(Body, 2, [0., 6., -19.], [2.6, 2.56, 5.]);
-        self.add(Pod, 0, [0., 6., 13.], [3.64, 3.56, 6.]);
-        self.add(Camera, 0, [0., 6., 17.79], [3.24, 3.1, 3.58]);
-        self.panels(0, [1.5, 1.53], [8.35, 5.8], [-0.5, 6.15], 0.66);
-        self.panels(0, [8.35, 5.8], [13.55, 9.05], [-0.2, 5.65], 0.5);
-        self.panels(4, [1.5, 1.45], [8.75, 6.33], [-16.15, -11.1], 0.59);
-        self.panels(4, [8.75, 6.33], [12.18, 8.65], [-16., -11.9], 0.46);
-        self.pusher(-22.915, 2.03, 2, -34., [4.57, 0.91, 0.26]);
+        self.add(Body, 0, [0., 6.04, -0.5], [4.11, 3.95, 25.]);
+        self.add(Body, 1, [0., 6., -15.65], [3.6, 3.54, 5.3]);
+        self.add(Body, 2, [0., 6., -19.9], [2.6, 2.56, 3.2]);
+        self.add(Body, 3, [0., 8.12, -11.37], [1.85, 0.46, 1.78]);
+        self.add(Body, 4, [0., 8.23, 2.83], [0.9, 0.5, 0.9]);
+        self.add(Pod, 0, [0., 6., 14.], [3.73, 3.56, 4.]);
+        self.add(Camera, 0, [0., 6., 17.79], [3.73, 3.31, 3.6]);
+        self.panels(
+            0,
+            32.,
+            &[
+                [1.439, 3.30, -0.021, 1.021, -0.872, 6.423],
+                [3.30, 10.15, 0.18, 0.84, -0.55, 6.26],
+                [10.15, 15.68, 0.22, 0.80, -0.30, 5.94],
+                [15.68, 16.326, 0.27, 0.75, -0.15, 5.59],
+            ],
+        );
+        self.panels(
+            4,
+            34.,
+            &[
+                [1.18, 3.18, -0.10, 0.816, -16.30, -10.59],
+                [3.18, 10.79, 0.08, 0.66, -16.16, -11.01],
+                [10.79, 14.4, 0.11, 0.61, -16.07, -11.47],
+                [14.4, 14.973, 0.14, 0.59, -16., -11.97],
+            ],
+        );
+        self.pusher(-22.915, 2.03, 2, -35.47, [4.596, 0.996, 0.28]);
     }
 
     fn bulava(&mut self) {
-        self.add(Body, 0, [0., 6., -1.], [4.1, 3.88, 18.]);
-        self.add(Body, 1, [0., 6., -12.], [3.44, 3.29, 4.]);
-        self.add(Body, 2, [0., 6., -16.42], [2.34, 2.25, 4.84]);
-        self.add(Pod, 0, [0., 6., 11.9], [3.71, 3.45, 7.8]);
-        self.add(Camera, 0, [0., 5.87, 17.37], [3.45, 3.25, 3.15]);
-        self.panels(0, [1.5, 1.31], [10., 6.03], [-2.9, 2.1], 0.65);
-        self.panels(0, [10., 6.03], [18.43, 10.71], [-2.58, 1.3], 0.46);
-        self.panels(4, [1., 1.11], [4.59, 4.35], [-16.73, -13.27], 0.62);
-        self.panels(4, [4.59, 4.35], [7.56, 7.03], [-16.62, -14.11], 0.43);
-        self.pusher(-20.265, 1.87, 3, 40., [3.98, 0.76, 0.21]);
+        self.add(Body, 0, [0., 6.14, -1.], [4.29, 4.18, 18.]);
+        self.add(Body, 1, [0., 6., -11.], [3.83, 3.64, 2.]);
+        self.add(Body, 2, [0., 6., -13.55], [3.44, 3.29, 3.1]);
+        self.add(Body, 3, [0., 6., -16.97], [2.34, 2.25, 3.74]);
+        self.add(Body, 4, [0., 8.54, -5.58], [1.43, 0.73, 0.43]);
+        self.add(Pod, 0, [0., 6., 11.9], [3.93, 3.69, 7.8]);
+        self.add(Camera, 0, [0., 5.87, 17.37], [3.59, 3.25, 3.17]);
+        self.panels(
+            0,
+            29.,
+            &[
+                [1.31, 3.21, -0.12, 0.96, -3.2, 2.69],
+                [3.21, 15.23, 0.08, 0.76, -2.9, 2.42],
+                [15.23, 20.57, 0.19, 0.68, -2.63, 1.51],
+                [20.57, 21.354, 0.245, 0.613, -2.36, 0.99],
+            ],
+        );
+        self.panels(
+            4,
+            42.,
+            &[
+                [1.02, 2.92, -0.28, 0.59, -16.79, -12.8],
+                [2.92, 6.32, -0.10, 0.43, -16.68, -13.18],
+                [6.32, 9.42, -0.05, 0.41, -16.65, -13.60],
+                [9.42, 10.378, -0.035, 0.354, -16.62, -13.99],
+            ],
+        );
+        self.pusher(-20.265, 1.87, 3, 39.32, [4., 0.75, 0.22]);
     }
 
     fn mavic(&mut self, layout: i32, sockets: &[f32; 10]) {
@@ -595,8 +634,63 @@ mod tests {
             assert_eq!(frame.count, 22 - missing * 2);
             let mut frame = Frame::new(&mut data, HORNET, IDENTITY, 1., [1.; 4], mask);
             frame.hornet();
-            assert_eq!(frame.count, 15 - (mask & 1) as usize);
+            assert_eq!(frame.count, 23 - 2 * (mask & 1) as usize);
         }
+    }
+
+    #[test]
+    fn aircraft_boxes_cover_the_rendered_vertices() {
+        macro_rules! mesh {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../src/main/resources/assets/kvn/models/hornet/",
+                    $name,
+                    ".obj"
+                ))
+            };
+        }
+        let mut missed = 0;
+        for (model, obj) in [
+            (HORNET, mesh!("airframe")),
+            (HORNET, mesh!("propeller")),
+            (LANCET, mesh!("lancet")),
+            (BULAVA, mesh!("bulava")),
+        ] {
+            let mut data = [0.; MAX_PARTS * STRIDE];
+            let mut frame = Frame::new(&mut data, model, IDENTITY, 1., [0.; 4], 0);
+            match model {
+                HORNET => frame.hornet(),
+                LANCET => frame.lancet(),
+                _ => frame.bulava(),
+            }
+            let (count, origin) = (frame.count, frame.origin);
+            let mut vertices = 0;
+            for line in obj.lines().filter_map(|l| l.strip_prefix("v ")) {
+                let mut fields = line.split_whitespace();
+                let mut point: V =
+                    std::array::from_fn(|_| fields.next().unwrap().parse::<f64>().unwrap() - 0.5);
+                point[1] += origin / 16.;
+                vertices += 1;
+                let covered = data[..count * STRIDE].chunks_exact(STRIDE).any(|part| {
+                    (0..3).all(|i| {
+                        let local: f64 = (0..3)
+                            .map(|j| (point[j] - part[2 + j]) * part[12 + 3 * i + j])
+                            .sum();
+                        local.abs() <= part[9 + i] + 0.01 / 16.
+                    })
+                });
+                if !covered {
+                    missed += 1;
+                    point[1] -= origin / 16.;
+                    eprintln!(
+                        "outside {model} {:?}",
+                        point.map(|v| (v * 16000.).round() / 1000.)
+                    );
+                }
+            }
+            assert!(vertices > 0);
+        }
+        assert_eq!(missed, 0);
     }
 
     #[test]
@@ -662,7 +756,7 @@ mod tests {
         let mut data = [0.; MAX_PARTS * STRIDE];
         let mut frame = Frame::new(&mut data, HORNET, [0., 1., 0., 1.], 1., [0.; 4], 0);
         frame.hornet();
-        assert_eq!(&data[2..5], &[1. / 16., 6. / 16., 0.]);
-        assert_eq!(&data[21..24], &[18. / 32., 3.75 / 32., 3.95 / 32.]);
+        assert_eq!(&data[2..5], &[1. / 16., 6.06 / 16., 0.]);
+        assert_eq!(&data[21..24], &[18. / 32., 3.9 / 32., 4.22 / 32.]);
     }
 }

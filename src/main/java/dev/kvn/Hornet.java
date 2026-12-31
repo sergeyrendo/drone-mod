@@ -58,6 +58,11 @@ public final class Hornet extends Drone {
         this.variant = variant;
     }
 
+    @Override public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (!(getBoundingBox() instanceof ModelBounds)) refreshHull();
+    }
+
     public WingVariant variant() { return variant; }
     public boolean hasObservationCamera() { return variant != WingVariant.HORNET; }
 
@@ -97,7 +102,9 @@ public final class Hornet extends Drone {
 
     void puncture(Vec3 point, int severity) {
         if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable()) return;
-        Vec3 local = OrientedBox.rotate(orientation(1).conjugate(),point.subtract(position()).subtract(0,variant.pivot(),0));
+        var pose = modelPose(1);
+        Vec3 local = OrientedBox.rotate(pose.rotation().conjugate(),
+                point.subtract(position()).subtract(pose.offset()).subtract(0,variant.pivot(),0));
         int[] previous = holes();
         int[] cuts = java.util.Arrays.copyOf(previous,previous.length+4);
         int n = previous.length;
@@ -156,6 +163,26 @@ public final class Hornet extends Drone {
         // identity quaternion while the laptop opens or the propeller spools.
         return level().isClientSide && flightTicks()<0
                 ? new Quaternionf(entityData.get(ROTATION)) : super.orientation(partial);
+    }
+
+    // The camera is stabilised. The visible model and every contact point
+    // share the extra translation and bank about the propeller shaft.
+    public record ModelPose(Vec3 offset, Quaternionf rotation) {}
+
+    public ModelPose modelPose(float partial) {
+        return modelPose(orientation(partial), level().isClientSide
+                ? Mth.lerp(partial, lastSway, sway) : entityData.get(GUST) / 127f);
+    }
+
+    ModelPose physicsPose() {
+        return modelPose(new Quaternionf(entityData.get(ROTATION)), entityData.get(GUST) / 127f);
+    }
+
+    private static ModelPose modelPose(Quaternionf attitude, float wind) {
+        if (wind == 0) return new ModelPose(Vec3.ZERO, attitude);
+        var offset = OrientedBox.rotate(attitude, new Vec3(.115f * wind, 0, 0));
+        return new ModelPose(offset, attitude.rotateY(1.7f * wind * Mth.DEG_TO_RAD)
+                .rotateZ(-6.5f * wind * Mth.DEG_TO_RAD));
     }
 
     private Launcher rail() {
@@ -354,17 +381,19 @@ public final class Hornet extends Drone {
     }
 
     @Override public void tick() {
-        super.tick();
         if (level().isClientSide) {
             lastSway = sway;
-            sway += (entityData.get(GUST)/127f - sway)*.24f;
+            sway = entityData.get(GUST) / 127f;
         }
+        super.tick();
         if (level().isClientSide && burning() && !isRemoved()) {
             int[] cuts = holes();
             int i = cuts.length-4;
             if (i>=0) {
                 Vec3 mark = new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
-                Vec3 at = position().add(0,variant.pivot(),0).add(OrientedBox.rotate(orientation(1),mark));
+                var pose = modelPose(1);
+                Vec3 at = position().add(0,variant.pivot(),0).add(pose.offset())
+                        .add(OrientedBox.rotate(pose.rotation(),mark));
                 dev.kvn.client.HornetDebris.trail(at,getDeltaMovement());
             }
         }
@@ -393,8 +422,6 @@ public final class Hornet extends Drone {
         if (!hasCourse()) input[25] = 0;
     }
 
-    public float sway(float partial) { return Mth.lerp(partial,lastSway,sway); }
-
     @Override protected void afterFlight(double[] state) {
         // Use the simulation's changing wind, excluding the steady drift already
         // included in the flight path. Observers receive the same gust as the pilot.
@@ -403,7 +430,8 @@ public final class Hornet extends Drone {
         meanWind += (side-meanWind)*.052;
         double gust = (side-meanWind)*1.35 + state[24]*2.4 + state[25]*.85;
         double fade = Math.clamp((flightTicks()-7)/10., 0, 1);
-        entityData.set(GUST,(byte)Math.round(127 * fade * Math.tanh(gust)));
+        sway += (float) (fade * Math.tanh(gust) - sway) * .24f;
+        entityData.set(GUST,(byte)Math.round(127 * sway));
         if (state[46] != 0) clearCourse();
     }
 

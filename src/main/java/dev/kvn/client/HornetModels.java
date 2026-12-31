@@ -85,18 +85,14 @@ public final class HornetModels {
         @Override public void render(Hornet entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
             if (entity.awaitingStart() && !entity.level().getEntitiesOfClass(Launcher.class,
-                    entity.getBoundingBox().inflate(1), frame -> frame.displays(entity)).isEmpty()) return;
+                    new net.minecraft.world.phys.AABB(entity.position(), entity.position()).inflate(3),
+                    frame -> frame.displays(entity)).isEmpty()) return;
             var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),1.86f);
             pose.pushPose();
-            pose.translate(0,entity.variant().pivot(),0);
-            pose.mulPose(entity.orientation(partial));
-            // Local movement relative to the stabilised camera. Keep the lens and HUD steady.
-            float sway = entity.sway(partial);
-            if (sway != 0) {
-                pose.translate(.115f*sway,0,0);
-                pose.mulPose(Axis.YP.rotationDegrees(1.7f*sway));
-                pose.mulPose(Axis.ZP.rotationDegrees(-6.5f*sway));
-            }
+            var modelPose = entity.modelPose(partial);
+            var offset = modelPose.offset();
+            pose.translate(offset.x, entity.variant().pivot() + offset.y, offset.z);
+            pose.mulPose(modelPose.rotation());
             if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
                     && !SkyRangerClient.observing(entity.getId())) part(plane, body, pose, buffers, light);
             else HornetSkin.render(entity, body, pose, buffers, light);

@@ -79,6 +79,13 @@ impl<'a> World<'a> {
         }
     }
 
+    // Fixed-wing collision geometry already includes the local wind bank.
+    // Undo only the simulation attitude, keeping the bank on every substep.
+    pub fn with_reference(mut self, attitude: DQuat) -> Self {
+        self.initial_inverse = attitude.conjugate();
+        self
+    }
+
     /// Payload-dependent offset from the renderer's pivot, in body metres.
     pub fn with_com(mut self, offset: V) -> Self {
         self.com = offset;
@@ -479,6 +486,33 @@ mod tests {
         scene[6..10].copy_from_slice(&visual.to_array());
         let (predicted, speed, _, impact) = hit(&scene, start, 8. * V::X);
         assert!(impact.horizontal && p.distance(predicted) < 1e-8 && v.distance(speed) < 1e-8);
+    }
+
+    #[test]
+    fn wing_contact_preserves_model_bank_about_the_simulation_pose() {
+        let mut scene = floor();
+        // The level wing would clear the floor. With a small local bank its
+        // outer edge reaches the floor during this substep.
+        let bank = DQuat::from_rotation_z(0.1);
+        scene[6..10].copy_from_slice(&bank.to_array());
+        scene[10] = 1.;
+        scene[11] = 0.02;
+        let start = V::Y * 0.04;
+        let mut v = -V::Y * 8.;
+        let mut end = start + v * DT;
+        assert!(!hit(&scene, start, v).3.vertical);
+        let impact = World::new(&scene, ID).with_reference(ID).solve(
+            &mut end,
+            &mut v,
+            &mut V::default(),
+            ID,
+            1.,
+            V::splat(0.025),
+            DT,
+            start,
+            ID,
+        );
+        assert!(impact.vertical);
     }
 
     #[test]

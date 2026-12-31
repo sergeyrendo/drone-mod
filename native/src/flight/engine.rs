@@ -109,7 +109,12 @@ impl Aircraft {
             }
             self.initialized = true;
         }
-        let world = World::new(geometry, b.q).with_com(f.com);
+        let net = v[46] != 0.;
+        let fixed = f.spec.wing.is_some();
+        let mut world = World::new(geometry, b.q).with_com(f.com);
+        if fixed && !net {
+            world = world.with_reference(b.q);
+        }
         let mut impact = Impact::default();
         let initial_velocity = b.velocity;
         let mut charge = v[36].clamp(0., 1.);
@@ -117,8 +122,6 @@ impl Aircraft {
         let mut spin = DVec3::ZERO;
         let mut release = false;
         let mut alpha = DVec3::ZERO;
-        let net = v[46] != 0.;
-        let fixed = f.spec.wing.is_some();
         let rail = fixed && v[24] < 7. && !net;
         let travel_scale = if fixed && !rail && !net && c.armed && c.broken == 0 && charge > 0. {
             WING_SPEED

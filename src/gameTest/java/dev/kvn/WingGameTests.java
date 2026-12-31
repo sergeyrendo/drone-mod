@@ -66,6 +66,41 @@ public class WingGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void wingTipsAndGaps(GameTestHelper test) {
+        for (var variant : WingVariant.values()) {
+            var wing = test.spawn(variant.aircraftType(), 7, 6, 7);
+            var rotation = new org.joml.Quaternionf().rotateY(.64f).rotateX(-.21f).rotateZ(.58f);
+            wing.getEntityData().set(Drone.ROTATION, rotation);
+            wing.refreshHull();
+            var hull = new Airframe(wing, 1);
+            var bounds = (ModelBounds) wing.getBoundingBox();
+            Vec3 tip = switch (variant) {
+                case HORNET -> new Vec3(23.8, 1.32, .47);
+                case LANCET -> new Vec3(13.45, 9., 2.65);
+                case BULAVA -> new Vec3(18.32, 10.63, -.5);
+            };
+            for (int side : new int[]{-1, 1}) {
+                Vec3 local = tip.multiply(side, 1, 1);
+                Vec3 pivot = wing.position().add(0, variant.pivot(), 0);
+                Vec3 at = pivot.add(OrientedBox.rotate(rotation, local.scale(1./16)));
+                Vec3 gap = pivot.add(OrientedBox.rotate(rotation, local.add(0, -4, 0).scale(1./16)));
+                var up = OrientedBox.rotate(rotation, new Vec3(0,.08,0));
+                var hit = hull.pick(wing, at.add(up), at.subtract(up));
+                test.assertTrue(hit != null && hit.box().part == OrientedBox.Part.ARM, variant + " tip ray");
+                test.assertTrue(bounds.contains(at) && bounds.intersects(new AABB(at,at).inflate(.003)),
+                        variant + " tip collision");
+                test.assertTrue(hull.pick(wing, gap.add(up), gap.subtract(up)) == null &&
+                        !bounds.intersects(new AABB(gap,gap).inflate(.003)), variant + " empty space blocked");
+                var probe = new AABB(at,at).inflate(.002).move(0,.12,0);
+                double travel = bounds.shape().collide(Direction.Axis.Y, probe, -.16);
+                test.assertTrue(travel > -.12 && travel < 0, variant + " tip sweep " + travel);
+            }
+            wing.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void universalRailAndCancelledLaunch(GameTestHelper test) {
         var player = pilot(test);
         var frame = test.spawn(KvnMod.LAUNCHER_ENTITY.get(), 7, 3, 7);
@@ -73,6 +108,7 @@ public class WingGameTests {
             player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
             frame.interact(player, MAIN_HAND);
             test.assertTrue(frame.readyFor(player) && player.getMainHandItem().isEmpty(), variant + " failed to load");
+            var railParts = frame.debugBoxes(1);
             var saved = frame.saveWithoutId(new CompoundTag());
             frame.interact(player, MAIN_HAND);
             test.assertTrue(!frame.loaded() && player.getMainHandItem().is(variant.aircraftItem()), "Wrong item removed");
@@ -90,6 +126,14 @@ public class WingGameTests {
             test.assertTrue(!frame.loaded() && craft instanceof Hornet wing && wing.variant() == variant
                     && wing.controlledBy(player) && wing.flightTicks() < 0, variant + " launch failed");
             var mounted = (Hornet)craft;
+            var liveParts = ((ModelBounds) mounted.getBoundingBox()).boxes;
+            test.assertTrue(railParts.size() == frame.debugBoxes(1).size() + liveParts.size(),
+                    variant + " changed part count on connection");
+            for (var part : liveParts) {
+                test.assertTrue(railParts.stream().anyMatch(box -> part.part == box.part
+                        && part.center.distanceToSqr(box.center) < 1e-9 && part.half.equals(box.half)
+                        && Math.abs(part.rotation.dot(box.rotation)) > .99999f), variant + " moved " + part.part);
+            }
             test.assertTrue(mounted.awaitingStart() && craft.power()==0, "Engine running before Y");
             new FlightControl.StartWing(craft.getId()+1).handle(player);
             test.assertTrue(mounted.awaitingStart(), "Wrong aircraft accepted Y");

@@ -326,7 +326,7 @@ public class Drone extends Entity {
 
     @Override public boolean canBeCollidedWith() { return isAlive(); }
 
-    private void refreshHull() {
+    final void refreshHull() {
         if (!isRemoved()) setBoundingBox(new ModelBounds(new Airframe(this,1).boxes()));
     }
 
@@ -373,6 +373,7 @@ public class Drone extends Entity {
     private void breakRotor(int index) {
         if (brokenRotor(index)) return;
         entityData.set(BROKEN_ROTORS, entityData.get(BROKEN_ROTORS) | (1 << index));
+        if (this instanceof Hornet) refreshHull();
         if (lostControl()) stall();
     }
 
