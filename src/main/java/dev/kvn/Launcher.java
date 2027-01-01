@@ -25,9 +25,11 @@ import java.util.UUID;
 /** A reusable frame. The loaded item becomes a flight entity only when the pilot starts it. */
 public final class Launcher extends Entity {
     public static final float PITCH = -14.84f;
+    public static final float GERAN_SCALE = 2.5f;
     static final float GERAN_PITCH = -17.55f;
     private final WingVariant legacyVariant;
     public boolean geran() { return legacyVariant == WingVariant.GERAN_4; }
+    public float frameScale() { return geran() ? GERAN_SCALE : 1f; }
     private boolean accepts(WingVariant wing) { return wing != null && geran() == wing.geran(); }
     private static final EntityDataAccessor<ItemStack> AIRCRAFT =
             SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.ITEM_STACK);
@@ -186,7 +188,7 @@ public final class Launcher extends Entity {
         Vec3 start = player.getEyePosition();
         Launcher best = null;
         double distance = start.distanceToSqr(end);
-        for (var frame : player.level().getEntitiesOfClass(Launcher.class, new AABB(start,end).inflate(0.1))) {
+        for (var frame : player.level().getEntitiesOfClass(Launcher.class, new AABB(start,end).inflate(2.4 * GERAN_SCALE))) {
             var box = frame.getBoundingBox();
             var point = box.contains(start) ? start : box.clip(start,end).orElse(null);
             if (point != null && start.distanceToSqr(point) <= distance) {
@@ -239,7 +241,7 @@ public final class Launcher extends Entity {
         click();
     }
 
-    private Vec3 mountedPosition(Hornet wing) {
+    Vec3 mountedPosition(Hornet wing) {
         return position().add(wing.variant().mount().yRot((float)-Math.toRadians(getYRot())))
                 .subtract(0,wing.variant().pivot(),0);
     }

@@ -81,6 +81,7 @@ neoForge {
                     systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
                     systemProperty 'kvn.flight.wingModels', project.hasProperty('wingModels').toString()
+                    systemProperty 'kvn.flight.dartsCheck', project.hasProperty('dartsCheck').toString()
                     systemProperty 'kvn.flight.wingBoost', project.hasProperty('wingBoost').toString()
                     systemProperty 'kvn.flight.farCheck', project.hasProperty('farCheck').toString()
                     systemProperty 'kvn.flight.terrainCheck', project.hasProperty('terrainCheck').toString()
@@ -124,10 +125,17 @@ neoForge {
     }
 }
 
+def pixelIcons = tasks.register('pixelIcons', Zip) {
+    from 'resourcepacks/KVN-Icons-16x'
+    destinationDirectory = layout.buildDirectory
+    archiveFileName = 'KVN-Icons-16x.zip'
+}
+
 if (clientBench) {
     // Use only the level metadata from GameTest. All terrain, player data and
     // settings belong to a separate disposable development instance.
     def setupFlightBench = tasks.register('setupFlightBench') {
+        if (project.hasProperty('iconCheck')) dependsOn pixelIcons
         doLast {
             def source = file('build/gameTestServer/world/level.dat')
             if (!source.exists()) throw new GradleException('Run runGameTestServer first')
@@ -156,6 +164,13 @@ simulationDistance:5
 pauseOnLostFocus:false
 soundCategory_master:0.0
 '''
+            if (project.hasProperty('iconCheck')) {
+                copy {
+                    from pixelIcons
+                    into new File(dir,'resourcepacks')
+                }
+                new File(dir,'options.txt') << 'resourcePacks:["vanilla","mod_resources","file/KVN-Icons-16x.zip"]\n'
+            }
             if (project.hasProperty('wingBoost')) {
                 new File(dir, 'options.txt') << '''lang:ru_ru
 key_gui.xaero_minimap_settings:key.keyboard.y

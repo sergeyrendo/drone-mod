@@ -6,6 +6,32 @@ use super::{
 };
 use glam::{DQuat, DVec3, EulerRot};
 
+/// One differential servo for the two game meshes. Store travel rather
+/// than torque so slowing to a stop also removes roll authority.
+#[derive(Default, Clone, Copy)]
+pub struct Ailerons(f64);
+
+impl Ailerons {
+    pub fn step(&mut self, load: &mut Load, wing: Wing, air: DVec3, powered: bool, dt: f64) {
+        let pressure = 0.5 * RHO * air.length_squared() * wing.area;
+        let limit = pressure * wing.span * 0.044;
+        let request = if powered && limit > 1e-8 {
+            (load.torque.z / limit).clamp(-1., 1.)
+        } else {
+            0.
+        };
+        let target = request.abs().sqrt().copysign(request);
+        let movement = (target - self.0) * (1. - (-dt / 0.055).exp());
+        self.0 += movement.clamp(-dt * 9., dt * 9.);
+        load.torque.z = limit * self.0 * self.0.abs();
+        load.force -= air.normalize_or_zero() * (pressure * 0.01 * self.0 * self.0);
+    }
+
+    pub fn travel(self) -> f64 {
+        self.0
+    }
+}
+
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
 /// then level out as the marker approaches the reticle. The normal motor,
 /// drag, gravity and collision steps still determine speed and displacement.
@@ -96,6 +122,35 @@ pub fn aerodynamic(
 mod tests {
     use super::super::{profile::HORNET, scenario};
     use super::*;
+
+    #[test]
+    fn panel_travel_drives_roll_and_returns_to_neutral() {
+        let f = Frame::new(HORNET, 0., -1);
+        let wing = f.spec.wing.unwrap();
+        let mut servo = Ailerons::default();
+        let mut step = |speed, torque, powered| {
+            let mut load = Load { force: DVec3::ZERO, torque: DVec3::Z * torque };
+            servo.step(&mut load, wing, DVec3::Z * speed, powered, 0.005);
+            (servo.travel(), load.torque.z, load.force.z)
+        };
+        let (a, t, drag) = step(25., 1., true);
+        assert!(a > 0. && a < 0.1 && t > 0. && t < 1. && drag < 0.);
+        for _ in 0..80 {
+            step(25., 1., true);
+        }
+        let (b, t, _) = step(25., 1., true);
+        assert!(b > a && t > 0.98);
+        assert!(step(25., -1., true).0 > 0.);
+        for _ in 0..80 {
+            step(25., -1., true);
+        }
+        assert!(step(25., -1., true).1 < -0.98);
+        for _ in 0..80 {
+            step(0., 1., false);
+        }
+        let (a, t, drag) = step(0., 1., false);
+        assert!(a.abs() < 0.001 && t == 0. && drag == 0.);
+    }
     #[test]
     fn stall_and_control_authority() {
         let f = Frame::new(HORNET, 0., -1);

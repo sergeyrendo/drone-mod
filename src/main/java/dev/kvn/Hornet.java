@@ -41,6 +41,9 @@ public final class Hornet extends Drone {
     private static final EntityDataAccessor<Byte> GUST =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
     private float lastSway, sway;
+    private static final EntityDataAccessor<Byte> AILERON =
+            SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
+    private byte lastAileron, aileron;
     private double meanWind;
     private static final EntityDataAccessor<CompoundTag> DAMAGE =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.COMPOUND_TAG);
@@ -72,6 +75,7 @@ public final class Hornet extends Drone {
         builder.define(OFFSET, new Vector3f());
         builder.define(START, 0L);
         builder.define(GUST, (byte)0);
+        builder.define(AILERON, (byte)0);
         builder.define(DAMAGE, new CompoundTag());
         builder.define(TARGET, -1);
     }
@@ -148,8 +152,7 @@ public final class Hornet extends Drone {
 
     void mount(ServerPlayer player, Launcher frame) {
         launcher = frame.getUUID();
-        Vec3 pivot = frame.position().add(variant.mount().yRot(-frame.getYRot() * Mth.DEG_TO_RAD));
-        place(player, pivot.add(0, -variant.pivot(), 0),frame.getYRot());
+        place(player, frame.mountedPosition(this), frame.getYRot());
         setXRot(variant.pitch());
         setOldPosAndRot();
         entityData.set(START, Long.MAX_VALUE);
@@ -274,7 +277,7 @@ public final class Hornet extends Drone {
         settingInput = 0;
         // Closing the laptop before release leaves the aircraft on its cradle.
         if (flightTicks() <= 0 && launcher != null && ((ServerLevel)level()).getEntity(launcher) instanceof Launcher frame
-                && !frame.loaded() && distanceToSqr(frame) < 9) {
+                && !frame.loaded() && position().distanceToSqr(frame.mountedPosition(this)) < .04) {
             frame.returnToFrame(variant);
             discard();
             return;
@@ -395,8 +398,17 @@ public final class Hornet extends Drone {
                 .rotateX(getXRot() * Mth.DEG_TO_RAD));
     }
 
+    public float aileronAngle(float partial) {
+        if (variant.aileron() == null || flightTicks() < 7) return 0;
+        float position = level().isClientSide ? Mth.lerp(partial, (float)lastAileron, aileron)
+                : entityData.get(AILERON);
+        return position * (24f * Mth.DEG_TO_RAD / 127f);
+    }
+
     @Override public void tick() {
         if (level().isClientSide) {
+            lastAileron = aileron;
+            aileron = entityData.get(AILERON);
             lastSway = sway;
             sway = entityData.get(GUST) / 127f;
         }
@@ -447,6 +459,7 @@ public final class Hornet extends Drone {
         double fade = Math.clamp((flightTicks()-7)/10., 0, 1);
         sway += (float) (fade * Math.tanh(gust) - sway) * .24f;
         entityData.set(GUST,(byte)Math.round(127 * sway));
+        entityData.set(AILERON, (byte)Math.round(127 * Mth.clamp(state[62], -1., 1.)));
         if (state[46] != 0) clearCourse();
     }
 

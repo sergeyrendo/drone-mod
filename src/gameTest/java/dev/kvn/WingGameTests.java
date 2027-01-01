@@ -70,8 +70,8 @@ public class WingGameTests {
         var player = pilot(test);
         var level = test.getLevel();
         BlockPos center = test.absolutePos(new BlockPos(7, 2, 7));
-        for (int z = -3; z <= 3; z++)
-            for (int x = -3; x <= 3; x++)
+        for (int z = -6; z <= 6; z++)
+            for (int x = -6; x <= 6; x++)
                 level.setBlockAndUpdate(center.offset(x,0,z), Blocks.STONE.defaultBlockState());
         for (var family : new WingVariant[]{WingVariant.HORNET, WingVariant.GERAN_4}) {
             for (int yaw = 0; yaw < 360; yaw += 90) {
@@ -81,8 +81,21 @@ public class WingGameTests {
                 player.setItemInHand(MAIN_HAND,new ItemStack(item));
                 test.assertTrue(item.useOn(new UseOnContext(player,MAIN_HAND,hit)).consumesAction(),
                         "Cannot place " + family + " at " + yaw);
-                var frame = level.getEntitiesOfClass(Launcher.class, new AABB(center.above()).inflate(1)).getFirst();
+                // The middle of the enlarged frame is an empty gap at ground level.
+                var frames = level.getEntitiesOfClass(Launcher.class, new AABB(center.above()).inflate(6),
+                        e -> e.position().distanceToSqr(hit.getLocation()) < 1e-6);
+                test.assertTrue(frames.size() == 1, "Missing or duplicate launcher " + family + " at " + yaw);
+                var frame = frames.getFirst();
                 test.assertTrue(frame.getType() == family.launcherType(), "Wrong platform");
+                if (family.geran()) {
+                    var bounds = frame.getBoundingBox();
+                    test.assertTrue(Math.abs(bounds.minY - frame.getY()) < .001
+                            && Math.max(bounds.getXsize(),bounds.getZsize()) > 10.8, "Platform size or feet " + yaw);
+                    var tip = frame.position().add(new Vec3(.535,4.30,4.94).yRot((float)-Math.toRadians(frame.getYRot())));
+                    var from = tip.add(0,2,0);
+                    player.setPos(from.subtract(0,player.getEyeHeight(),0));
+                    test.assertTrue(Launcher.pick(player,tip.add(0,-1,0)) == frame, "Missed end of rail " + yaw);
+                }
                 frame.interact(player, MAIN_HAND);
                 test.assertTrue(frame.isRemoved() && player.getMainHandItem().is(item), "Wrong item on pickup");
             }
@@ -108,7 +121,7 @@ public class WingGameTests {
                 // Probe just inboard of the upright end plates. A vertical sweep
                 // through the fins would already start inside the banked model.
                 case GERAN_2_WHITE, GERAN_2_BLACK -> new Vec3(21.75, .04, -13.6);
-                case GERAN_4 -> new Vec3(21.75, -.03, -13.7);
+                case GERAN_4 -> new Vec3(21.393, -.03, -13.32);
             };
             for (int side : new int[]{-1, 1}) {
                 Vec3 local = tip.multiply(side, 1, 1).scale(variant.scale());

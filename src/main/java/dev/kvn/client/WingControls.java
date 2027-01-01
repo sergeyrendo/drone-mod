@@ -4,7 +4,7 @@ import dev.kvn.Hornet;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
-/** Lancet and Bulava laptop state. The cursor, camera and flight command are independent. */
+/** Per-link laptop state. The cursor, camera and flight command are independent. */
 final class WingControls {
     enum Mode { SEARCH, ACQUIRE, LOCKED, ATTACK, LOST }
     private Mode mode = Mode.SEARCH;
@@ -13,6 +13,15 @@ final class WingControls {
     private boolean cancel, bodyView;
     private float elevator, bank;
     private final WingCamera camera = new WingCamera();
+    private final DartsStick stick;
+
+    WingControls() { this(false); }
+    WingControls(boolean fpvWing) { stick = fpvWing ? new DartsStick() : null; }
+    boolean manualFpv() { return stick != null && mode == Mode.SEARCH; }
+    void sampleFpv(boolean flying, int pitch, int roll, boolean level) {
+        if (flying) stick.step(pitch, roll, level);
+        else stick.reset();
+    }
 
     Mode mode() { return mode; }
     HornetHud.Aim marked() { return mark; }
@@ -34,6 +43,7 @@ final class WingControls {
         bodyView = false;
         if (enabled) camera.beginLook();
         elevator = bank = 0;
+        if (stick != null) stick.reset();
     }
 
     void select(HornetHud.Aim aim) {
@@ -107,6 +117,8 @@ final class WingControls {
             // the edge pans the lens, so reversing immediately moves the pointer.
             float x = look[DroneInput.CURSOR_X], y = look[DroneInput.CURSOR_Y];
             NativeClient.routeLook(look, dx, dy, zoom, true);
+            if (stick != null) look[DroneInput.CURSOR_X] = Math.clamp(look[DroneInput.CURSOR_X],
+                    -DartsHud.CURSOR_LIMIT, DartsHud.CURSOR_LIMIT);
             if (!freeLook()) return;
             dx -= (look[DroneInput.CURSOR_X] - x) * 58f;
             dy -= (look[DroneInput.CURSOR_Y] - y) * 35f;
@@ -118,6 +130,10 @@ final class WingControls {
     void move(float dx, float dy, float zoom) {
         if (freeLook()) camera.pan(dx,dy,zoom);
         if (cursor()) return;
+        if (manualFpv()) {
+            stick.move(dx, dy, zoom);
+            return;
+        }
         bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
         elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
     }
@@ -131,8 +147,8 @@ final class WingControls {
         return Math.abs(value) < .01f ? 0 : value * .8f;
     }
 
-    float bank() { return bank; }
-    float elevator() { return elevator; }
+    float bank() { return manualFpv() ? stick.roll() : bank; }
+    float elevator() { return manualFpv() ? stick.pitch() : elevator; }
 
     float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
         Vec3 point = mark == null ? null : mark.focus(craft, partial);

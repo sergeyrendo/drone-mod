@@ -1,96 +1,107 @@
 {
-  "loader": "neoforge:obj",
-  "model": "kvn:models/hornet/laptop.obj",
-  "automatic_culling": false,
-  "flip_v": true,
-  "ambientocclusion": false,
-  "textures": {
-    "particle": "kvn:block/laptop"
-  },
-  "display": {
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "textures": { "particle": "kvn:item/laptop" },
+  "perspectives": {
     "gui": {
-      "rotation": [
-        18,
-        -28,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
+      "loader": "neoforge:item_layers",
+      "textures": { "layer0": "kvn:item/laptop" }
+    }
+  },
+  "base": {
+    "loader": "neoforge:obj",
+    "model": "kvn:models/hornet/laptop.obj",
+    "automatic_culling": false,
+    "flip_v": true,
+    "ambientocclusion": false,
+    "textures": {
+      "particle": "kvn:block/laptop"
     },
-    "ground": {
-      "rotation": [
-        0,
-        0,
-        0
-      ],
-      "scale": [
-        0.5135000000000001,
-        0.5135000000000001,
-        0.5135000000000001
-      ]
-    },
-    "fixed": {
-      "rotation": [
-        18,
-        -28,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
-    },
-    "firstperson_righthand": {
-      "rotation": [
-        15,
-        150,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
-    },
-    "firstperson_lefthand": {
-      "rotation": [
-        15,
-        150,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
-    },
-    "thirdperson_righthand": {
-      "rotation": [
-        15,
-        150,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
-    },
-    "thirdperson_lefthand": {
-      "rotation": [
-        15,
-        150,
-        0
-      ],
-      "scale": [
-        0.79,
-        0.79,
-        0.79
-      ]
+    "display": {
+      "gui": {
+        "rotation": [
+          18,
+          -28,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      },
+      "ground": {
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.5135000000000001,
+          0.5135000000000001,
+          0.5135000000000001
+        ]
+      },
+      "fixed": {
+        "rotation": [
+          18,
+          -28,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      },
+      "firstperson_righthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      },
+      "firstperson_lefthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      },
+      "thirdperson_righthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.79,
+          0.79,
+          0.79
+        ]
+      }
     }
   }
 }

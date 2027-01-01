@@ -18,10 +18,10 @@ public enum WingVariant {
     DARTS_BLACK("darts_black", DARTS_WHITE),
     DARTS_TWIN_WHITE("darts_twin_white", 7, 28.95, -13.1, new Vec3(0, -.013, 11.84), new Vec3(.96, .29, .76)),
     DARTS_TWIN_BLACK("darts_twin_black", DARTS_TWIN_WHITE),
-    MOLNIYA_1_LITE("molniya_1_lite", 8, 28.35, -13.1, new Vec3(-.662, .548, 4.38), new Vec3(.88, .20, .74)),
+    MOLNIYA_1_LITE("molniya_1_lite", 8, 28.35, -13.1, new Vec3(0, 1.60, -9.12), new Vec3(.88, .20, .74)),
     GERAN_2_WHITE("geran_2_white", 9, 29.72, 2, new Vec3(.018, -1.29, 25.98), new Vec3(1.5, .57, 1.75)),
     GERAN_2_BLACK("geran_2_black", GERAN_2_WHITE),
-    GERAN_4("geran_4", 10, 24.37, 2, new Vec3(0, -1.45, 27.3), new Vec3(1.525, .31, 1.8));
+    GERAN_4("geran_4", 10, 24.37, 2, new Vec3(0, -1.426, 26.542), new Vec3(1.5, .305, 1.75));
 
     private final String id;
     private final int geometry;
@@ -54,8 +54,11 @@ public enum WingVariant {
         scale = geran() ? 1.5f : geometry >= 6 ? 2f : 1f;
         // Keep the bottom of the enlarged rest on the inclined rails.
         double clearance = geran() ? (geometry == 9 ? 9.65 : 4.55) : geometry == 8 ? .73 : 1.05;
-        double lift = (scale - 1) * clearance / Math.cos(Math.toRadians(pitch()));
-        this.mount = new Vec3(0, (y + lift) / 16, z / 16);
+        // Scale the steel frame around the ground, and the aircraft around its shaft.
+        // Their different factors meet at the foot of the inclined rest.
+        double frameScale = geran() ? Launcher.GERAN_SCALE : 1;
+        double lift = (scale - frameScale) * clearance / Math.cos(Math.toRadians(pitch()));
+        this.mount = new Vec3(0, (y * frameScale + lift) / 16, z * frameScale / 16);
         this.lens = lens.scale(scale / 16.);
         this.extents = extents.scale(scale);
     }
@@ -71,7 +74,8 @@ public enum WingVariant {
         launcher = items.register(frame, Launcher.Item::new);
         launcherType = entities.register(frame, () -> EntityType.Builder.<Launcher>of(
                         (type, level) -> new Launcher(type, level, this), MobCategory.MISC)
-                .sized(1.6f, 2.4f).clientTrackingRange(10).build(KvnMod.ID + ":" + frame));
+                .sized(geran() ? 1.6f * Launcher.GERAN_SCALE : 1.6f,
+                        geran() ? 2.4f * Launcher.GERAN_SCALE : 2.4f).clientTrackingRange(10).build(KvnMod.ID + ":" + frame));
     }
 
     public String id() { return id; }
@@ -84,7 +88,34 @@ public enum WingVariant {
         };
     }
     int geometry() { return geometry; }
+    // Model-space seam and limits of the trailing panels, in blocks about the OBJ pivot.
+    public record Aileron(double y, double z, double root, double tip, double back, double halfHeight,
+                          boolean integral) {}
+    private static final Aileron HORNET_EDGE = new Aileron(1.34/16, -.581/16, 8.336667/16, 21.62/16, -1.47/16, .025, true);
+    private static final Aileron DARTS_EDGE = new Aileron(.131, .4624872, .712, 1.894, .3515, .027, true);
+    private static final Aileron TWIN_EDGE = new Aileron(.131, .43198345, .712, 1.894, .3227, .027, true);
+    private static final Aileron MOLNIYA_EDGE = new Aileron(-.0006, .012266, .53533, 1.6104, -.08465, .012, false);
+    private static final Aileron GERAN_EDGE = new Aileron(.006, -1.89185, .09747, 2.22564, -2.16679, .078, false);
+    private static final Aileron GERAN4_EDGE = new Aileron(.006, -1.51781, .35108, 1.91045, -1.78818, .074, false);
+
+    public Aileron aileron() {
+        return switch (this) {
+            case HORNET -> HORNET_EDGE;
+            case DARTS_WHITE, DARTS_BLACK -> DARTS_EDGE;
+            case DARTS_TWIN_WHITE, DARTS_TWIN_BLACK -> TWIN_EDGE;
+            case MOLNIYA_1_LITE -> MOLNIYA_EDGE;
+            case GERAN_2_WHITE, GERAN_2_BLACK -> GERAN_EDGE;
+            case GERAN_4 -> GERAN4_EDGE;
+            default -> null;
+        };
+    }
     public boolean geran() { return geometry == 9 || geometry == 10; }
+    public boolean fpvWing() {
+        return switch (this) {
+            case DARTS_WHITE, DARTS_BLACK, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, MOLNIYA_1_LITE -> true;
+            default -> false;
+        };
+    }
     public int propellers() { return this == GERAN_4 ? 0 : geometry == 7 ? 2 : 1; }
     public boolean registersRail() { return this == HORNET || this == LANCET || this == BULAVA || this == GERAN_4; }
     public WingVariant rail() { return geran() ? GERAN_4 : HORNET; }

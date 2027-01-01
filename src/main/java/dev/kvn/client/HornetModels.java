@@ -97,7 +97,7 @@ public final class HornetModels {
         @Override public void render(Hornet entity, float yaw, float partial, PoseStack pose,
                                      MultiBufferSource buffers, int light) {
             if (entity.awaitingStart() && !entity.level().getEntitiesOfClass(Launcher.class,
-                    new net.minecraft.world.phys.AABB(entity.position(), entity.position()).inflate(3),
+                    new net.minecraft.world.phys.AABB(entity.position(), entity.position()).inflate(entity.variant().geran() ? 6 : 3),
                     frame -> frame.displays(entity)).isEmpty()) return;
             var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),(entity.variant().geran() ? 2.6f : 1.86f) * entity.variant().scale());
             pose.pushPose();
@@ -106,9 +106,11 @@ public final class HornetModels {
             pose.translate(offset.x, entity.variant().pivot() + offset.y, offset.z);
             pose.mulPose(modelPose.rotation());
             var shell = entity.flightTicks() < 0 ? mounted : body;
-            if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
-                    && !SkyRangerClient.observing(entity.getId())) part(plane, shell, pose, buffers, light);
-            else HornetSkin.render(entity, shell, pose, buffers, light);
+            boolean damaged = entity.damagePoints() != 0 && (entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) <= 96*96
+                    || SkyRangerClient.observing(entity.getId()));
+            float angle = entity.aileronAngle(partial);
+            if (!damaged && angle == 0) part(plane, shell, pose, buffers, light);
+            else HornetSkin.render(entity, shell, pose, buffers, light, damaged, angle);
             if (shadow!=null) shadow.model(pose,shell);
             if (booster != null && shell == body && entity.hasBooster()) {
                 part(plane, booster, pose, buffers, light);
@@ -154,13 +156,19 @@ public final class HornetModels {
             var waiting=entity.waitingAircraft();
             var plane=waiting==null ? entity.aircraft() : waiting.getPickResult();
             var variant=WingVariant.aircraft(plane);
-            var shadow=AircraftShadow.begin(entity,partial,pose,CENTER,4f);
+            float frameScale = entity.frameScale();
+            var shadow=AircraftShadow.begin(entity,partial,pose,CENTER * frameScale,entity.geran() ? 6.5f : 4f);
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-entity.getYRot()));
             pose.translate(0,CENTER,0);
             if (entity.geran()) {
+                // Only the steel platform grows. The aircraft and its rest have their own scale.
+                pose.pushPose();
+                pose.translate(0, CENTER * (frameScale - 1), 0);
+                pose.scale(frameScale, frameScale, frameScale);
                 part(platform, PLATFORM, pose, buffers, light);
                 if (shadow != null) shadow.model(pose, PLATFORM);
+                pose.popPose();
                 // Retract the telescoping support into the rails as the pod passes over it.
                 var launched = entity.departingAircraft();
                 if (launched != null) {
@@ -190,7 +198,7 @@ public final class HornetModels {
                 pose.popPose();
             }
             if (variant != null && (waiting==null || Display.renderCamera().getEntity()!=waiting
-                    || DroneInput.perspective()!=0)) {
+                    || DroneInput.perspective()!=0 || DroneInput.fpvView(waiting))) {
                 var mount = variant.mount();
                 pose.translate(mount.x, mount.y - CENTER, mount.z);
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));

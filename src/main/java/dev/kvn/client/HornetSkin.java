@@ -3,6 +3,8 @@ package dev.kvn.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.kvn.Hornet;
+import dev.kvn.WingVariant;
+import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -25,15 +27,90 @@ final class HornetSkin {
     static final RenderType TYPE = RenderType.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS);
     private static final Map<Hornet, HornetSkin> cache = new WeakHashMap<>();
     private static final Map<BakedModel,List<Face>> originals = new IdentityHashMap<>();
+    private static final Map<BakedModel,Panels> panels = new IdentityHashMap<>();
+    private Panels damagedPanels;
     private final BakedModel model;
     private final int[] cuts;
     final List<Face> faces;
 
-    static void clear() { cache.clear(); originals.clear(); }
+    static void clear() { cache.clear(); originals.clear(); panels.clear(); }
 
-    static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers, int light) {
+    static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers,
+                       int light, boolean damaged, float angle) {
         var model = Minecraft.getInstance().getModelManager().getModel(body);
-        draw(surface(model, plane, plane.holes()), pose, buffers.getBuffer(TYPE), light);
+        var output = buffers.getBuffer(TYPE);
+        var faces = damaged ? surface(model, plane, plane.holes()) : original(model);
+        var hinge = plane.variant().aileron();
+        if (hinge == null || angle == 0) {
+            draw(faces, pose, output, light);
+            return;
+        }
+        // Share intact geometry across aircraft. A new damage cut invalidates only that aircraft.
+        Panels parts;
+        if (damaged) {
+            var skin = cache.get(plane);
+            if (skin.damagedPanels == null) skin.damagedPanels = splitPanels(model, faces, hinge);
+            parts = skin.damagedPanels;
+        } else {
+            parts = panels.computeIfAbsent(model, m -> splitPanels(m, faces, hinge));
+        }
+        draw(parts.fixed, pose, output, light);
+        for (int sign = -1; sign <= 1; sign += 2) {
+            pose.pushPose();
+            pose.translate(0, hinge.y(), hinge.z());
+            pose.mulPose(Axis.XP.rotation(-sign * angle));
+            pose.translate(0, -hinge.y(), -hinge.z());
+            draw(sign < 0 ? parts.negative : parts.positive, pose, output, light);
+            pose.popPose();
+        }
+    }
+
+    record Panels(List<Face> fixed, List<Face> negative, List<Face> positive) {}
+
+    static Panels splitPanels(BakedModel model, List<Face> faces, WingVariant.Aileron hinge) {
+        var parts = new Panels(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        var aft = new Vec3(0, 0, 1);
+        // Imported OBJ vertices have seven decimal digits. The span limits coincide
+        // with existing mesh seams. Split only the continuous lower skin at the hinge.
+        final double eps = .00002;
+        for (var face : faces) {
+            int sign = face.points.getFirst().pos.x < 0 ? -1 : 1;
+            double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
+            boolean inside = true;
+            for (var vertex : face.points) {
+                var p = vertex.pos;
+                double span = p.x * sign;
+                // The separate panels have two rows of vertices. Exclude the
+                // overlapping brackets, fin and fuselage inside the same bounds.
+                if (span < hinge.root()-eps || span > hinge.tip()+eps || p.z < hinge.back()-eps
+                        || !hinge.integral() && Math.min(Math.abs(p.z-hinge.back()), Math.abs(p.z-hinge.z())) > eps
+                        || p.z <= hinge.z()+eps && Math.abs(p.y-hinge.y()) > hinge.halfHeight()+eps) {
+                    inside = false;
+                    break;
+                }
+                lo = Math.min(lo, p.z);
+                hi = Math.max(hi, p.z);
+            }
+            var panel = sign < 0 ? parts.negative : parts.positive;
+            // Leave the small servo link under each DARTS wing on the fixed skin.
+            if (!inside || lo >= hinge.z()+eps || hinge.integral() && (lo >= hinge.z()-eps
+                    || hinge.z() > 0 && lo > hinge.back()+eps)) parts.fixed.add(face);
+            else if (hi <= hinge.z()+eps) panel.add(face);
+            else if (hinge.integral()) face.split(aft, hinge.z(), panel, parts.fixed);
+            else parts.fixed.add(face);
+        }
+        if (hinge.integral()) {
+            var section = new HornetSection(model.getParticleIcon());
+            var up = new Vec3(0, 1, 0);
+            for (int sign = -1; sign <= 1; sign += 2) {
+                var panel = sign < 0 ? parts.negative : parts.positive;
+                var span = new Vec3(sign, 0, 0);
+                section.seal(panel, aft, hinge.z(), up, panel, parts.fixed, 180);
+                section.seal(panel, span, hinge.root(), up, parts.fixed, panel, 180);
+                section.seal(panel, span, hinge.tip(), up, panel, parts.fixed, 180);
+            }
+        }
+        return parts;
     }
 
     // Reuse completed cuts both for the next impact and for the final breakup.

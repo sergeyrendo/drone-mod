@@ -2,6 +2,7 @@ package dev.kvn.client;
 
 import dev.kvn.FlightControl;
 import dev.kvn.Hornet;
+import dev.kvn.WingVariant;
 import dev.kvn.SkyRanger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.InteractionHand;
@@ -12,6 +13,51 @@ import net.neoforged.neoforge.client.event.InputEvent;
 public final class LaptopCheck {
     public static volatile Vec3 marked;
     private static double initialOffset;
+
+    private static void checkPanels(Minecraft mc) {
+        for (var variant : WingVariant.values()) {
+            var hinge = variant.aileron();
+            if (hinge == null) continue;
+            var model = mc.getModelManager().getModel(HornetModels.model(variant, "airframe"));
+            var p = HornetSkin.splitPanels(model, HornetSkin.original(model), hinge);
+            for (var side : java.util.List.of(p.positive(), p.negative())) {
+                if (side.isEmpty()) throw new AssertionError("Missing panels " + variant);
+                double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
+                for (var face : side) for (var vertex : face.points()) {
+                    lo = Math.min(lo, vertex.pos().z);
+                    hi = Math.max(hi, vertex.pos().z);
+                }
+                if (Math.abs(lo-hinge.back()) > .003 || Math.abs(hi-hinge.z()) > .001)
+                    throw new AssertionError("Wrong panel bounds " + variant + " " + lo + " " + hi);
+            }
+            System.out.println("AILERONS " + variant + " faces=" + p.positive().size() + "/" + p.negative().size());
+        }
+    }
+
+    public static void fpv(Minecraft mc, String capture) {
+        var wing = (Hornet)FlightControl.find(mc.level, mc.player.getMainHandItem());
+        var controls = DroneInput.wingControls(wing);
+        boolean inspect = capture.startsWith("inspect-");
+        if (controls == null || controls.freeLook() != inspect || controls.manualFpv() == inspect ||
+                DroneInput.perspective() != 0 || !wing.variant().fpvWing())
+            throw new AssertionError("Unexpected camera state in " + capture);
+        if (capture.equals("fpv-darts_white.png")) checkPanels(mc);
+        System.out.println("FPV PANEL " + capture + " " + wing.aileronAngle(1));
+        if (!inspect && (wing.variant().propellers() == 2 || wing.variant() == WingVariant.MOLNIYA_1_LITE)) {
+            // Check the real captured eye against the swept model lens. The capture
+            // can be up to a frame behind when the server advances in between.
+            Vec3 eye = Display.fireEye(mc);
+            double best = Double.POSITIVE_INFINITY;
+            for (int i=0; i<=20; i++) {
+                float t = i / 20f;
+                var pose = wing.modelPose(t);
+                var lens = wing.getPosition(t).add(0,wing.variant().pivot(),0).add(pose.offset())
+                        .add(new Vec3(pose.rotation().transform(wing.variant().lens().toVector3f())));
+                best = Math.min(best, eye.distanceTo(lens));
+            }
+            if (best > .22) throw new AssertionError("FPV camera offset " + best + " " + capture);
+        }
+    }
 
     private static void moveTo(Minecraft mc,Vec3 position) {
         var pixel=HornetHud.project(position);

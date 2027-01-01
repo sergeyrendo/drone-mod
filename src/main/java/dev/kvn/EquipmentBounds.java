@@ -11,16 +11,18 @@ final class EquipmentBounds {
     private final ArrayList<OrientedBox> parts = new ArrayList<>();
     private final Quaternionf yaw;
     private final Vec3 origin;
+    private final double scale;
 
     private EquipmentBounds(Entity entity) {
         yaw=new Quaternionf().rotationY((float)-Math.toRadians(entity.getYRot()));
         origin=entity.position();
+        scale = entity instanceof Launcher frame ? frame.frameScale() : 1;
     }
 
     private Vec3 world(Vec3 local) { return origin.add(OrientedBox.rotate(yaw,local)); }
 
     private void box(Vec3 center,Vec3 size,Quaternionf rotation) {
-        parts.add(new OrientedBox(OrientedBox.Part.BODY,parts.size(),world(center),size.scale(.5),
+        parts.add(new OrientedBox(OrientedBox.Part.BODY,parts.size(),world(center.scale(scale)),size.scale(.5 * scale),
                 new Quaternionf(yaw).mul(rotation)));
     }
 

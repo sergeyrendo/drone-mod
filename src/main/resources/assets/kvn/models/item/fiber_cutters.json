@@ -1,1 +1,1 @@
-{"parent":"minecraft:item/handheld","textures":{"layer0":"minecraft:item/shears"}}
+{"parent":"minecraft:item/handheld","textures":{"layer0":"kvn:item/fiber_cutters"}}

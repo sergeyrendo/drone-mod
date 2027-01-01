@@ -73,7 +73,8 @@ final class NativeFlight implements AutoCloseable {
         in[19] = 0;
         in[20] = d.brokenRotors() | (d.tangled() ? 1 << d.cableRotor() : 0);
         in[21] = d instanceof Swift s && s.payload().getItem() instanceof Swift.Pod pod ? pod.mass : 0;
-        in[22] = d instanceof Mavic m ? m.layout() : -1;
+        in[22] = d instanceof Mavic m ? m.layout()
+                : d instanceof Hornet h && h.variant().aileron() != null ? 1 : -1;
         in[23] = d.getYRot();
         in[24] = d instanceof Hornet h ? h.flightTicks() : 0;
         course(d, pos);

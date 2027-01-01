@@ -59,7 +59,7 @@ public final class GeranBoost extends TextureSheetParticle {
     private Outlet outlet(float partial) {
         var pose = wing.modelPose(partial);
         boolean four = wing.variant() == WingVariant.GERAN_4;
-        var local = four ? new Vector3f(0, -.2018f, -1.17f) : new Vector3f(0, -.541f, -2.148f);
+        var local = four ? new Vector3f(0, -.1985f, -1.1375f) : new Vector3f(0, -.541f, -2.148f);
         var axis = four ? new Vector3f(0,0,-1) : new Vector3f(0,-.32f,-1).normalize();
         Vec3 origin = wing.getPosition(partial).add(0,wing.variant().pivot(),0).add(pose.offset());
         return new Outlet(origin.add(new Vec3(pose.rotation().transform(local.mul(wing.variant().scale())))),

@@ -150,7 +150,10 @@ final class HornetHud {
         thermal = DroneInput.thermal();
 
         int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
-        if (craft.variant() == WingVariant.HORNET) {
+        if (craft.variant().fpvWing()) {
+            DartsHud.draw(gui, craft);
+            hovered = DroneInput.fpvView(craft) ? -1 : WingHud.draw(gui,craft,changed,x,y);
+        } else if (craft.variant() == WingVariant.HORNET) {
             hovered = -1;
             gui.pose().pushPose();
             gui.pose().translate(-9, H-330, 0);
@@ -177,8 +180,10 @@ final class HornetHud {
             gui.drawCenteredString(font, line, 0, 0, craft.awaitingStart() ? 0xffffd36a : 0xff75ffae);
             gui.pose().popPose();
         }
-        if (!craft.hasObservationCamera()) pointer(gui,false);
-        else WingHud.drawPointer(gui,hovered);
+        if (!DroneInput.fpvView(craft)) {
+            if (!craft.hasObservationCamera()) pointer(gui,false);
+            else WingHud.drawPointer(gui,hovered);
+        }
         RenderSystem.disableBlend();
     }
 

@@ -22,6 +22,7 @@ public final class NativeClientTest {
     public static void main(String[] args) throws IOException {
         camera();
         wingCamera();
+        dartsControls();
         swiftHorizon();
         pilotSettings();
         tracks();
@@ -627,6 +628,33 @@ public final class NativeClientTest {
         NativeClient.sling(points, rest, 0, -0.01f, 0, 0, 0, 0, 1);
         assert points[1] == rest[1] && points[40] == rest[40];
         assert points[4] < rest[4];
+    }
+
+    private static void dartsControls() {
+        var one = new WingControls(true);
+        var many = new WingControls(true);
+        assert one.manualFpv() && !one.cursor();
+        one.move(16, -6, 1);
+        for (int frame = 0; frame < 8; frame++) many.move(2, -.75f, 1);
+        for (int tick = 0; tick < 36; tick++) {
+            one.sampleFpv(true, 0, 0, false);
+            many.sampleFpv(true, 0, 0, false);
+            assert one.bank() == many.bank() && one.elevator() == many.elevator();
+            if (tick == 0) assert one.bank() > 0 && one.bank() < .25f && one.elevator() < 0;
+        }
+        assert one.bank() < .002f && Math.abs(one.elevator() + 6f/58) < .001f;
+        for (int tick = 0; tick < 16; tick++) one.sampleFpv(true, 0, 0, tick == 0);
+        assert one.elevator() == 0 && one.bank() == 0;
+        one.move(72, 74, 1);
+        one.sampleFpv(false, 0, 0, false);
+        one.sampleFpv(true, 0, 0, false);
+        assert one.elevator() == 0 && one.bank() == 0 : "stored mouse input on rail";
+        one.sampleFpv(true, -1, 1, false);
+        assert one.elevator() < 0 && one.bank() > 0;
+        one.toggleLook();
+        assert one.cursor() && !one.manualFpv();
+        one.toggleLook();
+        assert one.manualFpv() && one.elevator() == 0 && one.bank() == 0;
     }
 
     private static void wingCamera() {

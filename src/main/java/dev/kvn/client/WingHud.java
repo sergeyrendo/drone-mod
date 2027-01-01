@@ -94,12 +94,14 @@ final class WingHud {
         if (controls == null && focus != null) mode = WingControls.Mode.ATTACK;
         if (cursor && (changed || switching)) scan(craft);
         int vehicle = cursor ? contact(gui,craft,partial,mark == null ? -1 : mark.target()) : -1;
-        if (mode == WingControls.Mode.SEARCH || mode == WingControls.Mode.ATTACK) bars(gui);
-        if (!cursor) cross(gui,CX,CY);
         if (focus != null) {
             Point p = HornetHud.project(focus);
             if (onScreen(p)) corners(gui,p.x,p.y,25,WHITE);
         }
+        // X adds only the interactive marker over the fixed FPV instruments.
+        if (craft.variant().fpvWing()) return vehicle;
+        if (mode == WingControls.Mode.SEARCH || mode == WingControls.Mode.ATTACK) bars(gui);
+        if (!cursor) cross(gui,CX,CY);
         if (mode == WingControls.Mode.ACQUIRE && (changed || switching || lastMode != mode)) {
             var aim = HornetHud.aim(craft,vehicle,false);
             preview = aim == null ? null : BlockPos.containing(aim.point());

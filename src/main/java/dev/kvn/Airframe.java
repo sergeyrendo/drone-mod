@@ -119,10 +119,13 @@ public final class Airframe {
         for (int i = 0; i < (singleRotor ? 1 : 4); i++) {
             if (drone.brokenRotor(i)) broken |= 1 << i;
         }
+        // Fixed wings have a shared propeller phase. Use the three spare channels
+        // for the signed deflection and model-local hinge in Blockbench pixels.
+        var hinge = drone instanceof Hornet wing ? wing.variant().aileron() : null;
         int count = NativeCore.airframe(model, layout, broken, drone.rotorAngle(0, partial),
-                singleRotor ? 0 : drone.rotorAngle(1, partial),
-                singleRotor ? 0 : drone.rotorAngle(2, partial),
-                singleRotor ? 0 : drone.rotorAngle(3, partial), Drone.SCALE,
+                drone instanceof Hornet wing ? wing.aileronAngle(partial) : drone.rotorAngle(1, partial),
+                hinge != null ? (float)(hinge.y()*16) : singleRotor ? 0 : drone.rotorAngle(2, partial),
+                hinge != null ? (float)(hinge.z()*16) : singleRotor ? 0 : drone.rotorAngle(3, partial), Drone.SCALE,
                 attitude.x, attitude.y, attitude.z, attitude.w, mounts, parts);
         boxes = new ArrayList<>(count);
         AABB total = null;

@@ -32,10 +32,11 @@ public final class FlightClientBenchmark {
     private static final boolean TERRAIN = Boolean.getBoolean("kvn.flight.terrainCheck");
     private static final boolean STAIRS = Boolean.getBoolean("kvn.flight.stairCheck");
     private static final boolean BOOST = Boolean.getBoolean("kvn.flight.wingBoost");
-    private static final boolean MODELS = BOOST || Boolean.getBoolean("kvn.flight.wingModels");
-    private static final int MODEL_TICKS = BOOST ? 158 : 120;
+    private static final boolean DARTS = Boolean.getBoolean("kvn.flight.dartsCheck");
+    private static final boolean MODELS = BOOST || DARTS || Boolean.getBoolean("kvn.flight.wingModels");
+    private static final int MODEL_TICKS = DARTS ? 166 : BOOST ? 158 : 120;
     private static final WingVariant[] IMPORTED = java.util.EnumSet.range(BOOST ? WingVariant.GERAN_2_WHITE : WingVariant.DARTS_WHITE,
-            WingVariant.GERAN_4).toArray(WingVariant[]::new);
+            DARTS ? WingVariant.MOLNIYA_1_LITE : WingVariant.GERAN_4).toArray(WingVariant[]::new);
     private static final boolean RAIL = Boolean.getBoolean("kvn.flight.railCheck");
     private static double maxTravel;
     private static int stationaryFrames;
@@ -93,6 +94,22 @@ public final class FlightClientBenchmark {
         stopping = true;
     }
 
+    // Check the actual GUI models, including separate_transforms and handheld items.
+    @SubscribeEvent
+    public static void icons(net.neoforged.neoforge.client.event.RenderGuiEvent.Post event) {
+        if (!ENABLED || !WING || !MODELS || ticks < 10 || ticks > 18) return;
+        var gui = event.getGuiGraphics();
+        var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+        int index = 0, x = gui.guiWidth()/2 - 90, y = gui.guiHeight()/2 - 66;
+        gui.fill(x-2,y-2,x+182,y+122,0xff262935);
+        for (var key : items.keySet().stream().filter(k -> k.getNamespace().equals(KvnMod.ID)).sorted().toList()) {
+            int u = x+index%9*20, v = y+index/9*20;
+            gui.fill(u+1,v+1,u+19,v+19,0xff929397);
+            gui.renderItem(new ItemStack(items.get(key)),u+2,v+2);
+            index++;
+        }
+    }
+
     private static void checkFrame(Minecraft mc) {
         if (mc.level == null || mc.player == null) return;
         // Let synthetic input run while FlightBench is in the background.
@@ -102,7 +119,7 @@ public final class FlightClientBenchmark {
             if (RAIL || STAIRS) mc.options.hideGui=true;
             if (MODELS) {
                 int age = ticks % MODEL_TICKS;
-                mc.options.hideGui = age < 25 || age >= 70;
+                mc.options.hideGui = (age < 25 || !DARTS && age >= 70) && (ticks < 10 || ticks > 18);
                 mc.options.fov().set(age < 25 || age >= 70 && age <= 85 ? 47 : 70);
             }
             if (STAIRS) mc.options.fov().set(ticks<99 ? 70 : 30);
@@ -160,6 +177,10 @@ public final class FlightClientBenchmark {
             System.out.println("Y START "+FlightControl.find(mc.level,mc.player.getMainHandItem())+" screen "+mc.screen);
         }
         if (capture != null) {
+            if (DARTS && (capture.startsWith("fpv-") || capture.startsWith("align-") ||
+                    capture.startsWith("air-") || capture.startsWith("onboard-") || capture.startsWith("inspect-"))) {
+                dev.kvn.client.LaptopCheck.fpv(mc, capture);
+            }
             if (capture.startsWith("follow-")) {
                 if (!mc.options.getCameraType().isFirstPerson())
                     throw new AssertionError("F5 moved the operator's own camera");
@@ -313,6 +334,18 @@ public final class FlightClientBenchmark {
     }
 
     private static void checkWingInput(Minecraft mc, int step) {
+        if (DARTS) {
+            switch (step) {
+                case 95 -> {
+                    mc.player.setYRot(mc.player.getYRot()+10);
+                    mc.player.setXRot(mc.player.getXRot()+3);
+                }
+                case 111 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_F6));
+                case 130, 140 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_C));
+                case 147, 155 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+            }
+            return;
+        }
         if (step==12 || step==16) {
             mc.getEntityRenderDispatcher().setRenderHitBoxes(step==12);
             return;
@@ -412,7 +445,13 @@ public final class FlightClientBenchmark {
             if (MODELS) {
                 pilot.getAbilities().flying = true;
                 pilot.onUpdateAbilities();
-                pilot.teleportTo(level, x+3.25, 183, z+8.6, 137, 39);
+                if (variant.geran()) pilot.teleportTo(level, x+9., 187, z+11., 121, 33);
+                else if (DARTS && variant == WingVariant.MOLNIYA_1_LITE) {
+                    var tail = new net.minecraft.world.phys.Vec3(0, .16, -1.19)
+                            .xRot((float)-Math.toRadians(variant.pitch()));
+                    var eye = variant.mount().add(tail).add(x+.5+.85, 180+.29, z+6.+.53);
+                    pilot.teleportTo(level, eye.x, eye.y-pilot.getEyeHeight(), eye.z, 122, 16);
+                } else pilot.teleportTo(level, x+3.25, 183, z+8.6, 137, 39);
             }
             if (RAIL) rail.setYRot(180);
             rail.setPos(x+.5, 180, z+6.);
@@ -432,6 +471,8 @@ public final class FlightClientBenchmark {
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
         if (MODELS) {
+            if (ticks == 15) capture = "inventory-icons.png";
+            if (ticks == 16 && capture != null) return;
             if (age == 21) capture = "mounted-" + variant.id() + ".png";
             if (age == 22 && capture != null) return;
             if (age == 23) {
@@ -480,7 +521,7 @@ public final class FlightClientBenchmark {
         if (age==76 && (((Hornet)fpv).awaitingStart() || fpv.telemetry()[12]<500))
             throw new AssertionError("Y failed to start the motor");
         if (MODELS) {
-            if (BOOST && age == 35) pilot.teleportTo(level, x+8., 180, z+7.3, 91, -9);
+            if (BOOST && age == 35) pilot.teleportTo(level, x+11., 181, z+7.3, 91, 0);
             if (age == 49) capture = "camera-" + variant.id() + ".png";
             if (age == 77) capture = "spool-" + variant.id() + ".png";
             if (BOOST) {
@@ -499,11 +540,22 @@ public final class FlightClientBenchmark {
                     if (!firing && rise < 10) throw new AssertionError("Missing climb " + variant);
                 }
             }
-            if (age == (BOOST ? 96 : 87)) cycleView = true;
-            if (age == 100) capture = "follow-" + variant.id() + ".png";
-            if (age == 101 && capture != null) return;
-            if (age == MODEL_TICKS - 15) cycleView = true;
-            if (age == MODEL_TICKS - 12) cycleView = true;
+            if (DARTS) {
+                switch (age) {
+                    case 95,111,130,140,147,155 -> wingInput = age;
+                    case 106 -> capture="fpv-" + variant.id() + ".png";
+                    case 124 -> capture=(variant == WingVariant.MOLNIYA_1_LITE ? "air-" : "align-") + variant.id() + ".png";
+                    case 135 -> capture="follow-" + variant.id() + ".png";
+                    case 144 -> capture="onboard-" + variant.id() + ".png";
+                    case 152 -> capture="inspect-" + variant.id() + ".png";
+                }
+            } else {
+                if (age == (BOOST ? 96 : 87)) cycleView = true;
+                if (age == 100) capture = "follow-" + variant.id() + ".png";
+                if (age == 101 && capture != null) return;
+                if (age == MODEL_TICKS - 15) cycleView = true;
+                if (age == MODEL_TICKS - 12) cycleView = true;
+            }
             if (age == MODEL_TICKS - 8) {
                 if (!(fpv instanceof Hornet wing) || wing.variant() != variant || wing.isRemoved()
                         || wing.flightTicks() < 10 || wing.distanceTo(rail) < 5)

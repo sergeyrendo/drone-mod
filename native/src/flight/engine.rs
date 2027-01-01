@@ -19,6 +19,7 @@ pub struct Aircraft {
     body: Body,
     motors: Motors,
     controller: Controller,
+    ailerons: wing::Ailerons,
     turn_age: f64,
     initialized: bool,
 }
@@ -28,6 +29,7 @@ pub struct Aircraft {
 /// 0..5 model/Hz/mode/armed/game seconds, 5..15 world position, velocity and
 /// xyzw attitude, 15..20 collective or normalized speed selection, pitch/yaw/roll
 /// sticks and climb request. Mode 1 on Lancet/Bulava is camera observation.
+/// Fixed wings use the otherwise unused rack layout slot 22 for moving panels.
 /// 20..30 damage mask, payload kg, rack layout, heading, launch age, waypoint
 /// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
 /// 30..37 wind speed, deadzone, expo, rates,
@@ -60,7 +62,8 @@ impl Aircraft {
     /// Advances exactly 50 ms. 0..31 are the pilot telemetry (see FlightHud),
     /// 31..38 position and quaternion, 38..42 rotor phases, 42..48 contacts,
     /// waypoint release and pilot setting, 48..52 cable rotation and damage bits,
-    /// 52..59 angular acceleration, mass and COM, 59..62 wind/heading feedback.
+    /// 52..59 angular acceleration, mass and COM, 59..62 wind/heading feedback,
+    /// 62 signed aileron travel.
     pub fn tick(&mut self, input: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
         // Transactional commit. A malformed snapshot never contaminates the next tick.
         let mut next = *self;
@@ -123,6 +126,10 @@ impl Aircraft {
         let mut release = false;
         let mut alpha = DVec3::ZERO;
         let rail = fixed && v[24] < 7. && !net;
+        let moving_panels = fixed && v[22] == 1. && !rail && !net;
+        if !moving_panels || v[40] != 0. {
+            self.ailerons = wing::Ailerons::default();
+        }
         // A short arcade launch curve supplied by the synced game clock.
         // Keep the ordinary rail and the other aircraft on their existing path.
         let boost = if fixed && !net && c.armed && c.broken == 0 && charge > 0. {
@@ -200,8 +207,12 @@ impl Aircraft {
                 if !observing && v[25] != 0. && (p.length_squared() < 0.25 || passed) {
                     release = true;
                 }
-                let point = (v[25] != 0. && !observing && !tracking && !release).then_some(p);
-                let surface = wing::aerodynamic(b, &f, wing, air, &c, point);
+                let point = (v[25] != 0. && !observing && (!tracking || moving_panels && c.armed)
+                    && !release).then_some(p);
+                let mut surface = wing::aerodynamic(b, &f, wing, air, &c, point);
+                if moving_panels {
+                    self.ailerons.step(&mut surface, wing, air, c.armed, dt);
+                }
                 load.force += surface.force;
                 // Trim out propeller reaction and its yaw coupling during
                 // pitch changes. The aerodynamic controls still steer both axes.
@@ -322,6 +333,7 @@ impl Aircraft {
         out[59] = wind.dot(DQuat::from_rotation_y(-b.angles().y) * DVec3::NEG_X);
         out[60] = c.target_yaw.to_degrees();
         out[61] = v[30];
+        out[62] = self.ailerons.travel();
         Some(out)
     }
 }

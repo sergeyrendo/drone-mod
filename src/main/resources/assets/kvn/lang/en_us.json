@@ -318,6 +318,7 @@
   "kvn.wing.frame_required": "Requires %s",
   "hint.kvn.hornet.frame": "Right-click with an empty hand to unload the drone or pick up the empty frame",
   "hint.kvn.wing.speed": "UAV — W speeds up, S slows down. Release to hold speed",
+  "hint.kvn.wing.fpv": "Mouse — roll and pitch, %s — level, %s — camera",
   "hint.kvn.wing.camera": "%s — search or manual flight, wheel — zoom, %s — thermal",
   "hint.kvn.wing.attack": "In search, left-click to focus the camera. Press %s to fly to the mark",
   "hint.kvn.wing.lock": "Point to a SkyRanger or Pantsir. Select it to show brackets and coordinates",

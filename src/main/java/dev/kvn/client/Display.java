@@ -17,6 +17,7 @@ import dev.kvn.Mavic;
 import dev.kvn.MavicCamera;
 import dev.kvn.Handheld;
 import dev.kvn.VideoDevice;
+import dev.kvn.WingVariant;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderBuffers;
@@ -38,6 +39,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.api.distmarker.Dist;
@@ -50,6 +52,8 @@ import org.joml.Vector3f;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class Display {
     private static volatile ChunkPos remoteCenter;
+    // Side lens on single-motor DARTS leaves the spinning blade at the edge of frame.
+    private static final Vec3 DARTS_LENS = new Vec3(.55, .105, 1.05);
 
     public static void window(ChunkPos center) {
         remoteCenter = center;
@@ -204,14 +208,28 @@ public final class Display {
         }
 
         float mount(Drone drone, float partial, float zoom) {
-            // Only the FPV model should be visible in its own camera.
-            setup(drone.level(), drone, !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
+            // Let a fixed FPV lens see the actual nose and spinning propellers.
+            boolean onboard = drone instanceof Hornet h && DroneInput.fpvView(h);
+            boolean showProp = onboard && ((Hornet)drone).variant().propellers() == 1;
+            setup(drone.level(), drone, showProp || !(drone instanceof Mavic || drone instanceof Hornet), false, partial);
             var attitude = drone instanceof Mavic mavic ? mavic.cameraOrientation(partial) : drone.orientation(partial);
             // Coordinates relative to the OBJ pivot (0.5, 0.5, 0.5), as in Grip.Aircraft.
             if (drone instanceof Hornet hornet) {
                 setPosition(hornet.lens(partial));
                 var controls = DroneInput.wingControls(hornet);
                 if (controls != null) zoom = controls.orient(attitude, hornet, getPosition(), partial, zoom);
+                if (onboard) {
+                    var pose = hornet.modelPose(partial);
+                    attitude = pose.rotation();
+                    // Twin has its own forward lens at the nose, ahead of both propellers.
+                    var lens = hornet.variant().lens();
+                    if (showProp && hornet.variant() != WingVariant.MOLNIYA_1_LITE) {
+                        lens = DARTS_LENS;
+                        zoom *= .59f; // Wide side lens frames the motor on the right.
+                    }
+                    setPosition(hornet.getPosition(partial).add(pose.offset()).add(0, hornet.variant().pivot(), 0)
+                            .add(new Vec3(attitude.transform(lens.toVector3f()))));
+                }
             } else if (drone instanceof Mavic mavic) {
                 var lens = MavicCamera.lens(mavic, partial, attitude);
                 setPosition(drone.getPosition(partial).add(lens.x, lens.y, lens.z));
@@ -581,7 +599,8 @@ public final class Display {
     @SubscribeEvent
     public static void laptopTerrain(RenderLevelStageEvent event) {
         if (capturing() && DroneInput.perspective() == 0 && event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES
-                && event.getCamera() == CAMERA && CAMERA.getEntity() instanceof Hornet wing && wing.hasObservationCamera())
+                && event.getCamera() == CAMERA && CAMERA.getEntity() instanceof Hornet wing
+                && wing.hasObservationCamera() && !DroneInput.fpvView(wing))
             WingDepth.capture(wing,event.getProjectionMatrix());
     }
 
@@ -608,7 +627,8 @@ public final class Display {
             if (thermal) ThermalMask.begin();
             renderer.renderLevel(mc.getTimer(), false, CAMERA, mc.gameRenderer, mc.gameRenderer.lightTexture(), view, projection);
             // Some renderers omit individual NeoForge stages in the secondary view.
-            if (perspective == 0 && drone instanceof Hornet wing && wing.hasObservationCamera() && !WingDepth.captured())
+            if (perspective == 0 && drone instanceof Hornet wing && wing.hasObservationCamera()
+                    && !DroneInput.fpvView(wing) && !WingDepth.captured())
                 WingDepth.capture(wing,projection);
             return thermal ? ThermalMask.draw(mc, partial, view, projection) : 0;
         } finally {

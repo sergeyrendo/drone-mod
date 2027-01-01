@@ -20,7 +20,8 @@ SIZES = {
     "darts_twin": (1.92, 1.52, 6.76, 1),
     "molniya_1_lite": (1.76, 1.48, 4., 1),
     "geran_2": (3., 3.5, 14.5, -1),
-    "geran_4": (3.05, 3.60, 8., -1),
+    # Same in-game planform dimensions as Geran-2, retaining its own vertical pivot.
+    "geran_4": (3., 3.5, 8., -1),
 }
 # In-world enlargement of the supplied models. Keep the rail and held item sizes unchanged.
 WORLD_SCALE = {"darts": 2, "darts_twin": 2, "molniya_1_lite": 2, "geran_2": 1.5, "geran_4": 1.5}
@@ -101,6 +102,65 @@ def saddle(kind, pixels):
         yield points, uv
 
 
+def mount_tail_camera(project, mid, scale):
+    """Relocate the existing blue lens and continue the three strands on the fin."""
+    elements = project["elements"]
+    fin, camera = elements[9], elements[20]
+    if camera["origin"][2] < mid[2]:  # Already exported with the tail mount.
+        return
+    # Centre of the front glass in OBJ space, also used by WingVariant.lens().
+    housing = np.asarray(list(camera["vertices"].values()))
+    glass = housing[np.argsort(housing[:, 2])[-8:]]  # Octagonal front rim.
+    camera["origin"] = (mid + np.array([0., .20, -1.14]) / scale - glass.mean(0)).tolist()
+    loom = dict(elements[17], name="Жгут камеры на киле", uuid="34b33e15-a26f-4e87-9331-77497d488388",
+                vertices={}, faces={}, origin=fin["origin"])
+    elements.append(loom)
+
+    def parent(children, key):
+        for node in children:
+            if isinstance(node, dict):
+                found = parent(node["children"], key)
+                if found is not None:
+                    return found
+            elif node == key:
+                return children
+
+    parent(project["outliner"], camera["uuid"]).remove(camera["uuid"])
+    parent(project["outliner"], fin["uuid"]).extend([camera["uuid"], loom["uuid"]])
+
+    # The first rings overlap the original end caps. Keep these short bends in
+    # their own mesh so the long boom's collision box does not grow upwards.
+    for strand, (start, texel) in enumerate([
+            ((.0317, .0510, -1.2707), (2., 3.5)),
+            ((.0266, .0516, -1.2265), (5.5, 12.5)),
+            ((.0205, .0546, -1.1876), (5.5, 13.5))]):
+        x, y, z = start
+        dz = .011 * strand
+        path = np.array([(x+.002, y, z), (x-.004, y+.006, z+.002),
+                         (.015, .079, -1.219+dz*2.4), (.013, .113, -1.203+dz*1.6),
+                         (.013, .154, -1.193+dz), (.015, .170, -1.187+dz),
+                         (.019, .183, -1.184+dz)])
+        for i, point in enumerate(path):
+            tangent = path[min(i+1, len(path)-1)] - path[max(i-1, 0)]
+            tangent /= np.linalg.norm(tangent)
+            u = np.cross(tangent, [1., 0., 0.])
+            u /= np.linalg.norm(u)
+            v = np.cross(tangent, u)
+            ring = []
+            for j in range(6):
+                angle = j * np.pi / 3
+                vertex = point + .0038 * (u*np.cos(angle) + v*np.sin(angle))
+                key = f"w{strand}{i}{j}"
+                loom["vertices"][key] = (vertex / scale + mid - loom["origin"]).tolist()
+                ring.append(key)
+            if i:
+                for j in range(6):
+                    face = [last[j-1], last[j], ring[j], ring[j-1]]
+                    uv = (texel + np.array([[-1,-1], [1,-1], [1,1], [-1,1]])*.18).tolist()
+                    loom["faces"][f"f{strand}{i}{j}"] = dict(vertices=face, uv=dict(zip(face, uv)), texture=0)
+            last = ring
+
+
 def export(folder, source, kind):
     path, = [f for f in folder.glob("*.bbmodel") if f.stem.removesuffix("[1]") == source]
     project = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -124,6 +184,12 @@ def export(folder, source, kind):
         assert np.allclose(np.ptp((bare-mid)*scale, axis=0)[[0, 2]], [span, length])
     factor = WORLD_SCALE.get(kind, 1)
     scale *= factor
+    if kind == "molniya_1_lite":
+        mount_tail_camera(project, mid, scale)
+        points = [np.array(list(e["vertices"].values())) + e["origin"] for e in elements]
+        output = ROOT / "build/Molniya-1-Lite-Tail.bbmodel"
+        output.parent.mkdir(exist_ok=True)
+        output.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     vertices, coords, groups, triangles, meshes = [], {}, {}, [], []
     for index, (e, raw) in enumerate(zip(elements, points)):
         assert e["type"] == "mesh"
@@ -227,6 +293,7 @@ def hull(kind, meshes):
         arms, motors, lenses, fins = [3,4,5,7,8,9], [11,12,13,14], [17,18,19], [6,10]
     else:
         arms, motors, lenses, fins = [3,4,5,6,7,9,10,11,12,14], [15], [17,18,19], [8,13]
+    panels = {"molniya_1_lite": (1, 4), "geran_2": (4, 8), "geran_4": (5, 6, 10, 11)}
     for i, (v, edges, group) in enumerate(meshes):
         if group in mount:
             mount[group].extend(v)
@@ -235,6 +302,24 @@ def hull(kind, meshes):
             props.setdefault(group, []).extend(v)
             continue
         tag = "Arm" if i in arms else "Motor" if i in motors else "Camera" if i in lenses else "Body"
+        if i in panels.get(kind, ()):
+            tag = "Aileron"
+        if kind.startswith("darts") and i in (arms[0], arms[2]):
+            # The upper skin has a seam, the underside spans the hinge. Match
+            # the split in HornetSkin and leave the root and tip stationary.
+            seam = (.46249 if kind == "darts" else .43198) * 16
+            lo, hi = v.min(0), v.max(0)
+            sign = np.sign(lo[0])
+            root, tip = sign * .712 * 16, sign * 1.894 * 16
+            inner, outer = sorted((lo[0], hi[0]), key=abs)
+            def box(x1, x2, y1, y2, z1, z2):
+                return np.array([[x1, y1, z1], [x2, y2, z2]])
+            index = arms.index(i)
+            parts.append(("Arm", index, box(inner, outer, lo[1], hi[1], seam, hi[2])))
+            for a, b in [(inner, root), (tip, outer)]:
+                parts.append(("Arm", index, box(a, b, lo[1], hi[1], lo[2], seam)))
+            parts.append(("Aileron", index, box(root, tip, .112*16, .15*16, lo[2], seam)))
+            continue
         axis, count = 2, 1
         if kind.startswith("geran"):
             if i in (3, 7 if kind == "geran_2" else 4):
@@ -246,7 +331,7 @@ def hull(kind, meshes):
         elif kind.startswith("darts") and i in (0, 2):
             count = 4
         for section in slices(v, edges, axis, count):
-            parts.append((tag, 0 if tag != "Arm" else arms.index(i), section))
+            parts.append((tag, arms.index(i) if i in arms else 0, section))
     for i, vertices in enumerate(props.values()):
         parts.append(("Blade", i, np.asarray(vertices)))
     table = rust_parts(kind, parts)
