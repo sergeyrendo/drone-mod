@@ -112,6 +112,12 @@ public final class NativeClientTest {
             }
             assert previous==0 && FlightMix.geranGain(radius*10/11,radius)>.08;
         }
+        // Uneven revs and gusts stay gentle and never step between ticks.
+        for (int id:new int[]{1,77,4096}) for (int tick=1;tick<4000;tick++) {
+            assert Math.abs(FlightMix.hunting(tick,id))<=1;
+            assert Math.abs(FlightMix.hunting(tick,id)-FlightMix.hunting(tick-1,id))<.15f;
+            assert Math.abs(FlightMix.drift(0,tick,id)-1)<=.031f && Math.abs(FlightMix.drift(5000,tick,id)-1)<=.221f;
+        }
         assert FlightMix.whistle(0)==1 && FlightMix.whistle(500)>.1 && FlightMix.whistle(650)==0;
         assert FlightMix.whistlePassGain(100)==1 && FlightMix.whistlePassGain(150)>.5f
                 && FlightMix.whistlePassGain(260)==0;
