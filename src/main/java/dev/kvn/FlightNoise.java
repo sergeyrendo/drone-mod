@@ -13,13 +13,15 @@ public final class FlightNoise {
     private FlightNoise() {}
 
     public enum Source {
-        KVN, SWIFT, MAVIC, HORNET, LANCET, BULAVA, IGLA;
+        KVN, SWIFT, MAVIC, HORNET, LANCET, BULAVA, IGLA, GERAN_2, GERAN_4;
 
         public static Source of(Drone drone) {
             if (drone instanceof Hornet wing) return switch (wing.variant()) {
                 case HORNET -> HORNET;
                 case LANCET, DARTS_WHITE, DARTS_BLACK, MOLNIYA_1_LITE -> LANCET;
-                case BULAVA, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, GERAN_2_WHITE, GERAN_2_BLACK, GERAN_4 -> BULAVA;
+                case BULAVA, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK -> BULAVA;
+                case GERAN_2_WHITE, GERAN_2_BLACK -> GERAN_2;
+                case GERAN_4 -> GERAN_4;
             };
             return drone instanceof Mavic ? MAVIC : drone instanceof Swift ? SWIFT : KVN;
         }
@@ -32,6 +34,8 @@ public final class FlightNoise {
                 case HORNET -> KvnMod.HORNET_MOTOR;
                 case LANCET -> KvnMod.LANCET_MOTOR;
                 case BULAVA -> KvnMod.BULAVA_MOTOR;
+                case GERAN_2 -> KvnMod.GERAN_2_MOTOR;
+                case GERAN_4 -> KvnMod.GERAN_4_MOTOR;
                 case IGLA -> throw new IllegalStateException("Igla has no rotor");
             };
         }

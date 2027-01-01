@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.kvn.Drone;
 import dev.kvn.FiberSpool;
 import dev.kvn.Chuyka;
@@ -53,7 +54,7 @@ public final class DroneInput {
     private final GLFWGamepadState pad = GLFWGamepadState.create();
     private boolean debug, analog;
     private int mode;
-    private boolean drop, attackHeld;
+    private boolean drop, attackHeld, startPressed, startHeld = true;
     private boolean thermal;
     private int perspective;
     private float zoom = 1;
@@ -128,6 +129,13 @@ public final class DroneInput {
                 && active.live(Minecraft.getInstance());
     }
 
+    static Component startLabel() {
+        var name = START.getTranslatedKeyMessage();
+        if (START.matches(GLFW.GLFW_KEY_Y, 0) && !name.getString().equalsIgnoreCase("Y"))
+            return Component.literal("Y / ").append(name);
+        return name;
+    }
+
     private static boolean canStart() {
         return active != null && active.pilot && active.drone instanceof Hornet craft
                 && craft.awaitingStart() && active.live(Minecraft.getInstance());
@@ -137,7 +145,11 @@ public final class DroneInput {
     public static void laptopKey(InputEvent.Key event) {
         if (event.getAction() == GLFW.GLFW_RELEASE) return;
         int code = event.getKey(), scan = event.getScanCode();
-        if (!(canStart() && START.matches(code, scan)) && !(wingPilot() && (ATTACK.matches(code, scan)
+        // A second mod can own the same mapping and consume its queued click.
+        // Latch a real key press on the current link only, never a GLFW repeat.
+        boolean start = START.isActiveAndMatches(InputConstants.getKey(code, scan));
+        if (start && event.getAction() == GLFW.GLFW_PRESS) active.startPressed = true;
+        if (!start && !(wingPilot() && (ATTACK.matches(code, scan)
                 || IR.matches(code, scan) || DETONATE.matches(code, scan)
                 || CAMERA.matches(code, scan) || OBSERVE.matches(code, scan)))) return;
         for (var key : Minecraft.getInstance().options.keyMappings) {
@@ -318,9 +330,20 @@ public final class DroneInput {
         routeLook(mc);
         ChuykaModel.tick(mc);
         if (!mc.options.keyUse.isDown()) pressed = false;
-        while (START.consumeClick()) {
-            if (canStart()) new FlightControl.StartWing(active.droneId).send();
+        boolean start = active != null && active.startPressed;
+        if (active != null) {
+            active.startPressed = false;
+            // Some overlays intercept both the key event and the click queue.
+            // Only accept an up-to-down transition while this link has focus.
+            var key = START.getKey();
+            boolean watch = key.getType() == InputConstants.Type.KEYSYM && key.getValue() >= GLFW.GLFW_KEY_SPACE
+                    && START.isActiveAndMatches(key);
+            boolean down = watch && InputConstants.isKeyDown(mc.getWindow().getWindow(), key.getValue());
+            start |= down && !active.startHeld;
+            active.startHeld = !watch || down;
         }
+        while (START.consumeClick()) start = true;
+        if (start && canStart()) new FlightControl.StartWing(active.droneId).send();
         while (OBSERVE.consumeClick()) {
             if (wingPilot()) active.wing.toggleLook();
         }

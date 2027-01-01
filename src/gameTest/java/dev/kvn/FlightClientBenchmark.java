@@ -148,9 +148,15 @@ public final class FlightClientBenchmark {
                 System.out.println("STATIONARY before Y "+stationaryFrames+" frames");
                 stationaryFrames=0;
             }
-            KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Y));
-            // KeyMapping.click alone bypasses the keyboard conflict hook (Xaero also binds Y).
-            DroneInput.laptopKey(new InputEvent.Key(GLFW.GLFW_KEY_Y, 0, GLFW.GLFW_PRESS, 0));
+            long window = mc.getWindow().getWindow();
+            int scan = GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_Y);
+            mc.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_Y, scan, GLFW.GLFW_PRESS, 0);
+            mc.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_Y, scan, GLFW.GLFW_RELEASE, 0);
+            if (BOOST) {
+                // Simulate another binding draining the Minecraft queue on this same frame.
+                for (var binding : mc.options.keyMappings)
+                    if (binding.matches(GLFW.GLFW_KEY_Y, scan)) while (binding.consumeClick()) {}
+            }
             System.out.println("Y START "+FlightControl.find(mc.level,mc.player.getMainHandItem())+" screen "+mc.screen);
         }
         if (capture != null) {
@@ -429,7 +435,11 @@ public final class FlightClientBenchmark {
             if (age == 21) capture = "mounted-" + variant.id() + ".png";
             if (age == 22 && capture != null) return;
             if (age == 23) {
-                if (BOOST) pilot.teleportTo(level, x+6.2, 180, z+7.3, 91, -9);
+                if (BOOST) {
+                    var center = rail.position().add(variant.mount());
+                    float pitch = (float)Math.toDegrees(Math.atan2(180 + pilot.getEyeHeight() - center.y, 3.75));
+                    pilot.teleportTo(level, x+4.25, 180, center.z, 90, pitch);
+                }
                 else pilot.teleportTo(level, x+4.8, 180, z+6., 90, 0);
             }
         } else if (!RAIL) {
@@ -454,7 +464,10 @@ public final class FlightClientBenchmark {
                 laptop=new ItemStack(KvnMod.LAPTOP.get());
                 pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
             }
-            rail.launch(pilot, laptop);
+            if (BOOST) {
+                // Use the same pick ray and laptop toggle as a right click.
+                new FlightControl.Keys(true, false, 0, 0, 0, 0, 0, false).handle(pilot);
+            } else rail.launch(pilot, laptop);
             fpv = FlightControl.find(level, laptop);
             if (fpv == null) throw new AssertionError("No link to " + variant + " loaded=" + rail.loaded());
         }
@@ -467,6 +480,7 @@ public final class FlightClientBenchmark {
         if (age==76 && (((Hornet)fpv).awaitingStart() || fpv.telemetry()[12]<500))
             throw new AssertionError("Y failed to start the motor");
         if (MODELS) {
+            if (BOOST && age == 35) pilot.teleportTo(level, x+8., 180, z+7.3, 91, -9);
             if (age == 49) capture = "camera-" + variant.id() + ".png";
             if (age == 77) capture = "spool-" + variant.id() + ".png";
             if (BOOST) {

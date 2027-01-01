@@ -198,7 +198,7 @@ public final class Display {
                     : drone instanceof Mavic mavic ? mavic.bodyOffset() + 4.9 / 40 : Drone.SCALE / 2;
             var center = drone.getPosition(partial).add(0, pivot + .12, 0);
             setPosition(center);
-            float distance = getMaxZoom(drone instanceof Hornet ? 4.6f : drone instanceof Swift ? 2.35f : 3f);
+            float distance = getMaxZoom(drone instanceof Hornet h ? Math.max(4.6f, (float) h.variant().extents().x * 3f) : drone instanceof Swift ? 2.35f : 3f);
             setPosition(center.subtract(new net.minecraft.world.phys.Vec3(getLookVector()).scale(distance)));
             return (float)Math.toRadians(67);
         }

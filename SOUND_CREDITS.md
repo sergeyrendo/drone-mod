@@ -92,3 +92,18 @@
 | «Булава» | [Первый репортаж](https://www.youtube.com/watch?v=qhYPtmosNyk), [второй материал](https://www.youtube.com/watch?v=y39lIxjSxNA), [дополнительно DEVIRO](https://www.youtube.com/watch?v=F4kNDFF1BWU). Для реконструкции использована трёхлопастная модель Bulava-Mesh. |
 | Hornet | [Репортаж](https://www.youtube.com/watch?v=6AGki4QHO0g), [дополнительная запись](https://www.youtube.com/watch?v=jXvYMUO8pNk). В проекте выбрана модель Hornet-Silver-Starlink с хвостовым винтом. |
 | «Игла» | На [странице Министерства обороны Азербайджана](https://mod.gov.az/en/news/air-defense-units-held-live-fire-tactical-exercise-video-51503.html) указана «Игла-С». Динамика в игре привязана к существующей анимации. |
+
+## Моторы «Герани» в игре
+
+Обе расцветки «Герани-2» используют один комплект. «Герань-4» имеет отдельный реактивный звук. Это игровые миксы из натурных записей. Определить точную модификацию аппарата по полевой записи нельзя.
+
+| Запись и автор | Лицензия | Использование |
+|---|---|---|
+| [winter KYIV NIGHT, ANTI SHAHED AIR DEFENSE, DIST — joanasjoan](https://freesound.org/people/joanasjoan/sounds/785113/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 180–188,8 с, дальний гул geran_2 |
+| [2 radio control planes taking off — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176969/) | CC0 | 8,15–12,2 с, винтовой мотор geran_2 |
+| [rc plane fly-by — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176972/) | CC0 | 13–20 с, обдув geran_2 |
+| [Jet Engine — m_cel](https://freesound.org/people/m_cel/sounds/534856/) | CC0 | 0,43–9,03 с, основа geran_4 |
+| [Jet Turbine Noise — qubodup](https://freesound.org/people/qubodup/sounds/205581/) | CC0 | 15–23,7 с, струя и обдув geran_4 |
+| [jetengine loop — smidoid](https://freesound.org/people/smidoid/sounds/128614/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 0,04–4,92 с, свист турбины geran_4 |
+
+Для повторной сборки поместите записи в одну папку с именами `<номер>.source` (205581 — `jet.source`). В `scripts/geran_audio.py` выполнены обрезка, фильтрация, изменение скорости, сведение, зацикливание с перекрёстным затуханием и кодирование в моно Ogg Vorbis 48 кГц. [Условия CC0](https://creativecommons.org/publicdomain/zero/1.0/).

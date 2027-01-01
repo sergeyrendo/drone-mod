@@ -26,6 +26,7 @@ public enum WingVariant {
     private final String id;
     private final int geometry;
     private final double pivot;
+    private final float scale;
     private final Vec3 mount, lens, extents;
     private Supplier<Item> aircraft, launcher;
     private Supplier<EntityType<Hornet>> aircraftType;
@@ -35,6 +36,7 @@ public enum WingVariant {
         this.id = id;
         geometry = original.geometry;
         pivot = original.pivot;
+        scale = original.scale;
         mount = original.mount;
         lens = original.lens;
         extents = original.extents;
@@ -48,9 +50,14 @@ public enum WingVariant {
         this.id = id;
         this.geometry = geometry;
         this.pivot = pivot / 16;
-        this.mount = new Vec3(0, y / 16, z / 16);
-        this.lens = lens.scale(1. / 16);
-        this.extents = extents;
+        // aircraft.py bakes this scale into both OBJ vertices and native OBB tables.
+        scale = geran() ? 1.5f : geometry >= 6 ? 2f : 1f;
+        // Keep the bottom of the enlarged rest on the inclined rails.
+        double clearance = geran() ? (geometry == 9 ? 9.65 : 4.55) : geometry == 8 ? .73 : 1.05;
+        double lift = (scale - 1) * clearance / Math.cos(Math.toRadians(pitch()));
+        this.mount = new Vec3(0, (y + lift) / 16, z / 16);
+        this.lens = lens.scale(scale / 16.);
+        this.extents = extents.scale(scale);
     }
 
     void register(DeferredRegister<Item> items, DeferredRegister<EntityType<?>> entities) {
@@ -82,6 +89,7 @@ public enum WingVariant {
     public boolean registersRail() { return this == HORNET || this == LANCET || this == BULAVA || this == GERAN_4; }
     public WingVariant rail() { return geran() ? GERAN_4 : HORNET; }
     public double pivot() { return pivot; }
+    public float scale() { return scale; }
     public Vec3 lens() { return lens; }
     public Vec3 extents() { return extents; }
     public Vec3 mount() { return mount; }

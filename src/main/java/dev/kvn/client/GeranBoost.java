@@ -62,7 +62,7 @@ public final class GeranBoost extends TextureSheetParticle {
         var local = four ? new Vector3f(0, -.2018f, -1.17f) : new Vector3f(0, -.541f, -2.148f);
         var axis = four ? new Vector3f(0,0,-1) : new Vector3f(0,-.32f,-1).normalize();
         Vec3 origin = wing.getPosition(partial).add(0,wing.variant().pivot(),0).add(pose.offset());
-        return new Outlet(origin.add(new Vec3(pose.rotation().transform(local))),
+        return new Outlet(origin.add(new Vec3(pose.rotation().transform(local.mul(wing.variant().scale())))),
                 new Vec3(pose.rotation().transform(axis)));
     }
 
@@ -90,7 +90,7 @@ public final class GeranBoost extends TextureSheetParticle {
         else if ((elapsed & 1) == 0) FireHeat.flash(p, 2.1f * strength, 6, 3);
 
         // Fill the actual swept path, also when the camera is behind the craft.
-        Vec3 end = p.add(axis.scale(1.38 * strength));
+        Vec3 end = p.add(axis.scale(1.38 * wing.variant().scale() * strength));
         if (last == null || last.distanceToSqr(end) > 25) last = end;
         int n = Math.clamp(Mth.ceil(last.distanceTo(end)/(full ? .53 : low ? 2.4 : 1.1)), 1, 6);
         for (int i = 0; i < n; i++) {
@@ -118,7 +118,7 @@ public final class GeranBoost extends TextureSheetParticle {
 
     @Override public ParticleRenderType getRenderType() { return SkyParticles.LIGHT; }
     @Override public int getLightColor(float partial) { return LightTexture.FULL_BRIGHT; }
-    @Override public AABB getRenderBoundingBox(float partial) { return wing.getBoundingBox().inflate(6); }
+    @Override public AABB getRenderBoundingBox(float partial) { return wing.getBoundingBox().inflate(6 * wing.variant().scale()); }
 
     @Override public void render(VertexConsumer out, Camera camera, float partial) {
         float power = wing.boostPower(partial);
@@ -130,7 +130,8 @@ public final class GeranBoost extends TextureSheetParticle {
         if (distance < .12) return;
         float t = wing.flightTicks() + partial;
         float flicker = .96f + .052f*Mth.sin(2.64f*t) + .045f*Mth.sin(4.75f*t);
-        float length = (.13f + 2.52f*power) * flicker;
+        float scale = wing.variant().scale();
+        float length = (.13f + 2.52f*power) * flicker * scale;
         int slices = distance < 28 ? 14 : distance < 90 ? 8 : 5;
         // Connect successive sections with the radial profile of the SnAssets flare.
         // Keeping a shared edge prevents gaps even when the nozzle fills the screen.
@@ -139,12 +140,12 @@ public final class GeranBoost extends TextureSheetParticle {
         float fade = Math.min(1, power * 3);
         if (side.lengthSqr() > .5) {
             Vec3 prev = rel;
-            float width = .105f, heat = fade;
+            float width = .105f * scale, heat = fade;
             for (int i = 1; i <= slices; i++) {
                 float u = i / (float)slices;
                 float turbulence = Mth.sin(29*u-1.7f*t)*Mth.sin(12*u+2.1f*t);
                 var center = rel.add(axis.scale(u*length)).add(side.scale(.073*u*u*turbulence));
-                float radius = (.105f + (.54f+.13f*turbulence)*u) * (1-.34f*u*u) * flicker;
+                float radius = (.105f + (.54f+.13f*turbulence)*u) * (1-.34f*u*u) * flicker * scale;
                 float intensity = (1-u*u*u) * fade;
                 var a = side.scale(width);
                 var b = side.scale(radius);
@@ -167,7 +168,7 @@ public final class GeranBoost extends TextureSheetParticle {
             var center = rel.add(axis.scale(u*length));
             float core = i == 0 ? 1 : .4f*along*along;
             alpha = fade * (.24f + core*.69f) * (1-u*u);
-            quadSize = (.32f + u*.94f)*flicker;
+            quadSize = (.32f + u*.94f)*flicker*scale;
             setColor(1,.45f+core*.46f,.06f+core*.58f);
             renderRotatedQuad(out,rotation,(float)center.x,(float)center.y,(float)center.z,partial);
         }

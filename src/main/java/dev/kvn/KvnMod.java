@@ -54,6 +54,8 @@ public final class KvnMod {
     public static final Motor HORNET_MOTOR = new Motor("hornet",9700,DRONE_AUDIO_RANGE,false);
     public static final Motor LANCET_MOTOR = new Motor("lancet",9400,DRONE_AUDIO_RANGE,false);
     public static final Motor BULAVA_MOTOR = new Motor("bulava",8800,DRONE_AUDIO_RANGE,false);
+    public static final Motor GERAN_2_MOTOR = new Motor("geran_2",8800,DRONE_AUDIO_RANGE,false);
+    public static final Motor GERAN_4_MOTOR = new Motor("geran_4",8800,DRONE_AUDIO_RANGE,false);
     public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,DRONE_AUDIO_RANGE,false);
     public static final FlightSound LOCATOR = new FlightSound("locator",48);
     public static final FlightSound AIRFRAME_HIT = new FlightSound("airframe_hit",44);

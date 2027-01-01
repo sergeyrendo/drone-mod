@@ -35,7 +35,7 @@ final class FlightContacts {
         // Conservative spheres from native/airframe.rs: furthest tip from
         // the pivot, including fully extended blades, equipment and antenna.
         // The narrow phase below always uses the actual model geometry.
-        double radius = drone instanceof Hornet h ? (h.variant().geran() ? 2.55 : 1.65) : drone instanceof Mavic ? .85
+        double radius = drone instanceof Hornet h ? (h.variant().geran() ? 2.55 : 1.65) * h.variant().scale() : drone instanceof Mavic ? .85
                 : drone instanceof Swift ? 1.0 : 1.35;
         double shift = drone instanceof Mavic mavic ? mavic.bodyOffset() / 2 : 0;
         Vec3 net = null;

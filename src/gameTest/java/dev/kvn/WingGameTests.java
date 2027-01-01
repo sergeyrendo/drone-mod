@@ -111,10 +111,10 @@ public class WingGameTests {
                 case GERAN_4 -> new Vec3(21.75, -.03, -13.7);
             };
             for (int side : new int[]{-1, 1}) {
-                Vec3 local = tip.multiply(side, 1, 1);
+                Vec3 local = tip.multiply(side, 1, 1).scale(variant.scale());
                 Vec3 pivot = wing.position().add(0, variant.pivot(), 0);
                 Vec3 at = pivot.add(OrientedBox.rotate(rotation, local.scale(1./16)));
-                Vec3 gap = pivot.add(OrientedBox.rotate(rotation, local.add(0, -4, 0).scale(1./16)));
+                Vec3 gap = pivot.add(OrientedBox.rotate(rotation, local.add(0, -4 * variant.scale(), 0).scale(1./16)));
                 var up = OrientedBox.rotate(rotation, new Vec3(0,.08,0));
                 var hit = hull.pick(wing, at.add(up), at.subtract(up));
                 test.assertTrue(hit != null && hit.box().part == OrientedBox.Part.ARM, variant + " tip ray");
@@ -164,6 +164,11 @@ public class WingGameTests {
             test.assertTrue(!frame.loaded() && craft instanceof Hornet wing && wing.variant() == variant
                     && wing.controlledBy(player) && wing.flightTicks() < 0, variant + " launch failed");
             var mounted = (Hornet)craft;
+            if (variant.geran()) {
+                var audio = FlightNoise.Source.of(mounted);
+                test.assertTrue(audio.motor() == (variant == WingVariant.GERAN_4
+                        ? KvnMod.GERAN_4_MOTOR : KvnMod.GERAN_2_MOTOR), variant + " motor sound");
+            }
             var liveParts = ((ModelBounds) mounted.getBoundingBox()).boxes;
             test.assertTrue(railParts.size() == frame.debugBoxes(1).size() + liveParts.size(),
                     variant + " changed part count on connection");

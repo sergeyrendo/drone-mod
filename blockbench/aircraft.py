@@ -22,6 +22,8 @@ SIZES = {
     "geran_2": (3., 3.5, 14.5, -1),
     "geran_4": (3.05, 3.60, 8., -1),
 }
+# In-world enlargement of the supplied models. Keep the rail and held item sizes unchanged.
+WORLD_SCALE = {"darts": 2, "darts_twin": 2, "molniya_1_lite": 2, "geran_2": 1.5, "geran_4": 1.5}
 SOURCES = {
     "DARTS": "darts", "DARTS-Twin": "darts_twin", "Molniya-1-Lite": "molniya_1_lite",
     "Geran-2": "geran_2", "Geran-4-M3T-Blend": "geran_4", "Geran-4-Platform-Cut": "geran_4_launcher",
@@ -112,7 +114,7 @@ def export(folder, source, kind):
     bare = np.concatenate(points[:20] if kind.startswith("geran") else points)
     mid = (bare.min(0) + bare.max(0)) / 2
     if platform:
-        # Same scale as Geran-4. Place the feet on the block face.
+        # Place the feet on the block face at the original platform size.
         scale = np.array([-1, 1, -1]) * 3.05 / 62.42
         mid[1] = 18 / (16 * scale[1])
     else:
@@ -120,6 +122,8 @@ def export(folder, source, kind):
         width, _, depth = np.ptp(bare, axis=0)
         scale = np.array([direction*span/width, span/width, direction*length/depth])
         assert np.allclose(np.ptp((bare-mid)*scale, axis=0)[[0, 2]], [span, length])
+    factor = WORLD_SCALE.get(kind, 1)
+    scale *= factor
     vertices, coords, groups, triangles, meshes = [], {}, {}, [], []
     for index, (e, raw) in enumerate(zip(elements, points)):
         assert e["type"] == "mesh"
@@ -152,6 +156,7 @@ def export(folder, source, kind):
     icon(name, vertices, triangles, pixels)
     if "booster" in groups:
         for pts, uv in saddle(kind, pixels):
+            pts *= factor
             refs = []
             for u, t in uv:
                 key = f"vt {u / pixels.shape[1]:.7f} {1 - t / pixels.shape[0]:.7f}"
@@ -174,6 +179,9 @@ def export(folder, source, kind):
     item["perspectives"]["gui"]["textures"]["layer0"] = "kvn:item/" + name
     model = item["base"]
     model["model"] = f"kvn:models/hornet/{name}.obj"
+    if not platform:
+        for transform in model["display"].values():
+            transform["scale"] = [round(n/factor, 7) for n in transform.get("scale", [1,1,1])]
     if "saddle" in groups:
         model["visibility"] = {"saddle": False}
     (ASSETS / f"models/item/{name}.json").write_text(json.dumps(item, indent=2)+"\n")

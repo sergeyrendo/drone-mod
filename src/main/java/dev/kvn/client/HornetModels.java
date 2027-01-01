@@ -99,7 +99,7 @@ public final class HornetModels {
             if (entity.awaitingStart() && !entity.level().getEntitiesOfClass(Launcher.class,
                     new net.minecraft.world.phys.AABB(entity.position(), entity.position()).inflate(3),
                     frame -> frame.displays(entity)).isEmpty()) return;
-            var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),entity.variant().geran() ? 2.6f : 1.86f);
+            var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),(entity.variant().geran() ? 2.6f : 1.86f) * entity.variant().scale());
             pose.pushPose();
             var modelPose = entity.modelPose(partial);
             var offset = modelPose.offset();
@@ -122,8 +122,8 @@ public final class HornetModels {
                 float spin = entity.rotorAngle(0, partial);
                 for (int i = 0; i < props.length; i++) {
                     pose.pushPose();
-                    double x = props.length == 2 ? (i == 0 ? 5.2 : -5.2) / 16 : 0;
-                    double y = props.length == 2 ? 1.216 / 16 : 0;
+                    double x = props.length == 2 ? (i == 0 ? 5.2 : -5.2) * entity.variant().scale() / 16 : 0;
+                    double y = props.length == 2 ? 1.216 * entity.variant().scale() / 16 : 0;
                     pose.translate(x, y, 0);
                     pose.mulPose(Axis.ZP.rotation(i == 0 ? spin : -spin));
                     pose.translate(-x, -y, 0);
@@ -171,7 +171,7 @@ public final class HornetModels {
                     pose.pushPose();
                     pose.translate(mount.x, mount.y - CENTER, mount.z);
                     pose.mulPose(Axis.XP.rotationDegrees(type.pitch()));
-                    pose.translate(0, (type == WingVariant.GERAN_4 ? -4.55 : -9.65) / 16 * drop, 0);
+                    pose.translate(0, (type == WingVariant.GERAN_4 ? -4.55 : -9.65) * type.scale() / 16 * drop, 0);
                     pose.scale(1, Math.max(.001f,1-drop), 1);
                     var saddle = model(type, "saddle");
                     if (shadow != null) shadow.model(pose, saddle);

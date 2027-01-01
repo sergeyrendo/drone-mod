@@ -156,6 +156,12 @@ simulationDistance:5
 pauseOnLostFocus:false
 soundCategory_master:0.0
 '''
+            if (project.hasProperty('wingBoost')) {
+                new File(dir, 'options.txt') << '''lang:ru_ru
+key_gui.xaero_minimap_settings:key.keyboard.y
+key_key.kvn.wing.start:key.keyboard.y
+'''
+            }
             if (project.hasProperty('seamWide') && project.hasProperty('seamCheck')) {
                 def options = new File(dir,'options.txt')
                 options.text = options.text.replace('renderDistance:6','renderDistance:32')
