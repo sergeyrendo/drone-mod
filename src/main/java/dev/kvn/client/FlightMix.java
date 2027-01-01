@@ -1,5 +1,7 @@
 package dev.kvn.client;
 
+import net.minecraft.world.phys.Vec3;
+
 /** One listener and one moving source. Rates are per game tick, distances in blocks. */
 final class FlightMix {
     // A fast pass can change the delayed source distance by almost ten blocks per tick.
@@ -31,10 +33,6 @@ final class FlightMix {
 
     void updateJet(float rpm, float velocity, double range) {
         update(rpm, velocity, range, .18f, JET_PASS_RADIUS);
-    }
-
-    static float jetPassGain(double range) {
-        return 1 - ramp(range, 16, JET_PASS_RADIUS);
     }
 
     private void update(float rpm, float velocity, double range, float response, int passRadius) {
@@ -100,22 +98,48 @@ final class FlightMix {
     }
 
     static float geranGain(double blocks, int radius) {
-        double near=blocks/11, far=blocks/172;
+        // A Geran covers the last hundred blocks in under a second. Spread the
+        // close rise over the whole approach, so that it never bursts in.
+        double near=blocks/42, far=blocks/172;
         return (float)((1-ramp(blocks,radius/1.1,radius))*
                 (.2/(1+near*near)+.8/Math.pow(1+far*far,.315)));
     }
 
+    static final int WHISTLE_RADIUS = 260;
+
+    // Loudness of a whole pass, set by how close the aircraft will come.
+    static float whistlePassGain(double clearance) {
+        return 1-ramp(clearance,100,WHISTLE_RADIUS);
+    }
+
+    // Nearest approach of a straight path. The offset and velocity are those
+    // at the moment of emission, relative to a listener standing still.
+    static double clearance(Vec3 offset,Vec3 velocity) {
+        return offset.add(velocity.scale(untilAbeam(offset,velocity))).length();
+    }
+
+    private static double untilAbeam(Vec3 offset,Vec3 velocity) {
+        return -offset.dot(velocity)/Math.max(1e-6,velocity.lengthSqr());
+    }
+
+    // Ticks until the sound made at the nearest point is heard. It has a
+    // shorter way to travel than the sound arriving at this moment.
+    static double passArrival(Vec3 offset,Vec3 velocity) {
+        return untilAbeam(offset,velocity)+(clearance(offset,velocity)-offset.length())*20/343;
+    }
+
     static float whistle(double blocks) {
-        return .51f*(1-ramp(blocks,15,185))+.49f*(1-ramp(blocks,175,650));
+        return .51f*(1-ramp(blocks,15,360))+.49f*(1-ramp(blocks,175,650));
     }
 
     void descend(double fall, float speed) {
         // Both quantities are taken at the delayed emission time. Reject
         // minor changes in height, level flight and noisy one-tick corrections.
-        double ratio=fall/Math.max(.1,speed);
-        float target=ramp(ratio,.18,.62)*ramp(speed,.65,2.05);
-        dive+=(target-dive)*(target>dive ? .24f : .32f);
-        if (dive<.007f) dive=0;
+        // The roar grows with the dive angle and is only complete straight down.
+        double angle=Math.toDegrees(Math.asin(Math.clamp(fall/Math.max(.1,speed),0,1)));
+        float target=ramp(angle,30,86)*ramp(speed,.65,2.05);
+        dive+=(target-dive)*(target>dive ? .10f : .14f);
+        if (target==0 && dive<.007f) dive=0;
     }
 
     static float blastGain(double blocks,int radius) {

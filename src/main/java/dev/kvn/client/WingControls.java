@@ -23,6 +23,10 @@ final class WingControls {
     private boolean dragging;
     private float originX, originY;
     private int boxWidth=24, boxHeight=18;
+    // The mouse turns the view, and the Geran follows it round. World heading in degrees.
+    private static final float MAX_LEAD = 55;
+    private double course = Double.NaN, heading = Double.NaN;
+    private float turnRate;
 
     WingControls() { this(false); }
     WingControls(boolean fpvWing) { this(fpvWing,false); }
@@ -135,7 +139,33 @@ final class WingControls {
         lostTicks = 20;
     }
 
+    // Undefined when the nose points straight up or down.
+    private static double headingOf(Quaternionf attitude) {
+        var front = attitude.transformPositiveZ(new org.joml.Vector3f());
+        if (Math.hypot(front.x, front.z) < .12) return Double.NaN;
+        return Math.toDegrees(Math.atan2(front.x, front.z));
+    }
+
+    private float lead(double from) {
+        return Double.isNaN(course) || Double.isNaN(from) ? 0 : (float)Math.clamp(Math.IEEEremainder(course - from, 360), -MAX_LEAD, MAX_LEAD);
+    }
+
+    // Once per tick. A positive bank is a turn to the right.
+    void follow(double now, boolean flying) {
+        turnRate = Double.isNaN(heading) ? 0 : (float)Math.IEEEremainder(now - heading, 360);
+        heading = now;
+        if (!flying || mode != Mode.SEARCH) course = Double.NaN;
+        float offset = lead(now);
+        // Ease off in time for the momentum of the turn.
+        float demand = Math.clamp((turnRate * 7 - offset) / 11, -1f, 1f);
+        if (Double.isNaN(course)) demand = 0;
+        else if (Math.abs(offset) < .3f && Math.abs(turnRate) < .08f) course = Double.NaN;
+        bank = flying ? bank + (demand - bank) * .4f : 0;
+        if (Math.abs(bank) < .004f) bank = 0;
+    }
+
     void update(Hornet craft) {
+        if (geran) follow(headingOf(craft.orientation(1)), craft.flightTicks() >= 7);
         if (mode == Mode.LOST && --lostTicks <= 0) mode = Mode.SEARCH;
         if (mark == null) return;
         if (!mark.valid(craft)) {
@@ -207,16 +237,20 @@ final class WingControls {
             return;
         }
         if (!geran) bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
+        else if (!Double.isNaN(heading) && dx != 0) {
+            if (Double.isNaN(course)) course = heading;
+            course = heading + Math.clamp(lead(heading) - .5f * dx / zoom, -MAX_LEAD, MAX_LEAD);
+        }
         elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
     }
 
     void tick() {
-        bank = decay(bank);
-        elevator = decay(elevator);
+        if (!geran) bank = decay(bank, .8f);
+        elevator = decay(elevator, geran ? .9f : .8f);
     }
 
-    private static float decay(float value) {
-        return Math.abs(value) < .01f ? 0 : value * .8f;
+    private static float decay(float value, float rate) {
+        return Math.abs(value) < .01f ? 0 : value * rate;
     }
 
     float bank() { return manualFpv() ? stick.roll() : bank; }
@@ -225,6 +259,7 @@ final class WingControls {
     float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
         Vec3 point = mark == null ? null : mark.focus(craft, partial);
         double now = (craft.tickCount + (double)partial) / 20.;
+        if (geran) camera.lead(mode == Mode.SEARCH ? lead(headingOf(attitude)) : 0);
         float result = camera.mount(attitude, eye, point, mode, bodyView, zoom, now);
         // Use the filtered view (including tracking) and undo the bank of the rendered body.
         if (geran) optics = Hornet.packOptics(craft.modelPose(partial).rotation().conjugate().mul(attitude));

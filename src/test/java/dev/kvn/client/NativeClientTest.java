@@ -102,7 +102,7 @@ public final class NativeClientTest {
         assert DroneAudio.delay(205)==12 && DroneAudio.farMix(205,SkyBurst.VIEW_RANGE,0)==1;
         assert DroneAudio.doppler(-1)>1 && DroneAudio.doppler(1)<1;
         assert DroneAudio.doppler(-7)>1 && DroneAudio.doppler(7)<1;
-        assert DroneAudio.jetMix(5,0)==0 && DroneAudio.jetMix(123,0)==1 && DroneAudio.jetMix(500,0)==2;
+        assert DroneAudio.jetMix(5,0)==0 && DroneAudio.jetMix(200,0)==1 && DroneAudio.jetMix(540,0)==2;
         for (int radius:new int[]{4400,5500}) {
             float previous=1;
             for (int i=0;i<=radius;i++) {
@@ -113,8 +113,17 @@ public final class NativeClientTest {
             assert previous==0 && FlightMix.geranGain(radius*10/11,radius)>.08;
         }
         assert FlightMix.whistle(0)==1 && FlightMix.whistle(500)>.1 && FlightMix.whistle(650)==0;
-        assert FlightMix.jetPassGain(10)==1 && FlightMix.jetPassGain(96)==0;
-        assert FlightMix.jetPassGain(30)>FlightMix.jetPassGain(65);
+        assert FlightMix.whistlePassGain(100)==1 && FlightMix.whistlePassGain(150)>.5f
+                && FlightMix.whistlePassGain(260)==0;
+        // The prediction must agree with the delayed path that is actually heard.
+        for (double speed : new double[]{1.5,4.5,7}) for (int miss : new int[]{5,40,120}) {
+            var at=new Vec3(-60*speed,miss,0);
+            var flight=new Vec3(speed,0,0);
+            double expected=60+(miss-at.length())*20/343;
+            assert Math.abs(FlightMix.passArrival(at,flight)-expected)<1e-6;
+            assert Math.abs(FlightMix.clearance(at,flight)-miss)<1e-6;
+            assert FlightMix.passArrival(new Vec3(60*speed,miss,0),flight)<0;
+        }
         for (int clearance : new int[]{8,40,80,112}) {
             var jet=new FlightMix();
             var prop=new FlightMix();
@@ -142,7 +151,19 @@ public final class NativeClientTest {
         falling.descend(0,2.5f);
         falling.descend(.15,2.5f);
         assert falling.dive==0;
-        for (int i=0;i<30;i++) falling.descend(2,2.5f);
+        float shallower=0;
+        for (int angle : new int[]{25,45,60,75,90}) {
+            var steady=new FlightMix();
+            for (int i=0;i<80;i++) {
+                float before=steady.dive;
+                steady.descend(2.5*Math.sin(Math.toRadians(angle)),2.5f);
+                assert steady.dive-before<=.101f : "Roar jumped in";
+            }
+            assert angle==25 ? steady.dive==0 : steady.dive>shallower+.1f : angle+" "+steady.dive;
+            assert angle==90 == steady.dive>.99f : angle+" "+steady.dive;
+            shallower=steady.dive;
+        }
+        for (int i=0;i<60;i++) falling.descend(2.5,2.5f);
         assert falling.dive>.99f;
         for (int i=0;i<60;i++) falling.descend(-1,2.5f);
         assert falling.dive==0;
@@ -828,6 +849,15 @@ public final class NativeClientTest {
         assert Math.abs(WingDepth.unproject(projection,(screen.z+1)/2,screen.x,-screen.y)
                 -new Vector3f(60,25,-512).length()) < 1;
         assert WingDepth.unproject(projection,1,0,0)==0;
+        var farLens = new org.joml.Matrix4f().perspective(1.2f,960f/590f,.04f,dev.kvn.Hornet.RANGE*1.07f);
+        for (int range : new int[]{300,1200,2400,5000,9000}) {
+            var pixel = farLens.transformProject(new Vector3f(range*.1f,-range*.2f,-range));
+            double expected = new Vector3f(range*.1f,-range*.2f,-range).length();
+            double error = Math.abs(WingDepth.unproject(farLens,(pixel.z+1)/2,pixel.x,-pixel.y)-expected);
+            // Within the slack used to settle the mark once the chunks arrive.
+            assert error < 32+expected*expected/400_000 : range+" "+error;
+        }
+        assert WingDepth.unproject(farLens,Math.nextDown(1f),0,0)==0 : "Clamped sky marked";
         for (int fps : new int[]{30,60,144}) {
             var check = new WingCamera();
             check.mount(view.identity(),lens,null,WingControls.Mode.SEARCH,false,1,0);

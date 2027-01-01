@@ -83,7 +83,9 @@ pub fn elevons(axes: DVec3, servo: f64) -> (f64, f64) {
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
 /// then level out as the marker approaches the reticle. The normal motor,
 /// drag, gravity and collision steps still determine speed and displacement.
-pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64) {
+/// A heavy airframe turns and banks slowly, and pulls harder only when the
+/// point would otherwise end up inside its turning circle.
+pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, heavy: bool) {
     let angles = b.angles();
     let horizontal = point.x.hypot(point.z);
     let turn = if horizontal < 0.5 {
@@ -93,9 +95,16 @@ pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64) {
     };
     let pitch = (-point.y).atan2(horizontal);
     let bank = (turn * 2.5).clamp(-0.49, 0.49);
-    let yaw = angles.y + (turn * 2.8).clamp(-0.85, 0.85) * dt * response;
-    let nose = angles.x + ((pitch - angles.x) * 3.2).clamp(-1.1, 1.1) * dt * response;
-    let roll = angles.z + wrap(bank - angles.z) * (1. - (-3.6 * dt * response.min(1.)).exp());
+    let (gain, limit, tilt, tilt_limit, settle) = if heavy {
+        let needed = 2.5 * b.velocity.length() * turn.sin().abs() / point.length().max(1.);
+        (1.7, needed.clamp(0.48, 0.85), 2., needed.clamp(0.55, 1.1), 1.9)
+    } else {
+        (2.8, 0.85, 3.2, 1.1, 3.6)
+    };
+    let yaw = angles.y + (turn * gain).clamp(-limit, limit) * dt * response;
+    let nose =
+        angles.x + ((pitch - angles.x) * tilt).clamp(-tilt_limit, tilt_limit) * dt * response;
+    let roll = angles.z + wrap(bank - angles.z) * (1. - (-settle * dt * response.min(1.)).exp());
     b.q = DQuat::from_euler(EulerRot::YXZ, -yaw, nose, roll);
     b.omega *= (-14. * dt).exp();
     let speed = b.velocity.length();

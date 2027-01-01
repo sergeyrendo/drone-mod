@@ -171,8 +171,20 @@ impl Aircraft {
             self.pilot_axes = DVec3::ZERO;
         } else if fixed || model == MAVIC {
             // KVN and Swift already filter their axes at the physics rate.
-            self.pilot_axes = self.pilot_axes.lerp(c.axes, if fixed { 0.43 } else { 0.65 });
+            // The Gerans are heavy: a command builds up and dies away over about a second.
+            let ease = if geran {
+                0.17
+            } else if fixed {
+                0.43
+            } else {
+                0.65
+            };
+            self.pilot_axes = self.pilot_axes.lerp(c.axes, ease);
             c.axes = self.pilot_axes;
+            if geran {
+                c.axes.y *= 0.7;
+                c.rate = c.rate.min(DVec3::new(0.7, 0.6, 0.75));
+            }
         }
         if boost > 0. && !rail && !tracking {
             c.axes.x -= 0.45 * boost * (1. - c.axes.x.abs());
@@ -322,8 +334,8 @@ impl Aircraft {
                     1.
                 } else if geran && self.last_marker.is_some() {
                     // Keep the screen pan independent of the model's speed multiplier.
-                    self.turn_age = (self.turn_age + dt).min(0.72);
-                    let t = self.turn_age / 0.72;
+                    self.turn_age = (self.turn_age + dt).min(1.3);
+                    let t = self.turn_age / 1.3;
                     t * t * (3. - 2. * t)
                 } else {
                     self.turn_age = (self.turn_age + dt).min(0.35);
@@ -339,7 +351,7 @@ impl Aircraft {
                         * (3. - 2. * t)
                         * travel_scale.max(1. + 2.5 * near * near * (3. - 2. * near))
                 };
-                wing::follow(b, offset, dt, response);
+                wing::follow(b, offset, dt, response, geran);
             }
             spin += b.omega * dt;
             impact.merge(world.solve(

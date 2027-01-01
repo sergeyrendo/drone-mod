@@ -56,7 +56,11 @@ public final class DroneAudio {
     private Voice near, middle, far, low, high, wind, transition, distantTransition, accent;
     private final float[] history, velocities;
     private final Vec3[] positions;
-    private Voice dive;
+    private Voice dive, whistle;
+    // The recorded whistle begins this long before the aircraft is abeam.
+    private static final int WHISTLE_LEAD=60, WHISTLE_TICKS=128;
+    private int whistled=-WHISTLE_TICKS;
+    private double clearance;
     private final FlightNoise.Source kind;
     private final int id;
     private final float tuning;
@@ -206,8 +210,8 @@ public final class DroneAudio {
 
     // Fractional recording index. Use equal-power crossfades at both joins.
     static float jetMix(double range, float cover) {
-        float a=Math.clamp(((float)range-12)/98,0,1);
-        float b=Math.clamp(((float)range-145)/355,0,1);
+        float a=Math.clamp(((float)range-12)/188,0,1);
+        float b=Math.clamp(((float)range-200)/340,0,1);
         float band=a*a*(3-2*a)+b*b*(3-2*b);
         return band+(2-band)*.95f*cover;
     }
@@ -514,14 +518,17 @@ public final class DroneAudio {
             if (running) started=ticks;
         }
         observed=true;
-        if (mix.pass && gain>.05f && (!jet || running)) {
-            // The recorded Geran passes already include the pitch drop.
-            float level=jet ? FlightMix.jetPassGain(range) : prop ? .69f : .26f;
+        // The jet has only its whistle: the recorded roar sounded like a passing car.
+        if (mix.pass && gain>.05f && !jet) {
+            // The recorded Geran-2 pass already includes the pitch drop.
+            float level=prop ? .69f : .26f;
             accent=replace(accent,motor.pass().get(),level*gain*mix.air,geran ? tuning : mix.rate);
+            if (geran && accent!=null) accent.swell();
         } else if (bands!=null && mix.surge!=0 && running && ticks-started>12 && blend<.75f) {
             accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),
                     .14f*gain*(1-blend),mix.rate*tuning);
         }
+        if (jet) passWhistle(source.subtract(eye),positions[recent].subtract(positions[(recent-3)&mask]).scale(1./3),signal);
         // Obstruction and distance affect the wash before the motor tone.
         float air=(geran ? .15f : .29f)*mix.air;
         float wash=geran ? Math.max(0,1-band)*mix.drive : 1-blend;
@@ -541,9 +548,11 @@ public final class DroneAudio {
         float worldPitch=pitch*mix.rate*tuning;
         if (geran) {
             float level=mix.dive*gain*(1-cover*.8f)*FlightMix.whistle(range*(jet ? 1 : .82));
-            var whistle=jet ? KvnMod.GERAN_4_DIVE : KvnMod.GERAN_2_DIVE;
+            // The pass has a whistle of its own. Do not stack two at full level.
+            if (whistle!=null) level*=.4f;
+            var note=jet ? KvnMod.GERAN_4_DIVE : KvnMod.GERAN_2_DIVE;
             float sweep=jet ? .91f+.14f*mix.dive : .84f+.27f*mix.dive;
-            dive=layer(dive,whistle.get(),level*fade,sweep*mix.rate);
+            dive=layer(dive,note.get(),level*fade,sweep*mix.rate);
             volume*=1-.14f*mix.dive;
             float local=Mth.sqrt(Math.max(0,1-band));
             float mid=Mth.sqrt(1-Math.abs(band-1));
@@ -563,6 +572,31 @@ public final class DroneAudio {
         }
         near=layer(near,motor.flight().near().get(),close,worldPitch);
         far=layer(far,motor.flight().far().get(),volume*1.16f*Mth.sqrt(blend),worldPitch);
+    }
+
+    // The falling pitch is already in the recording. Start it ahead of the pass,
+    // so that the drop is heard just as the aircraft goes by.
+    private void passWhistle(Vec3 offset,Vec3 velocity,float signal) {
+        double arrival=FlightMix.passArrival(offset,velocity);
+        boolean moving=velocity.lengthSqr()>.65*.65;
+        int age=ticks-whistled;
+        if (age>=WHISTLE_TICKS) {
+            whistle=null;
+            if (!running || !moving || arrival>WHISTLE_LEAD || arrival<WHISTLE_LEAD*.6) return;
+            clearance=FlightMix.clearance(offset,velocity);
+            float gain=whistleGain(signal);
+            if (gain<.01f) return;
+            whistle=replace(null,KvnMod.GERAN_4_WHISTLE.get(),gain,tuning);
+            whistled=ticks;
+        } else if (whistle!=null) {
+            // Follow a turn on the way in. Past the listener the level is the recording's.
+            if (moving && arrival>0) clearance=FlightMix.clearance(offset,velocity);
+            whistle.set(running ? whistleGain(signal) : 0,tuning);
+        }
+    }
+
+    private float whistleGain(float signal) {
+        return .65f*FlightMix.whistlePassGain(clearance)*(1-.7f*cover)*mix.air*signal;
     }
 
     private Voice replace(Voice old,SoundEvent sound,float gain,float pitch) {
@@ -599,7 +633,8 @@ public final class DroneAudio {
         if (low!=null) low.finish();
         if (high!=null) high.finish();
         if (dive!=null) dive.finish();
-        near=middle=far=low=high=dive=null;
+        if (whistle!=null) whistle.finish();
+        near=middle=far=low=high=dive=whistle=null;
         mix.dive=0;
     }
 
@@ -649,9 +684,11 @@ public final class DroneAudio {
     private final class Voice extends AbstractTickableSoundInstance {
         private float targetGain,targetPitch;
         private boolean primed;
+        private float follow;
         Voice(SoundEvent sound,boolean repeat) {
             super(sound,CHANNEL,SoundInstance.createUnseededRandom());
             looping=repeat;
+            follow=repeat ? .32f : .58f;
             relative=true;
             // Distance is applied exactly once in FlightMix. Preserve 3D panning.
             attenuation=SoundInstance.Attenuation.NONE;
@@ -666,6 +703,11 @@ public final class DroneAudio {
             targetGain=gain;
             targetPitch=rate;
         }
+        // Fade in over about a second instead of starting at full level.
+        void swell() {
+            volume*=.04f;
+            follow=.11f;
+        }
         private void position() {
             var p=playerSpace(Minecraft.getInstance(),DroneAudio.this.source);
             x=p.x; y=p.y; z=p.z;
@@ -676,7 +718,7 @@ public final class DroneAudio {
         }
         @Override public void tick() {
             position();
-            volume=Mth.lerp(looping ? .32f : .58f,volume,targetGain);
+            volume=Mth.lerp(follow,volume,targetGain);
             pitch=Mth.lerp(looping ? .44f : .72f,pitch,targetPitch);
         }
     }

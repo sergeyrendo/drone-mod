@@ -52,7 +52,9 @@ final class HornetHud {
             Vec3 ray = point.subtract(origin).normalize();
             double along = Math.max(0,craft.position().subtract(origin).dot(ray));
             Vec3 from = origin.add(ray.scale(Math.max(0,along-96)));
-            Vec3 to = origin.add(ray.scale(Math.min(along+160,origin.distanceTo(point)+16)));
+            // Coarse Voxy levels and the depth buffer both lose accuracy with range.
+            double range = origin.distanceTo(point);
+            Vec3 to = origin.add(ray.scale(Math.min(along+160,range+32+range*range/400_000)));
             var hit = craft.level().clip(new ClipContext(from,to,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
             if (hit.getType() == HitResult.Type.MISS) return this;
             return new Aim(hit.getLocation(),-1);
@@ -108,12 +110,17 @@ final class HornetHud {
             Vec3 centre = Hornet.targetCenter(sky);
             return craft.canMark(centre) ? new Aim(centre, sky.getId()) : null;
         }
-        Vec3 end = eye.add(direction.scale(256));
         var level = craft.level();
+        // A click must reach the corners of every loaded chunk. Hover checks run
+        // each frame and keep the short trace, as do entity hits below.
+        double reach = !click || !craft.hasObservationCamera() ? 256
+                : Math.max(256,Minecraft.getInstance().options.getEffectiveRenderDistance()*16*1.5+32);
+        Vec3 end = eye.add(direction.scale(reach));
         var block = level.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,craft));
         if (block.getType() != HitResult.Type.MISS) end = block.getLocation();
         Vec3 point = block.getType() == HitResult.Type.MISS ? eye.add(direction.scale(Hornet.RANGE)) : end;
         SkyRanger vehicle = null;
+        if (end.distanceToSqr(eye) > 256 * 256) end = eye.add(direction.scale(256));
         for (var candidate : level.getEntities(craft,new AABB(eye,end).inflate(1),
                 e -> e.isPickable() && !e.isSpectator() && !(e instanceof Launcher))) {
             var hit = candidate.getBoundingBox().clip(eye,end);
@@ -123,15 +130,19 @@ final class HornetHud {
             }
         }
         // Up close, the vehicle can extend beyond its on-screen selection box.
-        if (craft.hasObservationCamera() && block.getType() == HitResult.Type.MISS
-                && point.distanceToSqr(eye) > 256 * 256) {
+        if (craft.hasObservationCamera() && point.distanceToSqr(eye) > 256 * 256) {
             if (!click) return null;
+            boolean solid = block.getType() != HitResult.Type.MISS;
             double distance = WingDepth.distance(craft,mouseX,mouseY);
             if (distance > 0) {
+                // Voxy can show a hill in front of the loaded block, or fill a chunk
+                // whose blocks have not arrived yet. Use the surface on the screen.
                 Vec3 surface = eye.add(direction.scale(distance));
-                if (!VoxyView.loaded((net.minecraft.client.multiplayer.ClientLevel)level,surface.x,surface.z))
+                if (!solid || distance*distance < point.distanceToSqr(eye) && !VoxyView.loaded(
+                        (net.minecraft.client.multiplayer.ClientLevel)level,surface.x,surface.z))
                     return new Aim(surface,-1,eye,false);
             }
+            if (solid) return craft.canMark(point) ? new Aim(point,-1) : null;
             // Sky above the world's build limit is not missing terrain.
             double border = direction.y > 0 ? level.getMaxBuildHeight() : level.getMinBuildHeight();
             double length = Math.min(Hornet.RANGE-2, direction.y == 0 ? Hornet.RANGE : (border-eye.y)/direction.y);

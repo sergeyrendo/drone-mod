@@ -10,7 +10,10 @@ final class WingCamera {
     private final Quaternionf lens = new Quaternionf();
     private double lastTime = Double.NaN;
     private float magnification = 1;
-    private float yaw, pitch, lastHeading;
+    private float yaw, pitch, lastHeading, lead;
+
+    /** Degrees the manual view runs ahead of the nose, positive to the left. */
+    void lead(float degrees) { lead = degrees; }
 
     // Start X at the displayed direction, even when leaving a previous lock.
     void beginLook() {
@@ -42,6 +45,7 @@ final class WingCamera {
         var forward = attitude.transformPositiveZ(new Vector3f());
         lastHeading = (float)Math.atan2(forward.x,forward.z);
         boolean limited = !body && (point != null || mode == WingControls.Mode.ACQUIRE);
+        if (!limited && lead != 0) attitude.rotateLocalY((float)Math.toRadians(lead));
         if (limited) {
             float roll = 0;
             if (point != null) {

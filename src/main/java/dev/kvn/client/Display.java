@@ -632,7 +632,9 @@ public final class Display {
                 // Clip the lens housing while keeping the payload in view.
                 aspect,
                 videoNear,
-                Math.max(VoxyView.active() ? VoxyView.FAR : 128, mc.gameRenderer.getRenderDistance() * 4));
+                // The laptop can mark any Voxy terrain within the aircraft's own range.
+                Math.max(!VoxyView.active() ? 128 : drone instanceof Hornet h && h.hasObservationCamera()
+                        ? Hornet.RANGE * 1.07f : VoxyView.FAR, mc.gameRenderer.getRenderDistance() * 4));
         mc.gameRenderer.resetProjectionMatrix(projection);
         mc.getProfiler().push("kvn_camera");
         double previousViewScale = Entity.getViewScale();

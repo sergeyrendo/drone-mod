@@ -31,9 +31,6 @@ public final class FlightPhysicsTest {
         double[] impact = new double[6];
         FlightPhysics.catchNet(new double[]{0,0,0, 0,0,5, 1,0,0, 0,0,-1, 0,0,0,1, 0,0,0}, impact);
         assert FlightPhysics.spin(impact).y < 0 && Math.abs(impact[2] - 5 * .12 / (1.65 + .12)) < 1E-10;
-        var offsets = new int[578];
-        FlightPhysics.viewRings(offsets);
-        assert offsets[576] == 8 && offsets[577] == 8;
         var columns = new int[10];
         assert FlightPhysics.route(columns, -0.5, 0, -1, 0, 56) == 5 && columns[0] == -4;
 

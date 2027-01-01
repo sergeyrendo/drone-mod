@@ -72,6 +72,8 @@ final class WingDepth {
         double z = matrix.m32() / (2.0 * depth - 1 + matrix.m22());
         double x = mouseX / matrix.m00(), y = mouseY / matrix.m11();
         double distance = z * Math.sqrt(1 + x*x + y*y);
-        return distance > 0 && distance <= VoxyView.FAR ? distance : 0;
+        // Voxy clamps anything past the far plane just in front of it.
+        double far = matrix.m32() / (1.0 + matrix.m22());
+        return z > 0 && z < far * .94 ? distance : 0;
     }
 }

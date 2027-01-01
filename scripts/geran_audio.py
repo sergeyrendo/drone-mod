@@ -181,10 +181,8 @@ def prop_videos(directory):
     for name, source, level in [("fly", near, .111), ("frame", middle, .093),
                                 ("fly_far", far, .075), ("air", air, .053)]:
         output("geran_2_"+name, source, level)
-    approach = clip(2, .14, 2.12, 144, 2250)
-    for suffix, source, coast in [("", approach, near), ("_far", band(approach, 140, 780), far)]:
-        output("geran_2_start"+suffix, ramp(source, 1.48, .74, 1.17), .072,
-               [(0,0),(.12,.3),(.47,1),(.74,.53),(1,0)])
+    # geran_2_start comes from GeranStart.java: a rising tone sounded like a siren.
+    for suffix, coast in [("", near), ("_far", far)]:
         output("geran_2_stop"+suffix, ramp(coast, 1.36, .99, .54), .055,
                [(0,0),(.07,.94),(.38,.66),(.78,.19),(1,0)])
     # A held descending note, with no recorded pass or repeated attacks.

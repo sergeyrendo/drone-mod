@@ -39,7 +39,9 @@ def clientBench = pantsirBench || soundBench || project.hasProperty('flightBench
 def voxyFpv = project.hasProperty('flightBench') && (project.hasProperty('fpvCheck') || project.hasProperty('fiberCheck') || project.hasProperty('wingCheck')) && project.hasProperty('voxyBench')
 def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
 def benchDir = file(soundBench ? 'build/soundClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
+        voxyFpv && project.hasProperty('streamCheck') ? 'build/voxyStreamClient' :
         voxyFpv && project.hasProperty('seamCheck') ? 'build/voxySeamClient' :
+        voxyFpv && project.hasProperty('geranFar') && project.hasProperty('seamWide') ? 'build/voxyWideClient' :
         voxyFpv && project.hasProperty('farCheck') ? 'build/voxyTerrainClient' :
         voxyFpv && project.hasProperty('wingCheck') ? 'build/voxyWingClient' :
         voxyFpv ? 'build/voxyFpvClient' : voxyBench ? 'build/voxyClient' : pantsirBench ? 'build/pantsirClient' :
@@ -85,9 +87,11 @@ neoForge {
                     systemProperty 'kvn.flight.dartsCheck', project.hasProperty('dartsCheck').toString()
                     systemProperty 'kvn.flight.wingBoost', project.hasProperty('wingBoost').toString()
                     systemProperty 'kvn.flight.farCheck', project.hasProperty('farCheck').toString()
+                    systemProperty 'kvn.flight.geranFar', project.hasProperty('geranFar').toString()
                     systemProperty 'kvn.flight.terrainCheck', project.hasProperty('terrainCheck').toString()
                     systemProperty 'kvn.flight.stairCheck', project.hasProperty('stairCheck').toString()
                     systemProperty 'kvn.flight.seamCheck', project.hasProperty('seamCheck').toString()
+                    systemProperty 'kvn.flight.streamCheck', project.hasProperty('streamCheck').toString()
                     systemProperty 'kvn.flight.railCheck', project.hasProperty('railCheck').toString()
                     systemProperty 'kvn.flight.stopCheck', project.hasProperty('flightStopCheck').toString()
                 }
@@ -154,7 +158,10 @@ if (clientBench) {
             }
             def save = new File(dir, 'saves/FlightBench')
             save.mkdirs()
-            if (!new File(save, 'level.dat').exists()) copy { from source; into save }
+            // The GameTest world is flat. Streaming is measured over real terrain,
+            // generated from the settings in another world's level.dat.
+            def template = project.hasProperty('streamLevel') ? file(project.property('streamLevel')) : source
+            if (!new File(save, 'level.dat').exists()) copy { from template; into save }
             new File(dir, 'options.txt').text = '''version:3955
 onboardAccessibility:false
 tutorialStep:none
@@ -178,7 +185,7 @@ key_gui.xaero_minimap_settings:key.keyboard.y
 key_key.kvn.wing.start:key.keyboard.y
 '''
             }
-            if (project.hasProperty('seamWide') && project.hasProperty('seamCheck')) {
+            if (project.hasProperty('seamWide') && (project.hasProperty('seamCheck') || project.hasProperty('geranFar'))) {
                 def options = new File(dir,'options.txt')
                 options.text = options.text.replace('renderDistance:6','renderDistance:32')
                 def config = new File(dir,'config/voxy-config.json')
@@ -187,6 +194,10 @@ key_key.kvn.wing.start:key.keyboard.y
                     settings.section_render_distance = 64
                     config.text = groovy.json.JsonOutput.toJson(settings)
                 }
+            }
+            if (project.hasProperty('streamCheck')) {
+                def options = new File(dir,'options.txt')
+                options.text = options.text.replace('renderDistance:6','renderDistance:16')
             }
             if (soundBench) {
                 new File(dir,'options.txt').text = """version:3955

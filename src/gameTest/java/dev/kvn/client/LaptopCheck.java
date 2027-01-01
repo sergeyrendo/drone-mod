@@ -211,6 +211,35 @@ public final class LaptopCheck {
         System.out.println("FAR_MARK expected "+marked);
     }
 
+    public static void aimGeran(Minecraft mc,Vec3 point) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var input=DroneInput.wingControls(wing);
+        if (!input.freeLook()) throw new AssertionError("X did not free the camera");
+        var ray=HornetHud.cursorRay();
+        var to=point.subtract(wing.lens(1)).normalize();
+        double yaw=Math.toDegrees(Math.atan2(to.x,to.z)-Math.atan2(ray.x,ray.z));
+        double pitch=Math.toDegrees(Math.asin(ray.y)-Math.asin(to.y));
+        input.move((float)(-2*yaw),(float)pitch,1);
+    }
+
+    public static void mouse(Minecraft mc,int action) {
+        var event=new InputEvent.MouseButton.Pre(mc.options.keyAttack.getKey().getValue(),action,0);
+        DroneInput.selectionMouse(event);
+        if (!event.isCanceled()) throw new AssertionError("Unconsumed mouse edge "+action);
+    }
+
+    public static void farBox(Minecraft mc) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var input=DroneInput.wingControls(wing);
+        var mark=input.marked();
+        boolean loaded=VoxyView.loaded(mc.level,36,448);
+        System.out.println("GERAN_FAR loaded="+loaded+" voxy="+VoxyView.active()+" "+mark+" box="+input.boxWidth()+"x"+input.boxHeight());
+        if (!VoxyView.active() || input.mode()!=WingControls.Mode.ATTACK || mark==null || mark.directionOnly()
+                || mark.point().distanceTo(wing.lens(1))<300 || Math.abs(mark.point().z-448)>(loaded ? .01 : 8)
+                || input.boxWidth()<30 || input.boxHeight()<20)
+            throw new AssertionError("Distant selection failed "+input.mode()+" "+mark);
+    }
+
     private static boolean initialWall;
 
     public static void wall(Minecraft mc,String shot) {
@@ -222,6 +251,39 @@ public final class LaptopCheck {
         System.out.println("VOXY_WALL "+shot+" "+aim);
         if (shot.contains("before")) initialWall = wall;
         else if (wall || !initialWall) throw new AssertionError("Wrong Voxy wall depth: "+aim);
+    }
+
+    // The pointer takes the mouse travel up to the edge, and only the rest turns the lens.
+    public static void lookLeft(Minecraft mc,float degrees) {
+        float edge=(-.97f-DroneInput.cursorX())*58;
+        mc.player.setYRot(mc.player.getYRot()+edge-2*degrees);
+    }
+
+    // At the edge the pointer can already be behind the wing, where a click is rejected.
+    public static void centre(Minecraft mc) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        report("edge",wing);
+        mc.player.setYRot(mc.player.getYRot()-DroneInput.cursorX()*58);
+    }
+
+    public static void sideClick(Minecraft mc) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var controls=DroneInput.wingControls(wing);
+        report("centre",wing);
+        if (!controls.freeLook() || !wing.inObservationArc(HornetHud.cursorRay()))
+            throw new AssertionError("Side view is outside the sector");
+        DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+                0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
+        if (controls.mode()!=WingControls.Mode.LOCKED || controls.marked()==null)
+            throw new AssertionError("Side click left no mark "+controls.mode());
+    }
+
+    private static void report(String place,Hornet wing) {
+        var forward=wing.orientation(1).transformPositiveZ(new org.joml.Vector3f());
+        var ray=HornetHud.cursorRay();
+        double angle=Math.toDegrees(Math.IEEEremainder(Math.atan2(ray.x,ray.z)-Math.atan2(forward.x,forward.z),2*Math.PI));
+        System.out.println("LAPTOP side view "+place+" cursor="+DroneInput.cursorX()+" bearing="+angle
+                +" inside="+wing.inObservationArc(ray));
     }
 
     public static void edgeClick(Minecraft mc, Hornet wing, boolean forward) {

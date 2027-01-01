@@ -13,7 +13,6 @@ final class FlightPhysics {
     static native void gimbal(double[] bodyAndTarget, double[] camera);
     static native void joint(double[] bodyAndCamera, double[] panRoll);
     static native void lens(double[] orientationAndPivots, double[] origin);
-    static native void viewRings(int[] offsets);
     static native int route(int[] columns, double x, double z, double vx, double vz, int lookahead);
     static Vec3 spin(double[] result) {
         return new Vec3(result[3], result[4], result[5]);

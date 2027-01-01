@@ -644,10 +644,14 @@ fn gerans_hold_straight_and_ease_each_new_click() {
         assert!(r.v[5].abs() < 0.15, "side drift {}", r.v[5]);
         r.v[17] = 1.;
         r.v[18] = 0.68;
-        r.steps(8);
+        r.steps(4);
+        let entry = r.out[11].abs();
+        r.steps(16);
+        // Weight: the bank builds up over about a second.
+        assert!(entry < 0.3 * r.out[11].abs(), "snaps into the turn {entry} {}", r.out[11]);
         r.v[17] = 0.;
         r.v[18] = 0.;
-        r.steps(70);
+        r.steps(90);
         let heading = r.out[10];
         r.steps(60);
         assert!((r.out[10]-heading).abs() < 1., "wandering after turn");
@@ -660,9 +664,44 @@ fn gerans_hold_straight_and_ease_each_new_click() {
                 let before = r.out[10];
                 r.steps(1);
                 let delta = (r.out[10]-before).abs();
-                assert!(delta < if tick==0 { 0.15 } else { 2.6 }, "step {tick} delta {delta}");
-                if tick==10 { assert!(delta>0.5); }
+                assert!(delta < if tick==0 { 0.15 } else { 1.6 }, "step {tick} delta {delta}");
+                if tick==18 { assert!(delta>0.6, "sluggish {delta}"); }
             }
+        }
+    }
+}
+
+#[test]
+fn gerans_follow_the_mouse_without_swinging_past_it() {
+    // The same pursuit as WingControls.follow on the client, one step per tick.
+    for mesh in [9., 10.] {
+        for (side, angle) in [(1., 50.), (-1., 50.), (1., 12.), (-1., 12.)] {
+            let mut r = Run::new(5, 200);
+            r.v[22] = mesh;
+            r.v[15] = 0.65;
+            r.steps(140);
+            let wanted = r.out[10] + side * angle;
+            let (mut last, mut bank) = (r.out[10], 0.);
+            let (mut past, mut reached) = (0f64, 0);
+            for tick in 0..240 {
+                let yaw = r.out[10];
+                let error = (wanted - yaw) * side;
+                past = past.max(-error);
+                if reached == 0 && error < 3. {
+                    reached = tick;
+                }
+                let demand = (((wanted - yaw) - (yaw - last) * 7.) / 11.).clamp(-1., 1.);
+                last = yaw;
+                bank += (demand - bank) * 0.4;
+                r.v[17] = bank;
+                r.v[18] = bank * 0.68;
+                r.steps(1);
+            }
+            println!("mesh {mesh} side {side} angle {angle} reached {reached} past {past:.1} left {:.2}", wanted - r.out[10]);
+            let limit = if angle > 20. { 110 } else { 45 };
+            assert!(reached > 15 && reached < limit, "turn took {reached}");
+            assert!(past < 2., "swung past by {past}");
+            assert!((wanted - r.out[10]).abs() < 1.5);
         }
     }
 }

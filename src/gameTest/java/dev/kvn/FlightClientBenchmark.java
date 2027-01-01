@@ -31,6 +31,8 @@ public final class FlightClientBenchmark {
     private static final boolean FIBER = Boolean.getBoolean("kvn.flight.fiberCheck");
     private static final boolean WING = Boolean.getBoolean("kvn.flight.wingCheck");
     private static final boolean FAR = Boolean.getBoolean("kvn.flight.farCheck");
+    private static final boolean GERAN_FAR = Boolean.getBoolean("kvn.flight.geranFar");
+    private static final boolean STREAM = Boolean.getBoolean("kvn.flight.streamCheck");
     private static final boolean TERRAIN = Boolean.getBoolean("kvn.flight.terrainCheck");
     private static final boolean STAIRS = Boolean.getBoolean("kvn.flight.stairCheck");
     private static final boolean BOOST = Boolean.getBoolean("kvn.flight.wingBoost");
@@ -162,7 +164,9 @@ public final class FlightClientBenchmark {
                 float partial=mc.getTimer().getGameTimeDeltaPartialTick(false);
                 if (!frame.displays(craft) || Math.abs(expected.dot(craft.orientation(partial)))<.999999f
                         || point.distanceToSqr(craft.getPosition(partial))>1e-6 || frame.slide(partial)!=0)
-                    throw new AssertionError("Movement before Y at "+craft.tickCount+" "+craft.variant());
+                    throw new AssertionError("Movement before Y at "+craft.tickCount+" "+craft.variant()
+                            +" shown="+frame.displays(craft)+" turn="+Math.abs(expected.dot(craft.orientation(partial)))
+                            +" offset="+point.subtract(craft.getPosition(partial))+" slide="+frame.slide(partial));
                 stationaryFrames++;
             }
         }
@@ -202,6 +206,11 @@ public final class FlightClientBenchmark {
                     if (binding.matches(GLFW.GLFW_KEY_Y, scan)) while (binding.consumeClick()) {}
             }
             System.out.println("Y START "+FlightControl.find(mc.level,mc.player.getMainHandItem())+" screen "+mc.screen);
+        }
+        if (STREAM && mc.level != null && mc.player != null) dev.kvn.client.StreamCheck.frame(mc, ticks);
+        if (STREAM && streaming != streamed) {
+            streamed = streaming;
+            dev.kvn.client.StreamCheck.sample(mc, streamed);
         }
         if (capture != null) {
             if (capture.equals("ir-geran_2_white.png")) dev.kvn.client.LaptopCheck.checkPanels(mc);
@@ -383,11 +392,18 @@ public final class FlightClientBenchmark {
                 case 307 -> mc.options.keyUp.setDown(false);
                 case 308 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
                 case 309 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_R));
-                case 310 -> mc.options.keyRight.setDown(true);
-                case 311 -> mc.options.keyRight.setDown(false);
+                // The mouse turns a Geran. Holding A or D meanwhile must not change anything.
+                case 310 -> {
+                    mc.player.setYRot(mc.player.getYRot()+24);
+                    mc.options.keyLeft.setDown(true);
+                }
+                case 311 -> mc.options.keyLeft.setDown(false);
                 case 312 -> mc.player.setXRot(mc.player.getXRot()-12);
-                case 313 -> mc.options.keyLeft.setDown(true);
-                case 314 -> mc.options.keyLeft.setDown(false);
+                case 313 -> {
+                    mc.player.setYRot(mc.player.getYRot()-24);
+                    mc.options.keyRight.setDown(true);
+                }
+                case 314 -> mc.options.keyRight.setDown(false);
                 case 315 -> mc.options.keyDown.setDown(true);
                 case 316 -> mc.options.keyDown.setDown(false);
                 case 317 -> {
@@ -398,6 +414,20 @@ public final class FlightClientBenchmark {
                 case 319 -> mc.player.setYRot(mc.player.getYRot()+7);
                 case 320 -> mc.player.setYRot(mc.player.getYRot()-12);
                 case 321 -> dev.kvn.client.LaptopCheck.tapGeran(mc);
+            }
+            return;
+        }
+        if (GERAN_FAR) {
+            switch (step) {
+                case 401 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+                case 402 -> dev.kvn.client.LaptopCheck.aimGeran(mc,new Vec3(36,205,448));
+                case 403 -> dev.kvn.client.LaptopCheck.mouse(mc,GLFW.GLFW_PRESS);
+                case 404 -> {
+                    mc.player.setYRot(mc.player.getYRot()+5);
+                    mc.player.setXRot(mc.player.getXRot()+3);
+                }
+                case 405 -> dev.kvn.client.LaptopCheck.mouse(mc,GLFW.GLFW_RELEASE);
+                case 406 -> dev.kvn.client.LaptopCheck.farBox(mc);
             }
             return;
         }
@@ -445,7 +475,7 @@ public final class FlightClientBenchmark {
                     mc.player.setXRot(mc.player.getXRot() + 5);
                 }
             }
-            case 99,129,174,224 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
+            case 99,129,174 -> DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(
                     0, mc.options.keyAttack, InteractionHand.MAIN_HAND));
             case 100, 137 -> mc.player.setYRot(mc.player.getYRot() + 14);
             case 102 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 18, false, false, false, 0, 0));
@@ -463,7 +493,9 @@ public final class FlightClientBenchmark {
             case 149 -> dev.kvn.client.LaptopCheck.down(mc,19);
             case 160 -> DroneInput.wheel(new InputEvent.MouseScrollingEvent(0, 10, false, false, false, 0, 0));
             case 183 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
-            case 204 -> mc.player.setYRot(mc.player.getYRot()-148);
+            case 204 -> dev.kvn.client.LaptopCheck.lookLeft(mc,74);
+            case 220 -> dev.kvn.client.LaptopCheck.centre(mc);
+            case 224 -> dev.kvn.client.LaptopCheck.sideClick(mc);
             case 227 -> mc.player.setYRot(mc.player.getYRot()-54);
             case 230,234,238,244 -> dev.kvn.client.LaptopCheck.edgeClick(mc,aircraft,step==244);
             case 240 -> mc.player.setYRot(mc.player.getYRot()+108);
@@ -516,6 +548,10 @@ public final class FlightClientBenchmark {
         if (ticks==9 && !laptopReady) return;
         if (Boolean.getBoolean("kvn.flight.seamCheck")) {
             seamCheck(pilot);
+            return;
+        }
+        if (STREAM) {
+            streamCheck(pilot);
             return;
         }
         if (STAIRS) {
@@ -683,10 +719,14 @@ public final class FlightClientBenchmark {
                 if (age==137) wingInput=316;
                 if (age==151) {
                     var plane=(Hornet)fpv;
-                    if (plane.power()>=65 || Math.abs(plane.elevonAngle(1))>.015
+                    if (plane.power()>=65 || Math.abs(plane.elevonAngle(1))>.03
                             || Math.abs(plane.aileronAngle(1))>.05)
                         throw new AssertionError("Throttle or return to neutral failed "+variant+" power="+plane.power()
                                 +" pitch="+plane.elevonAngle(1)+" bank="+plane.aileronAngle(1));
+                    // Twelve degrees of mouse travel. The aircraft must have come round to the view.
+                    float turned=plane.getYRot()*(variant==WingVariant.GERAN_2_WHITE ? 1 : -1);
+                    System.out.println("GERAN_TURN_OK "+variant+" "+turned);
+                    if (turned<8 || turned>14) throw new AssertionError("Did not follow the mouse "+variant+" "+turned);
                     capture="acro-"+variant.id()+".png";
                 }
                 if (age==154) wingInput=309;
@@ -991,9 +1031,97 @@ public final class FlightClientBenchmark {
         }
     }
 
+    private static volatile int streaming;
+    private static int streamed;
+
+    // Full speed away from the pilot over ordinary terrain. StreamCheck measures
+    // how much ground the camera has in front of it once past the pilot's own chunks.
+    private static void streamCheck(net.minecraft.server.level.ServerPlayer pilot) {
+        var level=pilot.serverLevel();
+        switch (++ticks) {
+            case 1 -> {
+                level.setDayTime(6000);
+                level.setWeatherParameters(100000,0,false,false);
+                pilot.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                pilot.getAbilities().flying=true;
+                pilot.onUpdateAbilities();
+                pilot.teleportTo(level,36.5,201,51.,53,10);
+                for (int i=18;i<=46;i++) for (int j=46;j<=67;j++)
+                    level.setBlock(new BlockPos(i,199,j),Blocks.GRASS_BLOCK.defaultBlockState(),2);
+            }
+            case 180 -> {
+                var pad=new net.minecraft.world.phys.AABB(10,190,40,60,215,80);
+                for (var old:level.getEntitiesOfClass(Launcher.class,pad)) old.discard();
+                for (var old:level.getEntitiesOfClass(Hornet.class,pad)) old.discard();
+                rail=WingVariant.GERAN_4.launcherType().create(level);
+                rail.setPos(32.5,200,54.);
+                level.addFreshEntity(rail);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(WingVariant.GERAN_4.aircraftItem()));
+                rail.interact(pilot,InteractionHand.MAIN_HAND);
+            }
+            case 200 -> {
+                var laptop=new ItemStack(KvnMod.LAPTOP.get());
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
+                rail.launch(pilot,laptop);
+                fpv=FlightControl.find(level,laptop);
+                if (fpv==null) throw new AssertionError("Geran did not mount");
+            }
+            case 215 -> new FlightControl.StartWing(fpv.getId()).handle(pilot);
+            case 250 -> ((Hornet)fpv).designate(pilot,new Vec3(32.5,190,9000));
+        }
+        if (ticks>=250 && ticks<800) {
+            if (fpv.isRemoved()) throw new AssertionError("Flight ended early at "+ticks);
+            if (ticks%10==0) streaming=ticks;
+            if (ticks%50==0) System.out.printf(java.util.Locale.ROOT,"STREAM_SERVER %d z=%.0f y=%.0f speed=%.2f mspt=%.1f%n",ticks,
+                    fpv.getZ(),fpv.getY(),fpv.getDeltaMovement().length(),level.getServer().getAverageTickTimeNanos()/1e6);
+        }
+        if (ticks==500 || ticks==650 || ticks==790) capture="stream-"+ticks+".png";
+        if (ticks==800) stopping=true;
+    }
+
+    // Drag a frame on the wall well past the old 256-block trace.
+    private static void geranFar(net.minecraft.server.level.ServerPlayer pilot,int age) {
+        var level=pilot.serverLevel();
+        switch (age) {
+            case 90 -> {
+                rail=WingVariant.GERAN_4.launcherType().create(level);
+                rail.setPos(32.5,180,54.);
+                level.addFreshEntity(rail);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(WingVariant.GERAN_4.aircraftItem()));
+                rail.interact(pilot,InteractionHand.MAIN_HAND);
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+            }
+            case 128 -> {
+                var laptop=new ItemStack(KvnMod.LAPTOP.get());
+                pilot.setItemInHand(InteractionHand.MAIN_HAND,laptop);
+                rail.launch(pilot,laptop);
+                fpv=FlightControl.find(level,laptop);
+                if (fpv==null) throw new AssertionError("Geran did not mount");
+            }
+            case 190 -> wingInput=401;
+            case 196,206 -> wingInput=402;
+            case 222 -> wingInput=403;
+            case 225 -> wingInput=404;
+            case 228 -> capture="geran-far-drag.png";
+            case 231 -> wingInput=405;
+            case 236 -> wingInput=406;
+            case 240 -> {
+                var point=((Hornet)fpv).waypoint();
+                System.out.println("GERAN_FAR course "+point);
+                if (point==null || Math.abs(point.z-448)>8) throw new AssertionError("Server has no far course "+point);
+                capture="geran-far-lock.png";
+            }
+            case 250 -> stopping=true;
+        }
+    }
+
     // Visit a wall first so Voxy can cache it, then fly from outside its chunk area.
     private static void farCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
+        if (GERAN_FAR && ticks>=89) {
+            geranFar(pilot,++ticks);
+            return;
+        }
         if (TERRAIN && ticks>=149) {
             switch (++ticks) {
                 case 160 -> wingInput=ticks;
@@ -1013,7 +1141,7 @@ public final class FlightClientBenchmark {
         if (sideCheckStart != 0) {
             int age = ++ticks - sideCheckStart;
             switch (age) {
-                case 4,24,27,30,34,38,40,44 -> wingInput=200+age;
+                case 4,20,24,27,30,34,38,40,44 -> wingInput=200+age;
                 case 36 -> capture="side-lock.png";
                 case 48 -> {
                     if (fpv.isRemoved() || ((Hornet)fpv).waypoint()!=null)

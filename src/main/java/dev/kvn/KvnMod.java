@@ -58,6 +58,7 @@ public final class KvnMod {
     public static final Motor GERAN_2_MOTOR = new Motor("geran_2",8800,5500,false);
     public static final Supplier<SoundEvent> GERAN_2_DIVE = rangedSound("flight_geran_2_dive",800);
     public static final Supplier<SoundEvent> GERAN_4_DIVE = rangedSound("flight_geran_4_dive",650);
+    public static final Supplier<SoundEvent> GERAN_4_WHISTLE = rangedSound("flight_geran_4_whistle",650);
     public static final Motor GERAN_4_MOTOR = new Motor("geran_4",8800,4400,false);
     public static final Motor MAVIC_MOTOR = new Motor("mavic",8700,DRONE_AUDIO_RANGE,false);
     public static final FlightSound GERAN_BOOSTER = new FlightSound("geran_booster", 768);

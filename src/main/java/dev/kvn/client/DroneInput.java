@@ -462,7 +462,10 @@ public final class DroneInput {
             if (right != 0) roll = right;
         }
         int throttle = live ? axis(keys.keyUp.isDown(), keys.keyDown.isDown()) : 0;
-        if (wing != null) {
+        // The Gerans are steered with the mouse. The keyboard only sets thrust and modes.
+        boolean mouseOnly = wing != null && wing.geran;
+        if (mouseOnly) forward = right = 0;
+        if (wing != null && !mouseOnly) {
             if (wing.mode() == WingControls.Mode.ATTACK && live && (forward != 0 || right != 0
                     || keys.keyLeft.isDown() || keys.keyRight.isDown())) wing.observe(false);
         }
@@ -481,11 +484,11 @@ public final class DroneInput {
             if (forward == 0) pitchInput = wing.elevator();
             if (right == 0) {
                 rollInput = wing.bank();
-                yaw = Mth.clamp(yaw + .6f * rollInput, -1, 1);
+                yaw = Mth.clamp(yaw + (mouseOnly ? 1 : .6f) * rollInput, -1, 1);
+                if (mouseOnly) rollInput *= .68f;
             }
         }
-        int turn = live && !observing ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0;
-        if (wing != null && wing.geran && turn != 0) rollInput = turn * .68f;
+        int turn = live && !observing && !mouseOnly ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0;
         var sample = new FlightControl.Keys(false, false,
                 throttle, turn,
                 pitchInput, rollInput,

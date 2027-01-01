@@ -2,28 +2,6 @@
 use crate::arrays::write_int;
 use jni_sys::{jclass, jdouble, jint, jintArray, JNIEnv};
 
-const RADIUS: i32 = 8;
-const SIZE: usize = ((2 * RADIUS + 1) * (2 * RADIUS + 1) * 2) as usize;
-
-// Precompute all square rings once. A smaller view is a prefix of this table.
-fn rings() -> [i32; SIZE] {
-    let mut result = [0; SIZE];
-    let mut index = 0;
-    for r in 0..=RADIUS {
-        for x in -r..=r {
-            for z in -r..=r {
-                if x.abs().max(z.abs()) != r {
-                    continue;
-                }
-                result[index] = x;
-                result[index + 1] = z;
-                index += 2;
-            }
-        }
-    }
-    result
-}
-
 fn route(x: f64, z: f64, vx: f64, vz: f64, lookahead: i32) -> ([i32; 10], i32) {
     let chunk = |b: f64| (b.floor() as i32) >> 4;
     let (here_x, here_z) = (chunk(x), chunk(z));
@@ -53,15 +31,6 @@ fn route(x: f64, z: f64, vx: f64, vz: f64, lookahead: i32) -> ([i32; 10], i32) {
 }
 
 #[no_mangle]
-unsafe extern "system" fn Java_dev_kvn_FlightPhysics_viewRings(
-    env: *mut JNIEnv,
-    _: jclass,
-    out: jintArray,
-) {
-    write_int(env, out, &rings());
-}
-
-#[no_mangle]
 unsafe extern "system" fn Java_dev_kvn_FlightPhysics_route(
     env: *mut JNIEnv,
     _: jclass,
@@ -80,18 +49,6 @@ unsafe extern "system" fn Java_dev_kvn_FlightPhysics_route(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn complete_near_to_far_window() {
-        let mut points = std::collections::HashSet::new();
-        let mut radius = 0;
-        for pair in rings().chunks_exact(2) {
-            assert!(points.insert((pair[0], pair[1])));
-            let next = pair[0].abs().max(pair[1].abs());
-            assert!(next >= radius && next <= RADIUS);
-            radius = next;
-        }
-        assert_eq!(points.len(), 289);
-    }
     #[test]
     fn route_crosses_negative_chunk_boundary() {
         assert_eq!(

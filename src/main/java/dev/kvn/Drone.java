@@ -453,7 +453,9 @@ public class Drone extends Entity {
     private final float[] phase = new float[4], rotorStep = new float[4];
     private int lastFrame = -100, predictionTick = -100;
     private Quaternionf predictedRotation;
-    private Vec3 predictedPosition;
+    private Vec3 predictedPosition, predictedVelocity = Vec3.ZERO;
+    // Client ticks since the server's position last changed.
+    private int targetAge;
 
     public double[] telemetry() { return flight.out; }
     public int defaultFlightMode() { return this instanceof Mavic ? 4 : 0; }
@@ -474,12 +476,30 @@ public class Drone extends Entity {
     public void predict(FlightControl.Keys keys) {
         if (!level().isClientSide || tickCount - lastFrame > 4 || lostControl()
                 || flight.out[29] == 0 || this instanceof Hornet h && h.flightTicks() < 0) return;
-        Vec3 base = steps > 0 ? target : position();
-        var result = flight.predict(this, keys, entityData.get(ROTATION), base);
+        Vec3 base = steps > 0 || targetAge > STALE_TICKS && target != null ? target : position();
+        var synced = entityData.get(ROTATION);
+        var result = flight.predict(this, keys, synced, base);
         if (result == null) return;
         predictedPosition = NativeFlight.vector(result, 31);
         predictedRotation = NativeFlight.attitude(result);
+        predictedVelocity = NativeFlight.vector(result, 0).scale(.05);
+        // Server updates do not arrive exactly once per client tick. Carry the
+        // motion on through a gap, or the camera stops and then leaps ahead.
+        if (targetAge > 0 && targetAge <= STALE_TICKS) {
+            predictedPosition = predictedPosition.add(predictedVelocity.scale(targetAge));
+            var turn = new Quaternionf(predictedRotation).mul(new Quaternionf(synced).conjugate());
+            for (int i = 0; i < Math.min(targetAge, 2); i++) predictedRotation.premul(turn);
+            predictedRotation.normalize();
+        } else if (targetAge > STALE_TICKS) predictedVelocity = Vec3.ZERO;
         predictionTick = tickCount;
+    }
+
+    private static final int STALE_TICKS = 3;
+
+    /** Share of the position error removed this tick. Update jitter is only eased out. */
+    static double correction(double error, double speed) {
+        double jitter = .25 + 3 * speed;
+        return error > Math.max(8, 2 * jitter) ? 1 : .12 + .5 * Mth.clamp((error - jitter) / jitter, 0, 1);
     }
 
     private void updateClient() {
@@ -502,11 +522,14 @@ public class Drone extends Entity {
         lastYaw = getYRot();
         lastPitch = getXRot();
         if (predicted) {
-            setPos(position().lerp(predictedPosition, position().distanceToSqr(predictedPosition) > 64 ? 1 : .65));
+            // Travel at the flight's own speed and blend in only the difference.
+            Vec3 next = position().add(predictedVelocity);
+            setPos(next.lerp(predictedPosition, correction(next.distanceTo(predictedPosition), predictedVelocity.length())));
             if (steps > 0) steps--;
         } else if (steps > 0) {
             setPos(position().lerp(target, 1f / steps--));
         }
+        targetAge++;
         dev.kvn.client.DroneAudio.update(this, this instanceof Hornet ? totalRpm : totalRpm * .25f);
     }
 
@@ -691,6 +714,7 @@ public class Drone extends Entity {
         // and interpolate only when rendering, or the next packet can cut a turn short.
         setRot(yaw, pitch);
         if (steps > 0 && x == target.x && y == target.y && z == target.z) return;
+        targetAge = 0;
         target = new Vec3(x, y, z);
         steps = Math.max(1, count);
     }
