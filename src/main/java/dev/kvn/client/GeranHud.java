@@ -10,12 +10,12 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
 
-/** The M3T has a body-fixed camera and a drag selection on the Fieldbook. */
+/** Fieldbook overlay for the Geran onboard view and drag selection. */
 final class GeranHud {
     private static final int X=HornetHud.W/2, Y=HornetHud.H/2;
     private static final InstrumentPanel CROSS=new InstrumentPanel("geran/cross",84,84,3);
-    private static final InstrumentPanel DATA=new InstrumentPanel("geran/data",144,92,3);
-    private static final Font FONT=new Font(Font.MONOSPACED,Font.PLAIN,13);
+    private static final InstrumentPanel DATA=new InstrumentPanel("geran/data",144,92,2);
+    private static final Font FONT=new Font(Font.SANS_SERIF,Font.BOLD,17);
     private static int lastSpeed=-1, lastPower=-1;
 
     static void draw(GuiGraphics gui,Hornet craft,int x,int y) {
@@ -73,8 +73,8 @@ final class GeranHud {
         var shape=FONT.createGlyphVector(g.getFontRenderContext(),text).getOutline();
         var bounds=shape.getBounds2D();
         var old=g.getTransform();
-        g.translate(72-bounds.getCenterX(),y-bounds.getCenterY());
-        g.setStroke(new BasicStroke(1.65f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+        g.translate(Math.round(72-bounds.getCenterX()),Math.round(y-bounds.getCenterY()));
+        g.setStroke(new BasicStroke(2.15f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
         g.setColor(new Color(0,0,0,211));
         g.draw(shape);
         g.setColor(Color.WHITE);

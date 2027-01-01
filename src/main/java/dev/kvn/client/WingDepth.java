@@ -24,7 +24,7 @@ final class WingDepth {
     static void capture(Hornet wing, Matrix4f matrix) {
         var controls = DroneInput.wingControls(wing);
         if (controls == null || !controls.cursor() || !VoxyView.active()) return;
-        // The M3T pointer is always visible. Only a drag needs a depth sample.
+        // Geran clicks and drag selections only need depth while the button is held.
         if (controls.geran && !controls.dragging()) return;
         var scene = Minecraft.getInstance().getMainRenderTarget();
         float mx=DroneInput.cursorX(), my=DroneInput.cursorY();

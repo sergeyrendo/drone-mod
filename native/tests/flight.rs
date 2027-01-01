@@ -632,3 +632,37 @@ fn vertical_takeoff_hover_and_touchdown() {
         assert!(landed, "failed to land model {model}");
     }
 }
+
+#[test]
+fn gerans_hold_straight_and_ease_each_new_click() {
+    for mesh in [9., 10.] {
+        let mut r = Run::new(5, 200);
+        r.v[22] = mesh;
+        r.v[15] = 1.;
+        r.v[30] = 8.;
+        r.steps(140);
+        assert!(r.v[5].abs() < 0.15, "side drift {}", r.v[5]);
+        r.v[17] = 1.;
+        r.v[18] = 0.68;
+        r.steps(8);
+        r.v[17] = 0.;
+        r.v[18] = 0.;
+        r.steps(70);
+        let heading = r.out[10];
+        r.steps(60);
+        assert!((r.out[10]-heading).abs() < 1., "wandering after turn");
+        r.v[25] = 1.;
+        for side in [1., -1.] {
+            let target = DVec3::from_slice(&r.v[5..]) + DVec3::new(side*500., 0., 700.);
+            for tick in 0..19 {
+                let offset = target - DVec3::from_slice(&r.v[5..]);
+                r.v[26..29].copy_from_slice(&offset.to_array());
+                let before = r.out[10];
+                r.steps(1);
+                let delta = (r.out[10]-before).abs();
+                assert!(delta < if tick==0 { 0.15 } else { 2.6 }, "step {tick} delta {delta}");
+                if tick==10 { assert!(delta>0.5); }
+            }
+        }
+    }
+}

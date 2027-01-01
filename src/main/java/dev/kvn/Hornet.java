@@ -480,6 +480,10 @@ public final class Hornet extends Drone {
             lastSway = sway;
             sway = entityData.get(GUST) / 127f;
         }
+        if (level() instanceof ServerLevel server && flightTicks()==0 && boostPower(0)>0) {
+            server.playSound(null,getX(),getY()+variant.pivot(),getZ(),KvnMod.GERAN_BOOSTER.near().get(),
+                    SoundSource.BLOCKS,1.0f,1.0f);
+        }
         super.tick();
         if (level().isClientSide && burning() && !isRemoved()) {
             int[] cuts = holes();
@@ -534,7 +538,8 @@ public final class Hornet extends Drone {
         meanWind += (side-meanWind)*.052;
         double gust = (side-meanWind)*1.35 + state[24]*2.4 + state[25]*.85;
         double fade = Math.clamp((flightTicks()-7)/10., 0, 1);
-        sway += (float) (fade * Math.tanh(gust) - sway) * .24f;
+        if (variant.geran()) sway = 0;
+        else sway += (float) (fade * Math.tanh(gust) - sway) * .24f;
         entityData.set(GUST,(byte)Math.round(127 * sway));
         entityData.set(AILERON, (byte)Math.round(127 * Mth.clamp(state[62], -1., 1.)));
         if (variant.geran()) entityData.set(ELEVON, (byte)Math.round(127 * Mth.clamp(state[63], -1., 1.)));

@@ -103,6 +103,29 @@ public final class NativeClientTest {
         assert DroneAudio.doppler(-1)>1 && DroneAudio.doppler(1)<1;
         assert DroneAudio.doppler(-7)>1 && DroneAudio.doppler(7)<1;
         assert DroneAudio.jetMix(5,0)==0 && DroneAudio.jetMix(123,0)==1 && DroneAudio.jetMix(500,0)==2;
+        for (int radius:new int[]{4400,5500}) {
+            float previous=1;
+            for (int i=0;i<=radius;i++) {
+                float gain=FlightMix.geranGain(i,radius);
+                assert gain<=previous && previous-gain<.014f;
+                previous=gain;
+            }
+            assert previous==0 && FlightMix.geranGain(radius*10/11,radius)>.08;
+        }
+        assert FlightMix.whistle(0)==1 && FlightMix.whistle(500)>.1 && FlightMix.whistle(650)==0;
+        var path=new Vec3[512];
+        for (double speed:new double[]{-6,0,6}) {
+            for (int i=0;i<512;i++) path[(32-i)&511]=new Vec3(5000-speed*i,0,0);
+            double lag=DroneAudio.travelTime(path,32,Vec3.ZERO);
+            assert Math.abs(lag-5000/(343./20+speed))<.00001;
+        }
+        var falling=new FlightMix();
+        falling.descend(0,2.5f);
+        assert falling.dive==0;
+        for (int i=0;i<30;i++) falling.descend(2,2.5f);
+        assert falling.dive>.99f;
+        for (int i=0;i<60;i++) falling.descend(-1,2.5f);
+        assert falling.dive==0;
         float lastBand=0;
         for (int block=0; block<=1536; block++) {
             float band=DroneAudio.jetMix(block,0);

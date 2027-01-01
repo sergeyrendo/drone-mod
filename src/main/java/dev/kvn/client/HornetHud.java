@@ -196,7 +196,8 @@ final class HornetHud {
         }
         if (craft.variant().geran()) {
             var controls=DroneInput.wingControls(craft);
-            if (controls!=null && controls.cursor()) pointer(gui,false);
+            if (controls!=null && controls.cursor() && (controls.dragging()
+                    || !controls.freeLook() && (mouseX!=0 || mouseY!=0))) pointer(gui,false);
         } else if (!DroneInput.fpvView(craft)) {
             if (!craft.hasObservationCamera()) pointer(gui,false);
             else WingHud.drawPointer(gui,hovered);

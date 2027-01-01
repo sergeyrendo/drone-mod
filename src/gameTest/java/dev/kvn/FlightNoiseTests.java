@@ -35,7 +35,12 @@ public final class FlightNoiseTests {
                 sample.write(data);
                 test.assertTrue(data.readableBytes()<=32,"Engine snapshot grew");
                 test.assertTrue(sample.equals(FlightNoise.Engine.read(data)) && !data.isReadable(),"Engine packet "+kind);
-                test.assertTrue(kind.radius()==(kind==FlightNoise.Source.IGLA ? 768 : 1536),"Engine range "+kind);
+                test.assertTrue(kind.radius()==switch (kind) {
+                    case IGLA -> 768;
+                    case GERAN_2 -> 5500;
+                    case GERAN_4 -> 4400;
+                    default -> 1536;
+                },"Engine range "+kind);
                 data.clear();
             }
             for (var kind:FlightNoise.Blast.values()) {

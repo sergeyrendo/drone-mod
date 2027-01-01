@@ -22,6 +22,7 @@ pub struct Aircraft {
     ailerons: wing::Ailerons,
     pilot_axes: DVec3,
     turn_age: f64,
+    last_marker: Option<DVec3>,
     initialized: bool,
 }
 
@@ -189,6 +190,16 @@ impl Aircraft {
         } else {
             b.position + vector(v, 26)
         };
+        // A new mouse click can replace a mark without leaving camera mode.
+        // Restart the ease-in for jumps, not for small continuous updates.
+        if geran && tracking && !observing && matches!(v[25], 1. | 2.) {
+            if self.last_marker.is_none_or(|p| p.distance_squared(destination) > 16.) {
+                self.turn_age = 0.;
+            }
+            self.last_marker = Some(destination);
+        } else {
+            self.last_marker = None;
+        }
         for step in 0..hz / 20 {
             let t = v[4] + dt * step as f64;
             let old_pos = b.position;
@@ -202,6 +213,12 @@ impl Aircraft {
             } else {
                 wind::field(b.position, t, v[30].clamp(0., 25.), v[41].clamp(0., 2.))
             };
+            // Powered Gerans use a stable game camera. Keep vertical gusts,
+            // but do not inject a random lateral input into straight flight.
+            if geran && c.armed && !net {
+                wind.x = 0.;
+                wind.z = 0.;
+            }
             let air = b.q.conjugate() * (b.velocity - wind) * inv_scale;
             if let Some(target) = speed.filter(|_| c.armed) {
                 // The propeller animation and energy use follow the automatic drive.
@@ -303,6 +320,11 @@ impl Aircraft {
                 let offset = destination - old_pos;
                 let response = if observing {
                     1.
+                } else if geran && self.last_marker.is_some() {
+                    // Keep the screen pan independent of the model's speed multiplier.
+                    self.turn_age = (self.turn_age + dt).min(0.72);
+                    let t = self.turn_age / 0.72;
+                    t * t * (3. - 2. * t)
                 } else {
                     self.turn_age = (self.turn_age + dt).min(0.35);
                     let t = self.turn_age / 0.35;

@@ -1,6 +1,8 @@
 """Build mono Geran motor sounds from the takes in SOUND_CREDITS.md.
 
 python scripts/geran_audio.py <directory with ID.source files> [ffmpeg]
+python scripts/geran_audio.py --prop-videos <directory with five videos> [ffmpeg]
+python scripts/geran_audio.py --jet-videos <directory with four videos> [ffmpeg]
 python scripts/geran_audio.py --jet <supplied flyover.mp4> [ffmpeg]
 """
 import subprocess
@@ -14,7 +16,12 @@ DEST = Path(__file__).resolve().parents[1] / "src/main/resources/assets/kvn/soun
 
 
 def take(number, start, seconds):
-    path = Path(sys.argv[1]) / f"{number}.source" if number is not None else Path(sys.argv[2])
+    if isinstance(number, Path):
+        path = number
+    elif number is None:
+        path = Path(sys.argv[2])
+    else:
+        path = Path(sys.argv[1]) / f"{number}.source"
     buf = subprocess.check_output([FF, "-v", "error", "-ss", str(start), "-i", str(path),
                                    "-t", str(seconds), "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"])
     return np.frombuffer(buf, dtype="<f4").astype(float)
@@ -108,7 +115,115 @@ def flyover():
            [(0,0),(.19,.44),(.41,1),(.63,.86),(1,0)])
 
 
-if __name__ == "__main__" and sys.argv[1] == "--jet":
+def level_bed(x):
+    # Follow slow changes in the recording level, preserving short transients.
+    rms = np.sqrt(np.mean(x[:len(x)//2400*2400].reshape(-1, 2400)**2, axis=1))
+    levels = np.convolve(np.pad(rms, 4, mode="edge"), np.hanning(9)/4, mode="valid")
+    gain = np.interp(np.arange(len(x)), 1200+2400*np.arange(len(rms)), levels)
+    return x / np.maximum(.15, gain)**.84
+
+
+def prop_videos(directory):
+    files = ["7613865381895228680", "7564121377893043476", "7639748981895384341",
+             "7678831863980461332", "7652777154819689749"]
+
+    def clip(index, start, end, low, high):
+        path = directory / (files[index] + "@uasaverbot.mp4")
+        return band(take(path, start, end-start), low, high)
+
+    def sustain(x, tones, overlap):
+        # Undo the recorded pass on sustained sounds only. Roughly align
+        # the blade harmonics before the game applies its own Doppler shift.
+        hz = np.interp(np.linspace(0, 1, len(x)), np.linspace(0, 1, len(tones)), tones)
+        pos = np.cumsum(hz/210)
+        y = np.interp(np.arange(1, pos[-1]), pos, x)
+        return loop(level_bed(y), 1, overlap)
+
+    far = sustain(clip(1, 41.32, 51.74, 117, 1040), [181, 180, 178, 175, 175, 173], .74)
+    middle = sustain(clip(3, .11, 6.92, 116, 2590), [264, 259, 253, 248, 242, 237], .62)
+    near = sustain(clip(4, .36, 5.60, 125, 5200), [232, 232, 230, 228, 226, 218], .58)
+    air = sustain(clip(0, 1.61, 4.12, 1620, 7900), [250, 245, 232, 221, 200], .26)
+    # The client checks six to twelve seconds per loop. Stagger the
+    # second take to vary the air texture without changing blade pitch.
+    near = np.tile(near, 2) + .12*repeat_to_fit(air, 2*len(near))
+    air = np.tile(air, 3) + .28*repeat_to_fit(band(near, 2350, 6600), 3*len(air))
+    for name, source, level in [("fly", near, .111), ("frame", middle, .093),
+                                ("fly_far", far, .075), ("air", air, .053)]:
+        output("geran_2_"+name, source, level)
+    approach = clip(2, .14, 2.12, 144, 2250)
+    for suffix, source, coast in [("", approach, near), ("_far", band(approach, 140, 780), far)]:
+        output("geran_2_start"+suffix, ramp(source, 1.48, .74, 1.17), .072,
+               [(0,0),(.12,.3),(.47,1),(.74,.53),(1,0)])
+        output("geran_2_stop"+suffix, ramp(coast, 1.36, .99, .54), .055,
+               [(0,0),(.07,.94),(.38,.66),(.78,.19),(1,0)])
+    # A held descending note, with no recorded pass or repeated attacks.
+    edge = sustain(clip(4, 2.68, 5.41, 855, 5950), [230, 228, 227, 221], .32)
+    dive = np.tile(edge, 3)
+    dive += .47*repeat_to_fit(air, len(dive))
+    output("geran_2_dive", dive, .092)
+    output("geran_2_flyby", clip(0, 3.72, 6.95, 670, 7500), .074,
+           [(0,0),(.08,.85),(.17,1),(.43,.64),(.71,.29),(1,0)])
+
+
+def jet_videos(directory):
+    files = ["7663539461355048213@uasaverbot", "7624083909206084884@uasaverbot",
+             "7674589902012517648@uasaverbot", "Download (5)"]
+
+    def clip(index, start, end, low, high):
+        path = directory / (files[index] + ".mp4")
+        x = band(take(path, start, end-start), low, high)
+        # Suppress passing knocks and regular low motor pulses. Retain the
+        # recorded phases and the moving higher-frequency whistle.
+        size = 4096
+        hop = size//4
+        window = np.hanning(size)
+        frames = np.lib.stride_tricks.sliding_window_view(np.pad(x, size, mode="reflect"), size)[::hop]
+        bins = np.fft.rfft(frames*window)
+        hz = np.fft.rfftfreq(size, 1/RATE)
+        magnitude = np.abs(bins)
+        reference = np.median(magnitude, axis=0)
+        bins *= (1 - np.exp(-(hz/175)**8)) / np.sqrt(1+(magnitude/(1.6*reference+1e-8))**2)
+        result = np.zeros(len(x)+2*size)
+        for i, frame in enumerate(np.fft.irfft(bins)):
+            result[i*hop:i*hop+size] += frame*window
+        return unit(result[size:-size])
+
+    def bed(*args):
+        x = clip(*args)
+        return unit(loop(level_bed(x), 1, .32))
+
+    def pair(a, b, amount, repeats):
+        base = np.tile(a, repeats)
+        return base + amount*repeat_to_fit(b, len(base))
+
+    far = pair(bed(1, .14, 3.22, 180, 810), bed(2, .83, 2.36, 185, 690), .57, 3)
+    middle = pair(bed(1, 3.28, 7.93, 200, 1820), bed(2, .83, 2.36, 204, 1080), .43, 2)
+    close = pair(bed(3, 4.53, 8.39, 295, 5300), bed(1, 1.32, 4.36, 215, 1160), .62, 2)
+    # Use only the upper air noise of the first recording.
+    wind = pair(bed(1, 5.09, 9.59, 1550, 7200), bed(0, 5.28, 7.76, 2600, 7500), .23, 2)
+    # Keep the bright flyover hiss audible as the jet crosses the middle band.
+    wind = .48*wind + repeat_to_fit(bed(3, 1.09, 2.34, 1280, 7800), len(wind))
+    for name, source, level in [("fly", close, .111), ("frame", middle, .096),
+                                ("fly_far", far, .082), ("air", wind, .071)]:
+        output("geran_4_"+name, source, level)
+    for suffix, source in [("", close), ("_far", far)]:
+        output("geran_4_start"+suffix, ramp(source, 1.25, .81, 1), .053,
+               [(0,0),(.13,.3),(.45,1),(.7,.56),(1,0)])
+        output("geran_4_stop"+suffix, ramp(source, 1.42, 1, .71), .044,
+               [(0,0),(.08,.9),(.3,.8),(.74,.22),(1,0)])
+    whistle = clip(3, 1.09, 2.34, 1200, 8800)
+    tail = clip(1, 6.49, 8.61, 1420, 6650)
+    tail[:len(whistle)] += 1.6*whistle*np.linspace(1, 0, len(whistle))**.6
+    output("geran_4_flyby", tail, .080, [(0,0),(.1,1),(.28,.93),(.58,.54),(1,0)])
+
+
+if __name__ == "__main__" and sys.argv[1] == "--prop-videos":
+    FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
+    prop_videos(Path(sys.argv[2]))
+elif __name__ == "__main__" and sys.argv[1] == "--jet-videos":
+    FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
+    jet_videos(Path(sys.argv[2]))
+elif __name__ == "__main__" and sys.argv[1] == "--jet":
     FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
     flyover()
 elif __name__ == "__main__":

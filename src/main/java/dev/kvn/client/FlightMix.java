@@ -4,7 +4,7 @@ package dev.kvn.client;
 final class FlightMix {
     // A fast pass can change the delayed source distance by almost ten blocks per tick.
     static final int CUT_DISTANCE = 10;
-    float drive, air, rate=1, low, mid, high;
+    float drive, air, rate=1, low, mid, high, dive;
     boolean pass;
     int surge;
     private boolean initialized, approaching;
@@ -25,7 +25,8 @@ final class FlightMix {
 
     void update(float rpm, float velocity, double range, float response) {
         double delta=initialized ? range-lastDistance : 0;
-        boolean cut=Math.abs(delta)>CUT_DISTANCE;
+        // The change in delayed range can exceed actual travel on fast approaches.
+        boolean cut=Math.abs(delta)>Math.max(CUT_DISTANCE,1.8*velocity);
         lastDistance=range;
         pass=false;
         if (cut || range>19 || velocity<.22f) approaching=false;
@@ -38,7 +39,7 @@ final class FlightMix {
                 lockout=19;
             }
         }
-        rate=cut ? 1 : rate+.43f*(DroneAudio.doppler(delta)-rate);
+        rate=cut ? 1 : rate+.43f*(DroneAudio.doppler(Math.clamp(delta,-CUT_DISTANCE,CUT_DISTANCE))-rate);
         drive+=response*(rpm-drive);
         float flow=Math.clamp((velocity-.035f)/1.48f,0,1);
         air+=(flow-air)*(flow>air ? .23f : .35f);
@@ -77,6 +78,27 @@ final class FlightMix {
         // envelope. Leave headroom beyond 1024 before the final fade.
         double near=blocks/9, far=blocks/102;
         return (float)(edge(blocks,radius)*(.23/(1+near*near)+.77/Math.pow(1+far*far,.40)));
+    }
+
+    private static float ramp(double value, double from, double to) {
+        double t=Math.clamp((value-from)/(to-from),0,1);
+        return (float)(t*t*(3-2*t));
+    }
+
+    static float geranGain(double blocks, int radius) {
+        double near=blocks/11, far=blocks/172;
+        return (float)((1-ramp(blocks,radius/1.1,radius))*
+                (.2/(1+near*near)+.8/Math.pow(1+far*far,.315)));
+    }
+
+    static float whistle(double blocks) {
+        return .51f*(1-ramp(blocks,15,185))+.49f*(1-ramp(blocks,175,650));
+    }
+
+    void descend(double fall, float speed) {
+        float target=ramp(fall/Math.max(.1,speed),.10,.72)*ramp(speed,.6,2.25);
+        dive+=(target-dive)*(target>dive ? .16f : .12f);
+        if (dive<.001f) dive=0;
     }
 
     static float blastGain(double blocks,int radius) {

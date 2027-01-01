@@ -15,7 +15,7 @@ final class WingControls {
     private final WingCamera camera = new WingCamera();
     private final DartsStick stick;
     final boolean geran;
-    private boolean manualGeran, dragging, boxDisplayed;
+    private boolean dragging, boxDisplayed;
     private float originX, originY;
     private int boxWidth=24, boxHeight=18;
 
@@ -24,10 +24,11 @@ final class WingControls {
     WingControls(boolean fpvWing, boolean geran) {
         stick = fpvWing ? new DartsStick() : null;
         this.geran = geran;
-        manualGeran = geran;
     }
 
     void beginBox(float x,float y) {
+        // Stop the slew on the displayed ray before starting a selection.
+        if (geran && freeLook()) camera.beginLook();
         originX=x;
         originY=y;
         dragging=true;
@@ -65,16 +66,13 @@ final class WingControls {
     Mode mode() { return mode; }
     HornetHud.Aim marked() { return mark; }
     boolean observing() { return mode == Mode.ACQUIRE || mode == Mode.LOCKED; }
-    boolean cursor() { return geran ? !manualGeran : observing() || mode == Mode.ATTACK; }
+    boolean cursor() { return observing() || mode == Mode.ATTACK; }
     boolean freeLook() { return mode == Mode.ACQUIRE && !bodyView; }
     void changeCamera() { bodyView = !bodyView; }
 
     void toggleLook() {
         if (geran) {
-            manualGeran = !manualGeran;
-            elevator = bank = 0;
-            dragging = false;
-            if (manualGeran) observe(false);
+            observe(!cursor());
             return;
         }
         if (freeLook() && camera.atStop()) return;
@@ -82,6 +80,7 @@ final class WingControls {
     }
 
     void observe(boolean enabled) {
+        dragging = boxDisplayed = false;
         cancel |= mode == Mode.ATTACK;
         mode = enabled ? Mode.ACQUIRE : Mode.SEARCH;
         mark = null;
@@ -158,6 +157,11 @@ final class WingControls {
     }
 
     void mouse(float[] look, float dx, float dy, float zoom) {
+        if (geran && freeLook() && !dragging) {
+            look[DroneInput.CURSOR_X] = look[DroneInput.CURSOR_Y] = 0;
+            camera.pan(dx, dy, zoom);
+            return;
+        }
         if (cursor()) {
             // The pointer consumes mouse travel first. Only the remainder at
             // the edge pans the lens, so reversing immediately moves the pointer.
@@ -197,7 +201,6 @@ final class WingControls {
     float elevator() { return manualFpv() ? stick.pitch() : elevator; }
 
     float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
-        if (geran) return zoom;
         Vec3 point = mark == null ? null : mark.focus(craft, partial);
         double now = (craft.tickCount + (double)partial) / 20.;
         return camera.mount(attitude, eye, point, mode, bodyView, zoom, now);

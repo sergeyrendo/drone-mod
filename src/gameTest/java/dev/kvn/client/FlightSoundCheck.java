@@ -37,6 +37,7 @@ import java.util.HashMap;
 public final class FlightSoundCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.sound.benchmark");
     private static final boolean DEPARTURE=Boolean.getBoolean("kvn.sound.departure");
+    private static final boolean GERAN=Boolean.getBoolean("kvn.sound.geran");
     private static final boolean SHOCK=Boolean.getBoolean("kvn.sound.shock");
     private static net.minecraft.client.sounds.SoundEngine engine;
     private static final HashMap<String,Integer> starts=new HashMap<>();
@@ -59,7 +60,7 @@ public final class FlightSoundCheck {
             throw new AssertionError("Wrong mixer category for "+key);
         // A real player may also fly a KVN in this test world. Only measure the
         // scripted sources, plus the one sound scheduled via playDelayed.
-        if (SHOCK || DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
+        if (GERAN || SHOCK || DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
                 || ((key.getPath().equals("flight_kvn_blast_far") || key.getPath().equals("flight_blast_echo"))
                     && clock>=581 && clock<=590)
                 || (clock>=1580 && key.getPath().startsWith("flight_"))) {
@@ -77,6 +78,7 @@ public final class FlightSoundCheck {
                 ids.add(kind.sound().near().get().getLocation().withSuffix("_close"));
         }
         for (var id:ids) {
+            if (GERAN && !id.getPath().startsWith("flight_geran_")) continue;
             if (SHOCK && !id.getPath().endsWith("_blast_close")) continue;
             if (!id.getNamespace().equals(KvnMod.ID) ||
                     !(id.getPath().startsWith("flight_") || id.getPath().startsWith("igla_"))) continue;
@@ -96,7 +98,7 @@ public final class FlightSoundCheck {
                         for (int j=96000;j<120000;j++) tail+=Math.pow(data.getShort(j*2),2);
                         if (Math.sqrt(tail/24000)<350) throw new AssertionError("Silent echo "+id);
                     }
-                    if (id.getPath().matches("flight_.*_(fly|fly_far|air|low|high|frame)|igla_(search|locked|motor)")) {
+                    if (id.getPath().matches("flight_.*_(fly|fly_far|air|low|high|frame|dive)|igla_(search|locked|motor)")) {
                         double diff=0;
                         int n=data.remaining()/2;
                         for (int j=1;j<n;j++) diff+=Math.pow(data.getShort(j*2)-data.getShort(j*2-2),2);
@@ -132,12 +134,57 @@ public final class FlightSoundCheck {
         if (mc.level==null || mc.player==null || mc.getOverlay()!=null || (clock==0 && mc.screen!=null)) return;
         driving=true;
         try {
-            if (SHOCK) shock(mc);
+            if (GERAN) geranPass(mc);
+            else if (SHOCK) shock(mc);
             else if (DEPARTURE) departure(mc);
             else scenario(mc);
         } finally {
             driving=false;
         }
+    }
+
+    private static void geranPass(Minecraft mc) {
+        if (clock==0) {
+            decode(mc);
+            fleet=new Drone[]{WingVariant.GERAN_2_WHITE.aircraftType().create(mc.level),
+                    WingVariant.GERAN_2_BLACK.aircraftType().create(mc.level),
+                    WingVariant.GERAN_4.aircraftType().create(mc.level)};
+        }
+        int index=clock/300, t=clock++%300-30;
+        if (index>=fleet.length) return;
+        String prefix=index==2 ? "flight_geran_4_" : "flight_geran_2_";
+        var drone=fleet[index];
+        if (t<0) {
+            if (t==-30) starts.clear();
+            int range=index==2 ? 4000 : 5000;
+            if (t%FlightNoise.INTERVAL==0)
+                DroneAudio.receive(new FlightNoise.Engine(drone.getId(),FlightNoise.Source.of(drone),
+                        mc.player.getEyePosition().add(0,0,range),7800));
+            if (t==-1) {
+                if (starts.getOrDefault(prefix+"fly_far",0)!=1)
+                    throw new AssertionError("No distant motor "+range+" "+starts);
+                System.out.println("GERAN_RANGE_OK "+index+" "+range);
+                DroneAudio.leave(new EntityLeaveLevelEvent(drone,mc.level));
+            }
+            return;
+        }
+        if (t==0) starts.clear();
+        double speed=index==2 ? 6 : 4.5;
+        double altitude=8+(index==1 ? Math.max(0,125-t)*2.3 : 0);
+        update(drone,mc.player.getEyePosition().add((t-130)*speed,altitude,0),speed,7800);
+        if (t!=269) return;
+        remove(drone);
+        if (starts.getOrDefault("flight_geran_2_dive",0)!=(index==1 ? 1 : 0))
+            throw new AssertionError("Dive layer "+index+" "+starts);
+        for (var part:new String[]{"fly_far","frame","fly","air","flyby"}) {
+            int count=starts.getOrDefault(prefix+part,0);
+            if (count<1 || (part.equals("flyby") && count!=1))
+                throw new AssertionError(prefix+part+" starts "+starts);
+        }
+        if (starts.keySet().stream().anyMatch(name->!name.startsWith(prefix)))
+            throw new AssertionError("Mixed Geran sounds "+starts);
+        System.out.println("GERAN_SOUND_OK "+index+" "+starts);
+        if (index==fleet.length-1) mc.stop();
     }
 
     private static void shock(Minecraft mc) {

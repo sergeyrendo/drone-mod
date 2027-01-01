@@ -68,6 +68,15 @@ public final class FlightClientBenchmark {
     private static Launcher rail;
     private static SkyRanger vehicle;
 
+    private static int boosterStarts;
+    @SubscribeEvent public static void starter(net.neoforged.neoforge.event.PlayLevelSoundEvent.AtPosition e) {
+        if (BOOST && !e.getLevel().isClientSide() && e.getSound()!=null
+                && e.getSound().value()==KvnMod.GERAN_BOOSTER.near().get()) {
+            boosterStarts++;
+            System.out.println("BOOSTER SOUND "+boosterStarts+" at "+e.getPosition());
+        }
+    }
+
     @SubscribeEvent public static void frame(RenderFrameEvent.Post event) {
         if (!ENABLED) return;
         var mc = Minecraft.getInstance();
@@ -381,6 +390,11 @@ public final class FlightClientBenchmark {
                 case 314 -> mc.options.keyLeft.setDown(false);
                 case 315 -> mc.options.keyDown.setDown(true);
                 case 316 -> mc.options.keyDown.setDown(false);
+                case 317 -> {
+                    dev.kvn.client.LaptopCheck.checkGeranLook(mc,false);
+                    KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+                }
+                case 318 -> dev.kvn.client.LaptopCheck.checkGeranLook(mc,true);
             }
             return;
         }
@@ -626,7 +640,10 @@ public final class FlightClientBenchmark {
             if (BOOST && variant == WingVariant.GERAN_4 && age == 73) capture = "ignition-geran_4.png";
             if (age == 49) capture = "camera-" + variant.id() + ".png";
             if (age == 77) capture = "spool-" + variant.id() + ".png";
+            if (BOOST && age==50) wingInput=308;
             if (BOOST && age==52) wingInput=309;
+            if (BOOST && age==54) wingInput=301;
+            if (BOOST && age==60) wingInput=317;
             if (BOOST && age==101 && fpv instanceof Hornet plane) {
                 var pose=plane.modelPose(1);
                 var at=plane.position().add(0,variant.pivot(),0).add(pose.offset());
@@ -671,7 +688,11 @@ public final class FlightClientBenchmark {
             }
             if (BOOST && variant==WingVariant.GERAN_4) {
                 switch (age) {
-                    case 104 -> wingInput=306;
+                    case 104 -> {
+                        level.setDayTime(18000);
+                        wingInput=306;
+                    }
+                    case 142 -> capture="geran-4-hot.png";
                     case 110 -> wingInput=310;
                     case 116 -> {
                         if (((Hornet)fpv).aileronAngle(1)<.06)
@@ -690,6 +711,7 @@ public final class FlightClientBenchmark {
                     case 159 -> wingInput=304;
                     case 162 -> wingInput=305;
                     case 164 -> capture="geran-4-mark.png";
+                    case 165 -> wingInput=318;
                 }
             }
             if (BOOST) {
@@ -700,6 +722,10 @@ public final class FlightClientBenchmark {
                     var wing = (Hornet)fpv;
                     long parts = new Airframe(wing,1).boxes().stream()
                             .filter(box -> box.part == OrientedBox.Part.RACK).count();
+                    if (age==100 && Math.abs(wing.getX()-rail.getX())>.08)
+                        throw new AssertionError("Side drift on straight launch "+wing.position());
+                    if (boosterStarts!=1+ticks/MODEL_TICKS)
+                        throw new AssertionError("Booster sound count "+boosterStarts);
                     boolean firing = age == 100;
                     if (firing ? wing.telemetry()[12] > 1 : wing.telemetry()[12] < 100)
                         throw new AssertionError("Wrong engine during booster handover " + wing.telemetry()[12]);

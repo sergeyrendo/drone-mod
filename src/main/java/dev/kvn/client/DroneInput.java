@@ -368,7 +368,13 @@ public final class DroneInput {
         }
         if (start && canStart()) new FlightControl.StartWing(active.droneId).send();
         while (OBSERVE.consumeClick()) {
-            if (wingPilot()) active.wing.toggleLook();
+            if (wingPilot()) {
+                active.wing.toggleLook();
+                if (active.wing.geran && active.wing.freeLook()) {
+                    active.perspective = 0;
+                    active.look[CURSOR_X] = active.look[CURSOR_Y] = 0;
+                }
+            }
         }
         while (ATTACK.consumeClick()) {
             if (wingPilot() && !active.wing.geran) active.wing.confirm((Hornet) active.drone);

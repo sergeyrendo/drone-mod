@@ -104,6 +104,25 @@ public final class LaptopCheck {
         }
     }
 
+    public static void checkGeranLook(Minecraft mc, boolean locked) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var input=DroneInput.wingControls(wing);
+        if (locked) {
+            var mark=input.marked();
+            var p=mark==null ? null : HornetHud.project(mark.point());
+            if (p==null || Math.hypot(p.x-HornetHud.W/2,p.y-HornetHud.H/2)>52)
+                throw new AssertionError("Geran camera not tracking "+p);
+            System.out.println("GERAN_TRACK_OK "+p);
+        } else {
+            var forward=new Vec3(wing.orientation(1).transformPositiveZ(new org.joml.Vector3f()));
+            double angle=Math.toDegrees(Math.acos(Math.clamp(HornetHud.cursorRay().dot(forward),-1,1)));
+            if (!input.freeLook() || DroneInput.cursorX()!=0 || DroneInput.cursorY()!=0
+                    || input.elevator()!=0 || input.bank()!=0 || angle<1 || angle>12)
+                throw new AssertionError("Geran free look "+wing.variant()+" "+angle);
+            System.out.println("GERAN_PAN_OK "+wing.variant()+" "+angle);
+        }
+    }
+
     private static void moveTo(Minecraft mc,Vec3 position) {
         var pixel=HornetHud.project(position);
         if (pixel==null) throw new AssertionError("Test point behind the lens");

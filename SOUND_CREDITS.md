@@ -102,6 +102,28 @@
 | [winter KYIV NIGHT, ANTI SHAHED AIR DEFENSE, DIST — joanasjoan](https://freesound.org/people/joanasjoan/sounds/785113/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 180–188,8 с, дальний гул geran_2 |
 | [2 radio control planes taking off — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176969/) | CC0 | 8,15–12,2 с, винтовой мотор geran_2 |
 | [rc plane fly-by — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176972/) | CC0 | 13–20 с, обдув geran_2 |
-| `7705851188989660448@uasaverbot.mp4` | Видео предоставлено автором мода | «Герань-4», приближение 0,41–4,47 с, ближний пролёт и обдув 3,52–8,46 с, удаление 7,21–11,51 с |
 
-Для повторной сборки «Герани-2» поместите записи [CC0](https://creativecommons.org/publicdomain/zero/1.0/) в одну папку под именами `<номер>.source` и передайте путь к папке в `scripts/geran_audio.py`. Для «Герани-4» выполните `python scripts/geran_audio.py --jet "7705851188989660448@uasaverbot.mp4"`. Все девять файлов «Герани-4» сделаны из этого видео. Запуск и остановка смонтированы из пролёта с изменением скорости. Три петли для разных расстояний сведены по уровню и полосе частот, с перекрёстным затуханием на стыках. Формат файлов — моно Ogg Vorbis 48 кГц.
+Таблица выше относится к прежней версии. Предыдущий звук «Герани-4» из `7705851188989660448@uasaverbot.mp4` также заменён. В текущих комплектах используются только фрагменты видео, предоставленных автором мода. Права на распространение записей не проверены. У «Герани-2» десять дорожек, включая пикирование. У «Герани-4» девять дорожек. Формат Ogg Vorbis, моно, 48 кГц.
+
+### «Герань-2», белая и чёрная
+
+Команда сборки `python scripts/geran_audio.py --prop-videos <папка_с_видео> [ffmpeg]`.
+
+- `7613865381895228680@uasaverbot.mp4` — 1,61–4,12 и 3,72–6,95 с, обдув, пикирование и проход над слушателем.
+- `7564121377893043476@uasaverbot.mp4` — 41,32–51,74 с, дальний гул.
+- `7639748981895384341@uasaverbot.mp4` — 0,14–2,12 с, набор оборотов.
+- `7678831863980461332@uasaverbot.mp4` — 0,11–6,92 с, средний план.
+- `7652777154819689749@uasaverbot.mp4` — 0,36–5,60 с, ближний звук винта и верхние гармоники для пикирования.
+
+### «Герань-4»
+
+Команда сборки `python scripts/geran_audio.py --jet-videos <папка_с_видео> [ffmpeg]`.
+
+- `7663539461355048213@uasaverbot.mp4` — 5,28–7,76 с, только верхние частоты обдува.
+- `7624083909206084884@uasaverbot.mp4` — 0,14–9,59 с, гул на разных дистанциях и затухание свиста.
+- `7674589902012517648@uasaverbot.mp4` — 0,83–2,36 с, гул на среднем и дальнем плане.
+- `Download (5).mp4` — 1,09–2,34 и 4,53–8,39 с, свист и ближний пролёт.
+
+### Geran launch booster
+
+The close and distant variants of `geran_booster` use the launch sound from the user-provided `Download (4).mp4` at 11.597–13.767 s. The clip was retimed and filtered separately from the motor loops. Redistribution rights for the recording have not been verified.

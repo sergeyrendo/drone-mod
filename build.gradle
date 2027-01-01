@@ -75,6 +75,7 @@ neoForge {
                 if (voxyBench && project.hasProperty('waveCheck')) systemProperty 'kvn.wave.check', 'true'
                 if (voxyBench && project.hasProperty('roofCheck')) systemProperty 'kvn.roof.check', 'true'
                 if (soundBench && project.hasProperty('departureCheck')) systemProperty 'kvn.sound.departure', 'true'
+                if (soundBench && project.hasProperty('geranSoundCheck')) systemProperty 'kvn.sound.geran', 'true'
                 if (soundBench && project.hasProperty('shockCheck')) systemProperty 'kvn.sound.shock', 'true'
                 if (!pantsirBench && !soundBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
@@ -196,7 +197,7 @@ maxFps:50
 renderDistance:3
 simulationDistance:5
 pauseOnLostFocus:false
-soundCategory_master:${project.hasProperty('shockCheck') ? '0.005' : '0.6'}
+soundCategory_master:${(project.hasProperty('shockCheck') || project.hasProperty('geranSoundCheck')) ? '0.005' : '0.6'}
 soundCategory_neutral:0.0
 soundCategory_block:1.0
 soundCategory_music:0.0
