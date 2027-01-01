@@ -83,6 +83,7 @@
   "flight_geran_4_stop_far": {"subtitle":"subtitles.kvn.flight_geran_4_stop","sounds":[{"name":"kvn:flight/geran_4_stop_far","attenuation_distance":4400}]},
   "flight_geran_4_frame": {"subtitle":"subtitles.kvn.flight_geran_4_fly","sounds":[{"name":"kvn:flight/geran_4_frame","attenuation_distance":4400}]},
   "flight_geran_4_air": {"subtitle":"subtitles.kvn.flight_geran_4_air","sounds":[{"name":"kvn:flight/geran_4_air","attenuation_distance":4400}]},
+  "flight_geran_4_dive": {"subtitle":"subtitles.kvn.flight_geran_4_dive","sounds":[{"name":"kvn:flight/geran_4_dive","attenuation_distance":650}]},
   "flight_geran_4_flyby": {"subtitle":"subtitles.kvn.flight_geran_4_flyby","sounds":[{"name":"kvn:flight/geran_4_flyby","attenuation_distance":4400}]},
   "flight_hornet_frame": {"subtitle":"subtitles.kvn.flight_hornet_fly","sounds":[{"name":"kvn:flight/hornet_frame","attenuation_distance":1536}]},
   "flight_hornet_air": {"subtitle":"subtitles.kvn.flight_hornet_air","sounds":[{"name":"kvn:flight/hornet_air","attenuation_distance":1536}]},

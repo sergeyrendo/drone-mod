@@ -96,9 +96,12 @@ final class FlightMix {
     }
 
     void descend(double fall, float speed) {
-        float target=ramp(fall/Math.max(.1,speed),.10,.72)*ramp(speed,.6,2.25);
-        dive+=(target-dive)*(target>dive ? .16f : .12f);
-        if (dive<.001f) dive=0;
+        // Both quantities are taken at the delayed emission time. Reject
+        // minor changes in height, level flight and noisy one-tick corrections.
+        double ratio=fall/Math.max(.1,speed);
+        float target=ramp(ratio,.18,.62)*ramp(speed,.65,2.05);
+        dive+=(target-dive)*(target>dive ? .24f : .32f);
+        if (dive<.007f) dive=0;
     }
 
     static float blastGain(double blocks,int radius) {

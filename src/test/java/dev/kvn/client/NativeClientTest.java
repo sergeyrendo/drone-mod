@@ -119,8 +119,12 @@ public final class NativeClientTest {
             double lag=DroneAudio.travelTime(path,32,Vec3.ZERO);
             assert Math.abs(lag-5000/(343./20+speed))<.00001;
         }
+        var offset=new Vec3(3,1,5);
+        assert DroneAudio.playerSpace(offset,new Vec3(0,0,1),new Vec3(0,1,0)).equals(new Vec3(-3,1,-5));
+        assert DroneAudio.playerSpace(offset,new Vec3(-1,0,0),new Vec3(0,1,0)).equals(new Vec3(-5,1,3));
         var falling=new FlightMix();
         falling.descend(0,2.5f);
+        falling.descend(.15,2.5f);
         assert falling.dive==0;
         for (int i=0;i<30;i++) falling.descend(2,2.5f);
         assert falling.dive>.99f;

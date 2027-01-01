@@ -1,6 +1,7 @@
 """Build mono Geran motor sounds from the takes in SOUND_CREDITS.md.
 
 python scripts/geran_audio.py <directory with ID.source files> [ffmpeg]
+python scripts/geran_audio.py --starter <starter.mp4> [ffmpeg]
 python scripts/geran_audio.py --prop-videos <directory with five videos> [ffmpeg]
 python scripts/geran_audio.py --jet-videos <directory with four videos> [ffmpeg]
 python scripts/geran_audio.py --jet <supplied flyover.mp4> [ffmpeg]
@@ -123,6 +124,35 @@ def level_bed(x):
     return x / np.maximum(.15, gain)**.84
 
 
+def tone(x, points):
+    hz = np.fft.rfftfreq(len(x), 1/RATE)
+    gain = 10**(np.interp(hz, *zip(*points))/20)
+    return unit(np.fft.irfft(np.fft.rfft(x)*gain, len(x)))
+
+
+def open_air(x, bass):
+    # Ease the phone-mic resonance, restore low-end weight from the
+    # same take an octave down. Keep whole periods for seamless looping.
+    wide = tone(x, [(0,-24), (58,-1), (120,0), (210,-7), (420,-8),
+                    (650,-4), (930,1), (1640,3), (4400,2), (8300,-6)])
+    low = band(x, 125, 245)
+    half = np.interp(np.arange(len(x))*.5, np.arange(len(x)), low)
+    half = repeat_to_fit(loop(half, 1, .37), len(x))
+    return unit(wide + bass*band(half, 49, 128))
+
+
+def starter(path):
+    # Preserve the ignition transient and mix the air and body of the same recording.
+    x = take(path, 11.597, 2.17)
+    core = ramp(band(x, 60, 12000), 2.42, .95, .83)
+    rumble = ramp(band(x, 91, 360), 2.42, .57, .46)
+    full = tone(core, [(0,-20), (82,4), (146,2), (330,-5), (650,-2),
+                       (1200,0), (3500,4), (8800,0)]) + .71*rumble
+    shape = [(0,0),(.006,1),(.25,.98),(.67,.78),(.91,.37),(1,0)]
+    output("geran_booster", full, .187, shape)
+    output("geran_booster_far", band(full, 58, 1720), .105, shape)
+
+
 def prop_videos(directory):
     files = ["7613865381895228680", "7564121377893043476", "7639748981895384341",
              "7678831863980461332", "7652777154819689749"]
@@ -139,14 +169,15 @@ def prop_videos(directory):
         y = np.interp(np.arange(1, pos[-1]), pos, x)
         return loop(level_bed(y), 1, overlap)
 
-    far = sustain(clip(1, 41.32, 51.74, 117, 1040), [181, 180, 178, 175, 175, 173], .74)
-    middle = sustain(clip(3, .11, 6.92, 116, 2590), [264, 259, 253, 248, 242, 237], .62)
+    far = sustain(clip(1, 41.32, 51.74, 93, 1700), [181, 180, 178, 175, 175, 173], .74)
+    middle = sustain(clip(3, .11, 6.92, 95, 3900), [264, 259, 253, 248, 242, 237], .62)
     near = sustain(clip(4, .36, 5.60, 125, 5200), [232, 232, 230, 228, 226, 218], .58)
     air = sustain(clip(0, 1.61, 4.12, 1620, 7900), [250, 245, 232, 221, 200], .26)
     # The client checks six to twelve seconds per loop. Stagger the
     # second take to vary the air texture without changing blade pitch.
     near = np.tile(near, 2) + .12*repeat_to_fit(air, 2*len(near))
     air = np.tile(air, 3) + .28*repeat_to_fit(band(near, 2350, 6600), 3*len(air))
+    near, middle, far = (open_air(x, .61) for x in (near, middle, far))
     for name, source, level in [("fly", near, .111), ("frame", middle, .093),
                                 ("fly_far", far, .075), ("air", air, .053)]:
         output("geran_2_"+name, source, level)
@@ -159,9 +190,10 @@ def prop_videos(directory):
     # A held descending note, with no recorded pass or repeated attacks.
     edge = sustain(clip(4, 2.68, 5.41, 855, 5950), [230, 228, 227, 221], .32)
     dive = np.tile(edge, 3)
-    dive += .47*repeat_to_fit(air, len(dive))
-    output("geran_2_dive", dive, .092)
-    output("geran_2_flyby", clip(0, 3.72, 6.95, 670, 7500), .074,
+    dive = tone(dive, [(0,-24), (1100,-9), (1500,1), (1670,9), (1800,2),
+                       (2250,-2), (2530,5), (3300,0)]) + .36*repeat_to_fit(air, len(dive))
+    output("geran_2_dive", dive, .100)
+    output("geran_2_flyby", clip(0, 3.72, 6.95, 98, 890), .062,
            [(0,0),(.08,.85),(.17,1),(.43,.64),(.71,.29),(1,0)])
 
 
@@ -196,13 +228,24 @@ def jet_videos(directory):
         base = np.tile(a, repeats)
         return base + amount*repeat_to_fit(b, len(base))
 
-    far = pair(bed(1, .14, 3.22, 180, 810), bed(2, .83, 2.36, 185, 690), .57, 3)
-    middle = pair(bed(1, 3.28, 7.93, 200, 1820), bed(2, .83, 2.36, 204, 1080), .43, 2)
+    far = pair(bed(1, .14, 3.22, 142, 1450), bed(2, .83, 2.36, 185, 690), .57, 3)
+    middle = pair(bed(1, 3.28, 7.93, 165, 3100), bed(2, .83, 2.36, 204, 1080), .43, 2)
     close = pair(bed(3, 4.53, 8.39, 295, 5300), bed(1, 1.32, 4.36, 215, 1160), .62, 2)
     # Use only the upper air noise of the first recording.
     wind = pair(bed(1, 5.09, 9.59, 1550, 7200), bed(0, 5.28, 7.76, 2600, 7500), .23, 2)
-    # Keep the bright flyover hiss audible as the jet crosses the middle band.
-    wind = .48*wind + repeat_to_fit(bed(3, 1.09, 2.34, 1280, 7800), len(wind))
+    # Remove the descending whistle from level flight. Extract its moving
+    # spectral ridge from the overhead pass, not a fixed generated sine.
+    close = tone(close, [(0,0), (2470,0), (2720,-24), (3040,-24), (3270,0)])
+    close, middle, far = (open_air(x, .81) for x in (close, middle, far))
+    rush = clip(3, 1.09, 2.34, 980, 8200)
+    trail = take(directory / "Download (5).mp4", 4.78, 3.54)
+    hz = np.interp(np.linspace(0,1,len(trail)), [0,.22,.6,1], [2980,2920,2830,2755])
+    pos = np.cumsum(hz/2770)
+    stable = np.interp(np.arange(1,pos[-1]), pos, trail)
+    ridge = tone(stable, [(0,-65), (2690,-34), (2750,1), (2770,9), (2790,1), (2850,-32), (8000,-43)])
+    note = unit(np.tile(loop(level_bed(ridge), 1.09, .33), 3))
+    rush = repeat_to_fit(loop(rush, 1, .29), len(note))
+    output("geran_4_dive", .87*note + .65*rush + .43*repeat_to_fit(wind, len(note)), .081)
     for name, source, level in [("fly", close, .111), ("frame", middle, .096),
                                 ("fly_far", far, .082), ("air", wind, .071)]:
         output("geran_4_"+name, source, level)
@@ -211,13 +254,14 @@ def jet_videos(directory):
                [(0,0),(.13,.3),(.45,1),(.7,.56),(1,0)])
         output("geran_4_stop"+suffix, ramp(source, 1.42, 1, .71), .044,
                [(0,0),(.08,.9),(.3,.8),(.74,.22),(1,0)])
-    whistle = clip(3, 1.09, 2.34, 1200, 8800)
-    tail = clip(1, 6.49, 8.61, 1420, 6650)
-    tail[:len(whistle)] += 1.6*whistle*np.linspace(1, 0, len(whistle))**.6
-    output("geran_4_flyby", tail, .080, [(0,0),(.1,1),(.28,.93),(.58,.54),(1,0)])
+    output("geran_4_flyby", clip(1, 6.49, 8.61, 155, 1540), .084,
+           [(0,0),(.09,1),(.28,.92),(.54,.45),(1,0)])
 
 
-if __name__ == "__main__" and sys.argv[1] == "--prop-videos":
+if __name__ == "__main__" and sys.argv[1] == "--starter":
+    FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
+    starter(Path(sys.argv[2]))
+elif __name__ == "__main__" and sys.argv[1] == "--prop-videos":
     FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
     prop_videos(Path(sys.argv[2]))
 elif __name__ == "__main__" and sys.argv[1] == "--jet-videos":

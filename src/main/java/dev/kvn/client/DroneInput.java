@@ -465,7 +465,10 @@ public final class DroneInput {
                 tuning.ratePitch, tuning.rateYaw, tuning.rateRoll);
         if (pilot && drone != null) drone.predict(sample);
         sample.send();
-        if (wing != null) wing.tick();
+        if (wing != null) {
+            wing.tick();
+            if (pilot && wing.geran) wing.syncOptics(mc.getConnection(), droneId);
+        }
         drop = false;
         look[PITCH] = look[ROLL] = 0;
     }

@@ -35,6 +35,17 @@ public final class FlightControl {
                     && craft.getId() == id) craft.ignite(player);
         }
     }
+    public record LensPose(int id, int angles) implements CustomPacketPayload {
+        public static final Type<LensPose> TYPE = payload("lens_pose");
+        @Override public Type<LensPose> type() { return TYPE; }
+
+        void handle(ServerPlayer player) {
+            if (!player.isAlive() || player.isSpectator()) return;
+            var laptop = VideoDevice.controls(player);
+            if (laptop.is(KvnMod.LAPTOP.get()) && find(player.serverLevel(), laptop) instanceof Hornet craft
+                    && craft.getId() == id) craft.setOptics(player, angles);
+        }
+    }
     private static final Type<Crew> CREW = payload("crew");
     private static final Type<Window> WINDOW = payload("window");
     public record DistantView(boolean enabled) implements CustomPacketPayload {
@@ -417,6 +428,9 @@ public final class FlightControl {
         var registrar = event.registrar("32");
         registrar.playToServer(START_WING, StreamCodec.of((buf, message) -> buf.writeVarInt(message.id()),
                 buf -> new StartWing(buf.readVarInt())), (message, ctx) -> message.handle((ServerPlayer)ctx.player()));
+        registrar.optional().playToServer(LensPose.TYPE, StreamCodec.of(
+                (buf, msg) -> { buf.writeVarInt(msg.id()); buf.writeInt(msg.angles()); },
+                buf -> new LensPose(buf.readVarInt(), buf.readInt())), (message, ctx) -> message.handle((ServerPlayer)ctx.player()));
         registrar.optional().playToClient(TerrainUpdate.TYPE,StreamCodec.ofMember(TerrainUpdate::write,TerrainUpdate::read),
                 (section,ctx)->dev.kvn.client.VoxyTerrain.receive(section));
         registrar.optional().playToClient(IGLA_FLASH,StreamCodec.of(

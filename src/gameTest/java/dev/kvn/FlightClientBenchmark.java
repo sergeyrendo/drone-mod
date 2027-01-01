@@ -643,7 +643,11 @@ public final class FlightClientBenchmark {
             if (BOOST && age==50) wingInput=308;
             if (BOOST && age==52) wingInput=309;
             if (BOOST && age==54) wingInput=301;
-            if (BOOST && age==60) wingInput=317;
+            if (BOOST && age==60) {
+                if (!(fpv instanceof Hornet h) || h.optics(1).angle() < .005f)
+                    throw new AssertionError("Missing replicated camera pose "+variant);
+                wingInput=317;
+            }
             if (BOOST && age==101 && fpv instanceof Hornet plane) {
                 var pose=plane.modelPose(1);
                 var at=plane.position().add(0,variant.pivot(),0).add(pose.offset());

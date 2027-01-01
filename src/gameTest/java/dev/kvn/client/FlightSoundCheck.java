@@ -60,6 +60,8 @@ public final class FlightSoundCheck {
             throw new AssertionError("Wrong mixer category for "+key);
         // A real player may also fly a KVN in this test world. Only measure the
         // scripted sources, plus the one sound scheduled via playDelayed.
+        if (GERAN && key.getPath().startsWith("flight_geran_") && !event.getSound().isRelative())
+            throw new AssertionError("World camera anchor on "+key);
         if (GERAN || SHOCK || DEPARTURE || driving || key.getPath().equals("igla_search") || key.getPath().equals("igla_locked")
                 || ((key.getPath().equals("flight_kvn_blast_far") || key.getPath().equals("flight_blast_echo"))
                     && clock>=581 && clock<=590)
@@ -148,15 +150,16 @@ public final class FlightSoundCheck {
             decode(mc);
             fleet=new Drone[]{WingVariant.GERAN_2_WHITE.aircraftType().create(mc.level),
                     WingVariant.GERAN_2_BLACK.aircraftType().create(mc.level),
-                    WingVariant.GERAN_4.aircraftType().create(mc.level)};
+                    WingVariant.GERAN_4.aircraftType().create(mc.level), WingVariant.GERAN_4.aircraftType().create(mc.level)};
         }
         int index=clock/300, t=clock++%300-30;
         if (index>=fleet.length) return;
-        String prefix=index==2 ? "flight_geran_4_" : "flight_geran_2_";
+        boolean jet=index>=2, diving=index==1 || index==3;
+        String prefix=jet ? "flight_geran_4_" : "flight_geran_2_";
         var drone=fleet[index];
         if (t<0) {
             if (t==-30) starts.clear();
-            int range=index==2 ? 4000 : 5000;
+            int range=jet ? 4000 : 5000;
             if (t%FlightNoise.INTERVAL==0)
                 DroneAudio.receive(new FlightNoise.Engine(drone.getId(),FlightNoise.Source.of(drone),
                         mc.player.getEyePosition().add(0,0,range),7800));
@@ -169,12 +172,12 @@ public final class FlightSoundCheck {
             return;
         }
         if (t==0) starts.clear();
-        double speed=index==2 ? 6 : 4.5;
-        double altitude=8+(index==1 ? Math.max(0,125-t)*2.3 : 0);
+        double speed=jet ? 6 : 4.5;
+        double altitude=8+(diving ? Math.max(0,125-t)*speed*.61 : 0);
         update(drone,mc.player.getEyePosition().add((t-130)*speed,altitude,0),speed,7800);
         if (t!=269) return;
         remove(drone);
-        if (starts.getOrDefault("flight_geran_2_dive",0)!=(index==1 ? 1 : 0))
+        if (starts.getOrDefault(prefix+"dive",0)!=(diving ? 1 : 0))
             throw new AssertionError("Dive layer "+index+" "+starts);
         for (var part:new String[]{"fly_far","frame","fly","air","flyby"}) {
             int count=starts.getOrDefault(prefix+part,0);

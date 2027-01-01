@@ -103,7 +103,7 @@
 | [2 radio control planes taking off — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176969/) | CC0 | 8,15–12,2 с, винтовой мотор geran_2 |
 | [rc plane fly-by — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176972/) | CC0 | 13–20 с, обдув geran_2 |
 
-Таблица выше относится к прежней версии. Предыдущий звук «Герани-4» из `7705851188989660448@uasaverbot.mp4` также заменён. В текущих комплектах используются только фрагменты видео, предоставленных автором мода. Права на распространение записей не проверены. У «Герани-2» десять дорожек, включая пикирование. У «Герани-4» девять дорожек. Формат Ogg Vorbis, моно, 48 кГц.
+Таблица выше относится к прежней версии. Предыдущий звук «Герани-4» из `7705851188989660448@uasaverbot.mp4` также заменён. В текущих комплектах используются только фрагменты видео, предоставленных автором мода. Права на распространение записей не проверены. У каждой модели по десять дорожек, включая раздельные записи пикирования. Формат Ogg Vorbis, моно, 48 кГц.
 
 ### «Герань-2», белая и чёрная
 
@@ -122,8 +122,8 @@
 - `7663539461355048213@uasaverbot.mp4` — 5,28–7,76 с, только верхние частоты обдува.
 - `7624083909206084884@uasaverbot.mp4` — 0,14–9,59 с, гул на разных дистанциях и затухание свиста.
 - `7674589902012517648@uasaverbot.mp4` — 0,83–2,36 с, гул на среднем и дальнем плане.
-- `Download (5).mp4` — 1,09–2,34 и 4,53–8,39 с, свист и ближний пролёт.
+- `Download (5).mp4` — 1,09–2,34 и 4,53–8,39 с, ближний пролёт и гул. Из отрезка 4,78–8,32 с выделен свист для отдельного слоя пикирования.
 
 ### Geran launch booster
 
-The close and distant variants of `geran_booster` use the launch sound from the user-provided `Download (4).mp4` at 11.597–13.767 s. The clip was retimed and filtered separately from the motor loops. Redistribution rights for the recording have not been verified.
+The close and distant variants of `geran_booster` use the launch sound from the user-provided `Download (4).mp4` at 11.597–13.767 s. The clip was retimed and filtered separately from the motor loops. The close version has a stronger initial burst and about 8 dB more RMS level than the previous mix. Redistribution rights for the recording have not been verified.

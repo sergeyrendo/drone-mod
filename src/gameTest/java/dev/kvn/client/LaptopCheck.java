@@ -50,11 +50,18 @@ public final class LaptopCheck {
             var hinge = variant.aileron();
             if (hinge == null) continue;
             var model = mc.getModelManager().getModel(HornetModels.model(variant, "airframe"));
-            var p = HornetSkin.splitPanels(model, HornetSkin.original(model), hinge);
+            var p = HornetSkin.splitPanels(model, HornetSkin.original(model), variant);
             var original=HornetSkin.original(model);
             if (original.stream().anyMatch(f -> Math.abs(f.normal().lengthSqr()-1)>.00001))
                 throw new AssertionError("Degenerate surface normal "+variant);
             if (variant.geran()) {
+                for (String state : java.util.List.of("airframe", "mounted")) {
+                    var baked=mc.getModelManager().getModel(HornetModels.model(variant, state));
+                    var parts=state.equals("airframe") ? p : HornetSkin.splitPanels(baked,HornetSkin.original(baked),variant);
+                    long n=parts.optics().stream().flatMap(f->f.points().stream()).map(v->v.pos()).distinct().count();
+                    if (n!=300) throw new AssertionError("Camera sphere and glass "+variant+" "+state+" "+n);
+                    System.out.println("GERAN_OPTICS_OK "+variant+" "+state+" "+n);
+                }
                 var hit=new Vec3(1.12,.08,-.94);
                 var hole=HornetSkin.aperture(original,hit,.10,934);
                 var cut=HornetSkin.cut(original,hit,.10,934,new HornetSection(model.getParticleIcon()));
@@ -119,6 +126,9 @@ public final class LaptopCheck {
             if (!input.freeLook() || DroneInput.cursorX()!=0 || DroneInput.cursorY()!=0
                     || input.elevator()!=0 || input.bank()!=0 || angle<1 || angle>12)
                 throw new AssertionError("Geran free look "+wing.variant()+" "+angle);
+            var axis=wing.modelPose(1).rotation().mul(WingControls.lensPose(wing,1));
+            if (new Vec3(axis.transformPositiveZ(new org.joml.Vector3f())).distanceTo(HornetHud.cursorRay())>.001)
+                throw new AssertionError("Camera mesh does not follow pan "+wing.variant());
             System.out.println("GERAN_PAN_OK "+wing.variant()+" "+angle);
         }
     }

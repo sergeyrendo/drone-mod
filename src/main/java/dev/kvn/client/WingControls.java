@@ -1,6 +1,10 @@
 package dev.kvn.client;
 
 import dev.kvn.Hornet;
+import dev.kvn.FlightControl.LensPose;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
@@ -10,6 +14,7 @@ final class WingControls {
     private Mode mode = Mode.SEARCH;
     private HornetHud.Aim mark;
     private int pending, lostTicks;
+    private int optics, sentOptics;
     private boolean cancel, bodyView;
     private float elevator, bank;
     private final WingCamera camera = new WingCamera();
@@ -203,6 +208,20 @@ final class WingControls {
     float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
         Vec3 point = mark == null ? null : mark.focus(craft, partial);
         double now = (craft.tickCount + (double)partial) / 20.;
-        return camera.mount(attitude, eye, point, mode, bodyView, zoom, now);
+        float result = camera.mount(attitude, eye, point, mode, bodyView, zoom, now);
+        // Use the filtered view (including tracking) and undo the bank of the rendered body.
+        if (geran) optics = Hornet.packOptics(craft.modelPose(partial).rotation().conjugate().mul(attitude));
+        return result;
+    }
+
+    void syncOptics(ClientPacketListener connection, int id) {
+        if (optics == sentOptics || connection == null || !NetworkRegistry.hasChannel(connection, LensPose.TYPE.id())) return;
+        PacketDistributor.sendToServer(new LensPose(id, optics));
+        sentOptics = optics;
+    }
+
+    static Quaternionf lensPose(Hornet craft, float partial) {
+        var controls = DroneInput.wingControls(craft);
+        return controls == null ? craft.optics(partial) : Hornet.unpackOptics(controls.optics);
     }
 }

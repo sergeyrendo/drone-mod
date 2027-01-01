@@ -18,6 +18,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.IdentityHashMap;
@@ -36,11 +37,11 @@ final class HornetSkin {
     static void clear() { cache.clear(); originals.clear(); panels.clear(); }
 
     static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers,
-                       int light, boolean damaged, float angle, float pitch) {
+                       int light, boolean damaged, float angle, float pitch, float partial) {
         var model = Minecraft.getInstance().getModelManager().getModel(body);
         var output = buffers.getBuffer(TYPE);
         var hinge = plane.variant().aileron();
-        if (hinge == null || angle == 0 && pitch == 0) {
+        if (hinge == null || !plane.variant().geran() && angle == 0 && pitch == 0) {
             draw(damaged ? surface(model, plane, plane.holes()) : original(model), pose, output, light);
             return;
         }
@@ -49,9 +50,18 @@ final class HornetSkin {
             surface(model, plane, plane.holes());
             parts = cache.get(plane).damagedPanels;
         } else {
-            parts = panels.computeIfAbsent(model, m -> splitPanels(m, original(m), hinge));
+            parts = panels.computeIfAbsent(model, m -> splitPanels(m, original(m), plane.variant()));
         }
         draw(parts.fixed, pose, output, light);
+        if (!parts.optics.isEmpty()) {
+            var center = lensCenter(plane.variant());
+            pose.pushPose();
+            pose.translate(center.x, center.y, center.z);
+            pose.mulPose(WingControls.lensPose(plane, partial));
+            pose.translate(-center.x, -center.y, -center.z);
+            draw(parts.optics, pose, output, light);
+            pose.popPose();
+        }
         for (int sign = -1; sign <= 1; sign += 2) {
             pose.pushPose();
             pose.translate(0, hinge.y(), hinge.z());
@@ -62,10 +72,45 @@ final class HornetSkin {
         }
     }
 
-    record Panels(List<Face> fixed, List<Face> negative, List<Face> positive) {}
+    record Panels(List<Face> fixed, List<Face> negative, List<Face> positive, List<Face> optics) {}
 
-    static Panels splitPanels(BakedModel model, List<Face> faces, WingVariant.Aileron hinge) {
-        var parts = new Panels(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    private static final Vec3 PISTON_LENS = new Vec3(0, -.101, 2.316);
+    private static final Vec3 JET_LENS = new Vec3(0, -.1175, 2.383);
+
+    static Vec3 lensCenter(WingVariant variant) {
+        return variant == WingVariant.GERAN_4 ? JET_LENS : PISTON_LENS;
+    }
+
+    // The sphere and the separate glass inserts extend below the mounting ring.
+    // Flood only those connected components once, before damage creates new seams.
+    private static void splitOptics(Panels parts, WingVariant variant) {
+        var center = lensCenter(variant);
+        double radius = variant == WingVariant.GERAN_4 ? .122 : .14;
+        var candidates = new ArrayList<Face>();
+        var moving = new HashSet<Vec3>();
+        for (var face : parts.fixed) {
+            if (face.points.getFirst().pos.distanceToSqr(center) > radius * radius) continue;
+            candidates.add(face);
+            for (var v : face.points) if (v.pos.y < center.y + .02) moving.add(v.pos);
+        }
+        int count;
+        do {
+            count = moving.size();
+            for (var face : candidates) {
+                if (face.points.stream().anyMatch(v -> moving.contains(v.pos)))
+                    for (var v : face.points) moving.add(v.pos);
+            }
+        } while (moving.size() != count);
+        parts.fixed.removeIf(face -> {
+            if (!moving.contains(face.points.getFirst().pos)) return false;
+            parts.optics.add(face);
+            return true;
+        });
+    }
+
+    static Panels splitPanels(BakedModel model, List<Face> faces, WingVariant variant) {
+        var hinge = variant.aileron();
+        var parts = new Panels(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         var aft = new Vec3(0, 0, 1);
         // Imported OBJ vertices have seven decimal digits. The span limits coincide
         // with existing mesh seams. Split only the continuous lower skin at the hinge.
@@ -107,6 +152,7 @@ final class HornetSkin {
                 section.seal(panel, span, hinge.tip(), up, panel, parts.fixed, 180);
             }
         }
+        if (variant.geran()) splitOptics(parts, variant);
         return parts;
     }
 
@@ -120,7 +166,7 @@ final class HornetSkin {
         } else {
             old = null;
         }
-        var skin = new HornetSkin(model, holes, old, plane == null ? null : plane.variant().aileron());
+        var skin = new HornetSkin(model, holes, old, plane == null ? null : plane.variant());
         if (plane != null) cache.put(plane, skin);
         return skin.faces;
     }
@@ -169,27 +215,28 @@ final class HornetSkin {
         return originals.computeIfAbsent(model,HornetSkin::decode);
     }
 
-    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old, WingVariant.Aileron hinge) {
+    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old, WingVariant variant) {
         this.model=model;
         this.cuts=cuts;
         var surface=old == null ? original(model) : old.faces;
         var section=new HornetSection(model.getParticleIcon());
         // Resolve the seam before clipping. A new hole introduces vertices inside
         // the panel that cannot be classified from the two original edge rows.
-        Panels moving = hinge == null ? null : old != null ? old.damagedPanels :
-                panels.computeIfAbsent(model, m -> splitPanels(m,original(m),hinge));
+        Panels moving = variant == null || variant.aileron() == null ? null : old != null ? old.damagedPanels :
+                panels.computeIfAbsent(model, m -> splitPanels(m,original(m),variant));
         for (int i=old == null ? 0 : old.cuts.length;i+3<cuts.length;i+=4) {
             var p=new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
             var aperture=aperture(original(model),p,.049+.028*cuts[i+3],i+cuts[i]*31L+cuts[i+2]);
             if (moving == null) surface=cut(surface,aperture,section);
             else moving=new Panels(cut(moving.fixed,aperture,section),cut(moving.negative,aperture,section),
-                    cut(moving.positive,aperture,section));
+                    cut(moving.positive,aperture,section),cut(moving.optics,aperture,section));
         }
         damagedPanels=moving;
         if (moving!=null && cuts.length!=0) {
             surface=new ArrayList<>(moving.fixed);
             surface.addAll(moving.negative);
             surface.addAll(moving.positive);
+            surface.addAll(moving.optics);
         }
         faces=surface;
     }
@@ -260,6 +307,7 @@ final class HornetSkin {
     }
 
     private static List<Face> cut(List<Face> surface,Aperture hole,HornetSection section) {
+        if (surface.isEmpty()) return surface;
         Vec3 p=hole.center,y=hole.axis,x=hole.across,z=hole.up;
         double radius=hole.radius;
         var planes=hole.planes;

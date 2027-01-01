@@ -52,6 +52,10 @@ public final class Hornet extends Drone {
     private static final int FAILURE = 6;
     private static final EntityDataAccessor<Integer> TARGET =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.INT);
+    // Head azimuth and elevation in model space. Independent from the flight commands.
+    private static final EntityDataAccessor<Integer> OPTICS =
+            SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.INT);
+    private int previousOptics, currentOptics;
     private final WingVariant variant;
     private int settingInput;
     private float pitchInput, rollInput;
@@ -82,6 +86,7 @@ public final class Hornet extends Drone {
         builder.define(ELEVON, (byte)0);
         builder.define(DAMAGE, new CompoundTag());
         builder.define(TARGET, -1);
+        builder.define(OPTICS, 0);
     }
 
     // A short, immutable history of cuts in model space. Use one entity update
@@ -326,6 +331,7 @@ public final class Hornet extends Drone {
     }
 
     @Override protected void disconnect() {
+        entityData.set(OPTICS, 0);
         settingInput = 0;
         // Closing the laptop before release leaves the aircraft on its cradle.
         if (flightTicks() <= 0 && launcher != null && ((ServerLevel)level()).getEntity(launcher) instanceof Launcher frame
@@ -363,6 +369,28 @@ public final class Hornet extends Drone {
         rollInput = Mth.clamp(roll, -1, 1);
         if (hasObservationCamera() && hasCourse()
                 && (yawInput != 0 || Math.abs(pitchInput) > .05f || Math.abs(rollInput) > .05f)) clearCourse();
+    }
+
+    void setOptics(ServerPlayer player, int angles) {
+        if (variant.geran() && controlledBy(player) && available(player) && !downed())
+            entityData.set(OPTICS, angles);
+    }
+
+    public static int packOptics(Quaternionf local) {
+        var ray = local.transformPositiveZ(new Vector3f());
+        int yaw = (int)Math.round(Math.atan2(ray.x, ray.z) * 10000);
+        int pitch = (int)Math.round(-Math.atan2(ray.y, Math.hypot(ray.x, ray.z)) * 10000);
+        return (yaw << 16) | (pitch & 0xffff);
+    }
+
+    public static Quaternionf unpackOptics(int angles) {
+        return new Quaternionf().rotationY((short)(angles >>> 16) * .0001f)
+                .rotateX(Math.clamp((int)(short)angles, -15708, 15708) * .0001f);
+    }
+
+    public Quaternionf optics(float partial) {
+        if (!level().isClientSide) return unpackOptics(entityData.get(OPTICS));
+        return unpackOptics(previousOptics).slerp(unpackOptics(currentOptics), partial);
     }
 
     public Vec3 lens(float partial) {
@@ -473,6 +501,10 @@ public final class Hornet extends Drone {
 
     @Override public void tick() {
         if (level().isClientSide) {
+            if (variant.geran()) {
+                previousOptics = currentOptics;
+                currentOptics = entityData.get(OPTICS);
+            }
             lastAileron = aileron;
             aileron = entityData.get(AILERON);
             lastElevon = elevon;

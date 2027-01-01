@@ -111,8 +111,8 @@ public final class HornetModels {
             boolean damaged = entity.damagePoints() != 0;
             float angle = entity.aileronAngle(partial);
             float pitch = entity.elevonAngle(partial);
-            if (!damaged && angle == 0 && pitch == 0) part(plane, shell, pose, buffers, light);
-            else HornetSkin.render(entity, shell, pose, buffers, light, damaged, angle, pitch);
+            if (!damaged && angle == 0 && pitch == 0 && !entity.variant().geran()) part(plane, shell, pose, buffers, light);
+            else HornetSkin.render(entity, shell, pose, buffers, light, damaged, angle, pitch, partial);
             if (shadow!=null) shadow.model(pose,shell);
             if (booster != null && shell == body && entity.hasBooster()) {
                 part(plane, booster, pose, buffers, light);
@@ -206,8 +206,8 @@ public final class HornetModels {
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
                 var body = model(variant, variant.geran() ? "mounted" : "airframe");
                 if (shadow != null) shadow.model(pose, body);
-                if (waiting!=null && waiting.damagePoints()!=0)
-                    HornetSkin.render(waiting,body,pose,buffers,light,true,0,0);
+                if (waiting!=null && (variant.geran() || waiting.damagePoints()!=0))
+                    HornetSkin.render(waiting,body,pose,buffers,light,waiting.damagePoints()!=0,0,0,partial);
                 else part(plane, body, pose, buffers, light);
                 for (int i = 0; i < variant.propellers(); i++) {
                     var prop = model(variant, i == 0 ? "propeller" : "propeller2");
