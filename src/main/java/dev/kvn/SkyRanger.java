@@ -833,8 +833,8 @@ public class SkyRanger extends Entity {
     private void interpolate() {
         cabin.tick(entityData.get(DRIVER_INPUT),entityData.get(SEATS.get(0)),
                 entityData.get(SEATS.get(1)),entityData.get(SEATS.get(2)));
+        cabin.belts(entityData.get(BELTS));
         if (this instanceof Pantsir) {
-            cabin.belts(entityData.get(BELTS));
             for (int role=DRIVER;role<=COMMANDER;role++) {
                 if (cabin.belt(role,0)<0.76f && cabin.belt(role,1)>=0.76f) {
                     var seat=seatEye(role,1);

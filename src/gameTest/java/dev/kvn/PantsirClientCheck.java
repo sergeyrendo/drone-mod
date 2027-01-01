@@ -24,6 +24,7 @@ import java.util.HashSet;
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class PantsirClientCheck {
     private static final boolean ENABLED=Boolean.getBoolean("kvn.pantsir.benchmark");
+    private static final boolean CREW=Boolean.getBoolean("kvn.crew.check");
     private static final boolean VOXY=Boolean.getBoolean("kvn.voxy.benchmark");
     private static final boolean ROOF=Boolean.getBoolean("kvn.roof.check");
     private static Drone remoteDrone;
@@ -105,6 +106,10 @@ public final class PantsirClientCheck {
             checkFlight(mc,KvnMod.HORNET_PASS,"hornet_pass",1);
             checkFlight(mc,KvnMod.HORNET_PANEL,"hornet_panel",2);
             checkFlight(mc,KvnMod.HORNET_CHIP,"hornet_chip",3);
+            if (CREW) {
+                dev.kvn.client.CrewPoseCheck.limbs();
+                dev.kvn.client.CrewPoseCheck.belts();
+            }
             ready=true;
         }
         if (VOXY) {
@@ -192,6 +197,15 @@ public final class PantsirClientCheck {
                 mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             mc.player.setYRot(p.heading(1)+(tick==289 ? 0 : tick<342 ? 30 : 0));
             mc.player.setXRot(tick==289 ? 72 : tick<342 ? 41 : 34);
+            if (CREW) dev.kvn.client.CrewPoseCheck.levers(p);
+            if (CREW && tick<289) {
+                mc.player.setYRot(p.heading(1)+(tick<281 ? 0 : -29));
+                mc.player.setXRot(tick<281 ? 34 : 58);
+            }
+        }
+        if (CREW && tick>=375 && mc.player.getVehicle() instanceof SkyRanger sky) {
+            mc.player.setYRot(sky.heading(1));
+            mc.player.setXRot(tick<398 ? 36 : 68);
         }
         if (capture!=null) {
             if (ROOF && ("roof-145.png".equals(capture) || "roof-166.png".equals(capture)))
@@ -241,6 +255,11 @@ public final class PantsirClientCheck {
             truck=KvnMod.PANTSIR_ENTITY.get().create(level);
             truck.setPos(x+0.5,85,z+0.5);
             level.addFreshEntity(truck);
+            if (CREW) {
+                truck.toggleHatch(1);
+                tick=250;
+                plumeAge=405;
+            }
         }
         if (VOXY) {
             var p=truck.position();
@@ -620,16 +639,37 @@ public final class PantsirClientCheck {
                     throw new AssertionError("Cannot mount test driver's seat");
                 player.setNoGravity(false);
             }
+            case 279 -> { if (CREW) capture="driver.png"; }
             case 288 -> capture="cabin.png";
             case 295,311 -> truck.toggleParking(player);
             case 301 -> capture="parking.png";
+            case 309 -> { if (CREW) capture="parked.png"; }
             case 317 -> capture="release.png";
+            case 324 -> { if (CREW) capture="released.png"; }
             case 331 -> capture="shifting.png";
             case 334 -> capture="gear.png";
             case 352 -> capture="steering.png";
             case 365 -> {
                 player.stopRiding();
                 truck.discard();
+                if (!CREW) done=true;
+                else {
+                    remoteSky=KvnMod.SKYRANGER_ENTITY.get().create(level);
+                    remoteSky.setPos(truck.position());
+                    level.addFreshEntity(remoteSky);
+                }
+            }
+            case 371 -> {
+                if (!player.startRiding(remoteSky,true) || remoteSky.seat(player)!=SkyRanger.DRIVER)
+                    throw new AssertionError("Cannot mount Skyranger driver's seat");
+            }
+            case 395 -> capture="sky-driver.png";
+            case 405 -> capture="sky-pedals.png";
+            case 408 -> remoteSky.controls(player,new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,true));
+            case 441 -> capture="sky-belt.png";
+            case 447 -> {
+                player.stopRiding();
+                remoteSky.discard();
                 done=true;
             }
         }

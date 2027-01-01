@@ -54,6 +54,8 @@ public final class Pantsir extends SkyRanger {
     public int gear() { return (entityData.get(TRANSMISSION)&15)-1; }
     public boolean parkingBrake() { return (entityData.get(TRANSMISSION)&PARK)!=0; }
     public int previousGear() { return previousGear; }
+    public int selectorGear() { return lastGear; }
+    public boolean leverRaised() { return lastPark; }
     public float shiftProgress(float t) { return Mth.clamp((tickCount-shiftTick+t)/SHIFT_TICKS,0,1); }
     public float brakeProgress(float t) { return Mth.clamp((tickCount-brakeTick+t)/BRAKE_TICKS,0,1); }
 
@@ -276,16 +278,22 @@ public final class Pantsir extends SkyRanger {
             }
             return;
         }
-        if (tickCount>1 && lastGear!=gear()) {
-            previousGear=lastGear;
-            shiftTick=tickCount;
+        // Latch the displayed state and its animation clock on the same tick.
+        // A packet between frames must never show the end pose before the pull.
+        // Both levers use the same hand, so finish one motion before the next.
+        if (tickCount<=1) {
+            previousGear=lastGear=gear();
+            lastPark=parkingBrake();
+        } else if (tickCount-brakeTick>=BRAKE_TICKS && tickCount-shiftTick>=SHIFT_TICKS) {
+            if (lastPark!=parkingBrake()) {
+                lastPark=parkingBrake();
+                brakeTick=tickCount;
+            } else if (lastGear!=gear()) {
+                previousGear=lastGear;
+                lastGear=gear();
+                shiftTick=tickCount;
+            }
         }
-        if (tickCount>1 && lastPark!=parkingBrake()) {
-            brakeTick=tickCount;
-            shiftTick=-100;
-        }
-        lastGear=gear();
-        lastPark=parkingBrake();
         for (int i=0;i<8;i++) {
             oldSpin[i]=spin[i]%Mth.TWO_PI;
             spin[i]=oldSpin[i]+PantsirPhysics.spin(currentWheels(i/4),1+i%4)*Mth.DEG_TO_RAD;

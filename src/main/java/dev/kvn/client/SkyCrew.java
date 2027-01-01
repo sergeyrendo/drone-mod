@@ -100,12 +100,27 @@ final class SkyCrew {
         double draw=ramp(phase,0.27,0.76);
         double reach=driver && controls!=null ? controls.reach()*t*(1-grip) : 0;
         double pull=driver && controls!=null ? controls.pulling()*t*(1-grip) : 0;
-        double forward=0.42*reach+1.08*pull;
-        double drop=0.19*reach+0.96*pull;
-        double shoulder=hip+(inside ? 6.41 : 6.95)-drop;
-        double lean=(driver ? cabin.yoke(partial)*0.014 : 0)+0.76*reach+2.94*pull;
-        var neck=new Vec3(x+lean,hip+(inside ? 7.1 : 8.24)-drop,z+(inside ? 0.8 : -0.28)-forward);
-        segment(BODY,neck,new Vec3(x,hip,z),0.67f,12);
+        // Sit on the front half of the cushion. The seat and the camera stay
+        // fixed while the torso leans to operate the controls.
+        boolean truckDriver=driver && sky instanceof Pantsir;
+        double pelvis=driver ? (truckDriver ? 1.5 : 1.12)*t : 0;
+        double forward=0.36*reach+0.58*pull;
+        double drop=0.23*reach+1.52*pull;
+        double shoulder=hip+(inside ? 6.46 : 6.77)-drop;
+        double lean=(driver ? cabin.yoke(partial)*0.014 : 0)+0.86*reach+3.04*pull;
+        double chest=truckDriver ? 1.43*t : driver ? 0.46*t : 0;
+        // The in-cab eye is fixed above the seat. Keep the collar behind
+        // the eye so it does not cover the lap when looking at the pedals.
+        var neck=new Vec3(x+lean,hip+(inside ? 7.1 : 8.06)-drop,z+(inside ? .96 : -chest)-forward);
+        var waist=new Vec3(x,hip,z-pelvis);
+        var torso=new Quaternionf().rotationTo(0,-1,0,(float)(waist.x-neck.x),
+                (float)(waist.y-neck.y),(float)(waist.z-neck.z));
+        pose.pushPose();
+        pose.translate(neck.x,neck.y,neck.z);
+        pose.mulPose(torso);
+        pose.scale(-11.04f,-16*(float)(neck.distanceTo(waist)+.12)/12,11.04f);
+        draw(BODY);
+        pose.popPose();
         if (!inside) {
             float heading=sky.seatHeading(role,partial);
             float yaw=Mth.wrapDegrees(player.getViewYRot(partial)-heading);
@@ -118,41 +133,25 @@ final class SkyCrew {
             draw(HEAD);
             pose.popPose();
         }
-        if (!(sky instanceof Pantsir) && sky.belted(role)) {
-            pointAlong(neck.add(-2,-0.45,-1.55),new Vec3(x+2,hip+0.45,z-1.65),0.18f,12);
-            BODY.base.compile(pose.last(),out,light,OverlayTexture.NO_OVERLAY,0xff302f30);
-            pose.popPose();
-        }
-        Vec3 anchor=neck.add(-2.42,0.08,-1.62);
-        Vec3 lap=new Vec3(x-2.69,hip+1.86,z-1.48-1.1*draw);
-        Vec3 latch=new Vec3(x+2.35,hip+2.05,z-2.96);
-        double arc=Math.sin(draw*Math.PI);
-        Vec3 tongue=anchor.add(-0.2,-1.05,-0.18).lerp(latch,draw).add(0,arc*0.4,-arc*1.22);
+        // The receiver and both strap anchors belong to the seat. Only the
+        // shoulder section follows the torso when the driver reaches sideways.
+        var belt=belt(seat,neck,torso,truckDriver ? 2.78 : driver ? 2.35 : 2.12,draw);
         boolean slim=player.getSkin().model()==PlayerSkin.Model.SLIM;
         for (int i=0;i<2;i++) {
             int side=i==0 ? -1 : 1;
+            var start=new Vec3(x+side*(slim ? 3.66 : 3.93)+lean,shoulder,z-chest-(inside ? .08 : .49)-forward);
+            var leg=new Vec3(x+side*1.42,hip,z-pelvis);
             if (sky instanceof Pantsir truck) {
                 var target=driver ? PantsirModel.hand(truck,side,partial,controls)
                         : new Vec3(x+side*2.7,35.55,z-8.35);
                 var hand=new Vec3(x+side*3,hip+3,z-2).lerp(target,t);
                 double turn=i==1 ? reach : 0;
                 var wrist=hand.add(-0.8*turn,0.3+0.22*turn,1.12-0.62*turn);
-                var start=new Vec3(x+side*3.56+lean,shoulder,z-0.4-forward);
-                double hold=i==1 ? grip : 0;
-                if (hold>0) {
-                    // Reach for the tongue, keep the palm on it until it seats,
-                    // then clear the lap strap on the way back to the wheel.
-                    var palm=tongue.add(0.08,0.15,-0.43-0.9*(1-hold));
-                    hand=hand.lerp(palm,hold);
-                    wrist=wrist.lerp(palm.add(0.88,0.11+0.37*draw,-0.67),hold);
-                }
-                var elbow=joint(start,wrist,new Vec3(side*0.35+hold*0.7,-1,0.4-1.3*hold),4.75);
-                limb(ARMS[i],slim ? 3 : 4,start,elbow,wrist,hand,hold);
+                arm(i,slim,start,wrist,hand,belt.tongue,i==1 ? grip : 0,draw);
                 var foot=driver ? PantsirModel.foot(truck,i==1,partial)
                         : new Vec3(x+side*1.98,28.4,z-7.2);
                 foot=foot.add(0,rise*0.86,(1-t)*2.1);
-                var leg=new Vec3(x+side*1.38,hip,z);
-                limb(LEGS[i],4,leg,joint(leg,foot,new Vec3(0,1,-0.75),5.5),null,foot);
+                leg(i,leg,foot);
                 continue;
             }
             // Keep the palm flat against the near face of each grip. The
@@ -170,9 +169,7 @@ final class SkyCrew {
                     driver ? 0.86f : 0.915f))));
             var hand=new Vec3(x+side*3,hip+3,z-2).lerp(handle,t);
             var wrist=hand.add(new Vec3(rotation.transform(new org.joml.Vector3f(0,0,1.04f))));
-            var start=new Vec3(x+side*3.56+lean,shoulder,z-0.2);
-            var elbow=start.lerp(wrist,0.56).add(side*0.34,-1.15,0.28);
-            limb(ARMS[i],slim ? 3 : 4,start,elbow,wrist,hand);
+            arm(i,slim,start,wrist,hand,belt.tongue,i==1 ? grip : 0,draw);
 
             // Right foot on the accelerator, left foot on the brake.
             double angle=Math.toRadians(cabin.pedal(i==1,partial));
@@ -181,11 +178,9 @@ final class SkyCrew {
                     -29.72+2.92*Math.sin(angle)-0.69*Math.cos(angle))
                     : new Vec3(x+side*1.98,24.52,13.8);
             foot=foot.add(0,rise*0.86,(1-t)*2.1);
-            var hipJoint=new Vec3(x+side*1.38,hip,z);
-            var knee=joint(hipJoint,foot,new Vec3(0,1,-0.75),4.79);
-            limb(LEGS[i],4,hipJoint,knee,null,foot);
+            leg(i,leg,foot);
         }
-        if (sky instanceof Pantsir) webbing(anchor,lap,tongue,latch);
+        webbing(belt,draw);
     }
 
     private static double ramp(double t,double start,double end) {
@@ -197,13 +192,85 @@ final class SkyCrew {
     private static final RenderType CLOTH=RenderType.entityCutoutNoCull(
             net.minecraft.resources.ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png"));
 
-    private void webbing(Vec3 anchor,Vec3 lap,Vec3 tongue,Vec3 latch) {
-        var strap=buffers.getBuffer(CLOTH);
-        band(strap,anchor,tongue,0.76f,0.18f,0xff343637);
-        band(strap,lap,tongue,0.64f,0.28f,0xff252628);
-        band(strap,latch.add(0,-1.28,0.2),latch,0.96f,0.74f,0xff202225);
-        band(strap,latch.add(0,-0.18,0.31),latch.add(0,0.09,0.31),0.64f,0.36f,0xffde3723);
-        band(strap,tongue.add(0,-0.04,0),tongue.add(0,0.34,0),0.82f,0.38f,0xffa3a5a0);
+    record Belt(Vec3 guide,Vec3 shoulder,Vec3 collar,Vec3 chest,Vec3 base,Vec3 lap,Vec3 tongue,Vec3 socket) {}
+
+    static Belt belt(Vec3 seat,Vec3 neck,Quaternionf torso,double front,double draw) {
+        Vec3 socket=seat.add(3.15,1.48,-front);
+        Vec3 guide=seat.add(-3.44,7.33,1.48);
+        Vec3 base=seat.add(-3.46,.12,1.04-front);
+        // Follow the jacket's top and front planes with the same rotation
+        // used to draw it, including the sideways lean towards the console.
+        Vec3 shoulder=guide.add(.12,-.27,-.72).lerp(neck.add(new Vec3(
+                torso.transform(new org.joml.Vector3f(-2.05f,.34f,.06f)))),draw);
+        Vec3 collar=guide.add(.16,-.45,-1.04).lerp(neck.add(new Vec3(
+                torso.transform(new org.joml.Vector3f(-1.82f,.34f,-1.66f)))),draw);
+        Vec3 chest=guide.add(.19,-.64,-1.26).lerp(neck.add(new Vec3(
+                torso.transform(new org.joml.Vector3f(-1.42f,-.41f,-1.79f)))),draw);
+        Vec3 lap=base.add(.09,.76,-.10).lerp(seat.add(-3.06,1.64,-front-.26),draw);
+        // Bring the tongue above the slot, then insert it vertically.
+        Vec3 stowed=seat.add(-3.17,5.68,-.48);
+        double travel=ramp(draw,0,.91);
+        Vec3 tongue=stowed.lerp(socket.add(-.23,.32,-.08),travel)
+                .add(0,.60*ramp(draw,.5,.89)*(1-ramp(draw,.91,1)),-1.78*Math.sin(travel*Math.PI));
+        return new Belt(guide,shoulder,collar,chest,base,lap,tongue,socket);
+    }
+
+    private void webbing(Belt b,double draw) {
+        var out=buffers.getBuffer(CLOTH);
+        Vec3 tongue=b.tongue;
+        Vec3 left=b.lap.lerp(tongue,.22).add(0,.16*draw,-.32*draw);
+        Vec3 waist=b.lap.lerp(tongue,.5).add(0,.19*draw,-.39*draw);
+        Vec3 right=b.lap.lerp(tongue,.78).add(0,.15*draw,-.32*draw);
+        Vec3 low=b.chest.lerp(tongue,.65).add(0,.12*draw,-.20*draw);
+        ribbon(out,.73,new Vec3(0,.35,-1),true,b.guide,b.shoulder,b.collar,b.chest,low,tongue);
+        ribbon(out,.68,new Vec3(0,draw,-1+draw),false,b.base,b.lap,left,waist,right,tongue);
+
+        // A short stalk, a recessed slot and the red release on its outboard side.
+        Vec3 p=b.socket;
+        band(out,p.add(.34,-2.02,.54),p.add(.05,-.62,.05),.47f,.42f,0xff222328);
+        band(out,p.add(.09,-.83,.08),p,.98f,.77f,0xff212329);
+        band(out,p.add(-.23,-.02,-.08),p.add(-.23,.04,-.08),.38f,.49f,0xff090b0d);
+        band(out,p.add(.18,0,0),p.add(.18,.13,0),.42f,.53f,0xffde3723);
+        band(out,tongue.add(0,-.45,0),tongue,.27f,.35f,0xffa3a5a0);
+        band(out,tongue.add(-.15,-.12,0),tongue.add(-.15,.12,0),.69f,.62f,0xff44474a);
+    }
+
+    // Reuse the same cross section on both sides of each bend. The lap
+    // webbing lies flat on the hips while the other strap wraps the shoulder.
+    private void ribbon(VertexConsumer out,double width,Vec3 face,boolean shoulder,Vec3... path) {
+        Vec3[] previous=null;
+        Vec3 side=null;
+        for (int i=0;i<path.length;i++) {
+            Vec3 p=path[i];
+            Vec3 tangent=path[Math.min(i+1,path.length-1)].subtract(path[Math.max(i-1,0)]).normalize();
+            Vec3 surface=shoulder && i<=2 ? new Vec3(0,1,0) : face;
+            Vec3 cross=tangent.cross(surface);
+            if (cross.lengthSqr()<1e-6) cross=side==null ? new Vec3(1,0,0) : side;
+            if (side!=null && cross.dot(side)<0) cross=cross.reverse();
+            side=cross.normalize();
+            Vec3 edge=side.scale(width*.5), pad=side.cross(tangent).scale(.06);
+            Vec3 left=p.subtract(edge), right=p.add(edge);
+            Vec3[] next={left.add(pad),right.add(pad),right.subtract(pad),left.subtract(pad)};
+            if (previous!=null) {
+                for (int j=0;j<4;j++) {
+                    int k=(j+1)&3;
+                    var normal=previous[k].subtract(previous[j]).cross(next[j].subtract(previous[j])).normalize();
+                    int color=(j&1)==0 ? 0xff303238 : 0xff1c1e22;
+                    clothVertex(out,previous[j],normal,color);
+                    clothVertex(out,previous[k],normal,color);
+                    clothVertex(out,next[k],normal,color);
+                    clothVertex(out,next[j],normal,color);
+                }
+            }
+            previous=next;
+        }
+    }
+
+    private void clothVertex(VertexConsumer out,Vec3 p,Vec3 n,int color) {
+        var matrix=pose.last();
+        out.addVertex(matrix,(float)p.x,(float)p.y,(float)p.z).setColor(color)
+                .setUv(.5f,.5f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
+                .setNormal(matrix,(float)n.x,(float)n.y,(float)n.z);
     }
 
     private void band(VertexConsumer buffer,Vec3 from,Vec3 to,float width,float depth,int color) {
@@ -217,25 +284,52 @@ final class SkyCrew {
         pose.popPose();
     }
 
-    // Two equal segments with a preferred bend plane. The endpoints stay on
-    // the handles and pedals through the entire turn and boarding motion.
-    private static Vec3 joint(Vec3 from,Vec3 to,Vec3 bend,double length) {
-        var axis=to.subtract(from).normalize();
-        var normal=bend.subtract(axis.scale(bend.dot(axis))).normalize();
-        double offset=Math.sqrt(Math.max(0,length*length-from.distanceToSqr(to)*0.25));
-        return from.lerp(to,0.5).add(normal.scale(offset));
+    record Chain(Vec3 start,Vec3 bend,Vec3 wrist,Vec3 end) {}
+
+    // Solve two rigid links and a separate fixed-length palm or boot. Limit
+    // the reach before solving so a distant pedal cannot elongate the shin.
+    static Chain solve(Vec3 start,Vec3 target,Vec3 tipDirection,Vec3 bend,double link,double tip,boolean arm) {
+        Vec3 extension=tipDirection.normalize().scale(tip);
+        Vec3 delta=target.subtract(extension).subtract(start);
+        double distance=delta.length();
+        Vec3 axis=distance<1e-6 ? new Vec3(0,0,-1) : delta.scale(1/distance);
+        double limit=2*link-0.09;
+        // A shoulder can roll forward a little when reaching for a lever.
+        if (arm && distance>limit) {
+            double shift=Math.min(0.58,distance-limit);
+            start=start.add(axis.scale(shift));
+            distance-=shift;
+        }
+        double reach=Math.clamp(distance,0.25,limit);
+        Vec3 normal=bend.subtract(axis.scale(bend.dot(axis)));
+        if (normal.lengthSqr()<1e-8) normal=axis.cross(Math.abs(axis.x)<.9 ? new Vec3(1,0,0) : new Vec3(0,1,0));
+        Vec3 wrist=start.add(axis.scale(reach));
+        Vec3 joint=start.lerp(wrist,.5).add(normal.normalize().scale(Math.sqrt(link*link-reach*reach*.25)));
+        return new Chain(start,joint,wrist,wrist.add(extension));
     }
 
-    /** Shared cross sections join the skin around the elbow, wrist and knee.
-     * Only the ends have caps, with the original 12-pixel limb UV strip intact. */
-    private void limb(Limb skin,int width,Vec3 start,Vec3 bend,Vec3 wrist,Vec3 end) {
-        limb(skin,width,start,bend,wrist,end,0);
+    private void arm(int i,boolean slim,Vec3 start,Vec3 wrist,Vec3 hand,Vec3 tongue,double hold,double draw) {
+        if (hold>0) {
+            Vec3 palm=tongue.add(.06,.21,-.28-.9*(1-hold));
+            hand=hand.lerp(palm,hold);
+            wrist=wrist.lerp(palm.add(.88,.16+.4*draw,-.67),hold);
+        }
+        var bend=new Vec3((i==0 ? -0.42 : 0.42)+hold*0.7,-1,0.4-1.3*hold);
+        var chain=solve(start,hand,hand.subtract(wrist),bend,3.55,1.32,true);
+        limb(ARMS[i],slim ? 3 : 4,chain,hold);
     }
 
-    private void limb(Limb skin,int width,Vec3 start,Vec3 bend,Vec3 wrist,Vec3 end,double hold) {
+    private void leg(int i,Vec3 hip,Vec3 pedal) {
+        var chain=solve(hip,pedal,new Vec3(0,-.24,-1),new Vec3(0,1,-.75),3.98,1.48,false);
+        limb(LEGS[i],4,chain,0);
+    }
+
+    /** Shared cross sections join the skin around each joint. */
+    private void limb(Limb skin,int width,Chain chain,double hold) {
+        Vec3 start=chain.start, bend=chain.bend, wrist=chain.wrist, end=chain.end;
         Vec3 upper=bend.subtract(start).normalize();
-        Vec3 lower=(wrist==null ? end : wrist).subtract(bend).normalize();
-        Vec3 palm=wrist==null ? lower : end.subtract(wrist).normalize();
+        Vec3 lower=wrist.subtract(bend).normalize();
+        Vec3 palm=end.subtract(wrist).normalize();
         // Looking down the forearm, the seat's lateral axis becomes singular
         // when reaching across the chest. Carry the elbow frame to the palm.
         Vec3 elbow=upper.add(lower).normalize(), cuff=lower.add(palm).normalize();
@@ -250,18 +344,15 @@ final class SkyCrew {
             int u=layer==0 ? skin.u : skin.outerU;
             int v=layer==0 ? skin.v : skin.outerV;
             double extra=layer*0.125;
-            double scale=wrist==null ? 0.30 : 0.265;
+            double scale=0.33; // Preserve the three-pixel width of slim sleeves.
             Vec3[] a=section(start.subtract(upper.scale(extra)),upper,width,scale,extra,side);
             Vec3[] b=section(bend,elbow,width,scale,extra,side);
             Vec3[] d=section(end.add(palm.scale(extra)),palm,width,scale,extra,roll);
             quad(a[0],a[1],a[2],a[3],u+4,v,u+4+width,v+4);
             strip(a,b,u,v+4,v+10,width);
-            if (wrist==null) strip(b,d,u,v+10,v+16,width);
-            else {
-                Vec3[] c=section(wrist,cuff,width,scale,extra,roll);
-                strip(b,c,u,v+10,v+14,width);
-                strip(c,d,u,v+14,v+16,width);
-            }
+            Vec3[] c=section(wrist,cuff,width,scale,extra,roll);
+            strip(b,c,u,v+10,v+14,width);
+            strip(c,d,u,v+14,v+16,width);
             quad(d[1],d[0],d[3],d[2],u+4+width,v+4,u+4+width*2,v);
         }
     }
@@ -297,20 +388,6 @@ final class SkyCrew {
         out.addVertex(transform,(float)p.x,(float)p.y,(float)p.z).setColor(-1)
                 .setUv(u/64f,v/64f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
                 .setNormal(transform,(float)n.x,(float)n.y,(float)n.z);
-    }
-
-    private void pointAlong(Vec3 from,Vec3 to,float width,int pixels) {
-        var direction=to.subtract(from);
-        pose.pushPose();
-        pose.translate(from.x,from.y,from.z);
-        pose.mulPose(new Quaternionf().rotationTo(0,-1,0,(float)direction.x,(float)direction.y,(float)direction.z));
-        pose.scale(-16*width,-16*(float)(direction.length()+0.12)/pixels,16*width);
-    }
-
-    private void segment(Skin skin,Vec3 from,Vec3 to,float width,int pixels) {
-        pointAlong(from,to,width,pixels);
-        draw(skin);
-        pose.popPose();
     }
 
     private void draw(Skin skin) {

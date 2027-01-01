@@ -101,7 +101,7 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
         pose.popPose();
     }
 
-    // The driver holds the two horizontal spokes on the tilted steering column.
+    // The rim rotates about the tilted steering column.
     private static Quaternionf steering(float angle) {
         return new Quaternionf().rotationAxis(-angle*Mth.DEG_TO_RAD,0,0.802f,0.597f);
     }
@@ -140,21 +140,26 @@ public final class PantsirModel extends EntityRenderer<Pantsir> {
         }
     }
 
-    private static Controls controls(Pantsir truck,float partial) {
-        int before=truck==null ? 0 : truck.previousGear(), after=truck==null ? 0 : truck.gear();
+    static Controls controls(Pantsir truck,float partial) {
+        int before=truck==null ? 0 : truck.previousGear(), after=truck==null ? 0 : truck.selectorGear();
         float shift=truck==null ? 1 : truck.shiftProgress(partial);
         float park=truck==null ? 1 : truck.brakeProgress(partial);
         float pitch=slot(before)*(1-smooth((shift-0.25f)*6))+slot(after)*smooth((shift-0.75f)*6+1);
         float roll=Mth.lerp(smooth((shift-0.5f)*6+0.5f),gate(before),gate(after));
         float pulled=smooth((park-0.25f)*2);
-        if (truck==null || !truck.parkingBrake()) pulled=1-pulled;
+        if (truck==null || !truck.leverRaised()) pulled=1-pulled;
         var selector=Axis.ZP.rotationDegrees(roll).rotateX(pitch*Mth.DEG_TO_RAD);
         return new Controls(selector,Axis.XP.rotationDegrees(34*pulled),reach(shift),reach(park));
     }
 
     static Vec3 hand(Pantsir truck,int side,float partial,Controls controls) {
         var radius=new Vector3f(side*3.74f,0.18f,0.14f);
-        var grip=new Vec3(steering(truck.steeringWheel(partial)).transform(radius).add(parts.get("wheel").pivot()));
+        // Slide the palms along the rim near full lock instead of pulling the
+        // far shoulder out of the seat. The wheel itself keeps its full travel.
+        float turn=truck.steeringWheel(partial);
+        float gripAngle=(float)(52*Math.tanh(turn/52.));
+        var grip=new Vec3(steering(gripAngle).transform(radius).add(parts.get("wheel").pivot()))
+                .add(0,.16,.48);
         return side>0 ? controls.hand(grip) : grip;
     }
 

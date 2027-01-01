@@ -68,6 +68,7 @@ neoForge {
                 gameDirectory = benchDir
                 systemProperty(soundBench ? 'kvn.sound.benchmark' :
                         pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
+                if (pantsirBench && project.hasProperty('crewCheck')) systemProperty 'kvn.crew.check', 'true'
                 if (voxyBench && pantsirBench) systemProperty 'kvn.voxy.benchmark', 'true'
                 if (voxyFpv) systemProperty 'kvn.flight.voxyFpv', 'true'
                 if (voxyBench && project.hasProperty('plumeFrames')) systemProperty 'kvn.plume.frames', 'true'
