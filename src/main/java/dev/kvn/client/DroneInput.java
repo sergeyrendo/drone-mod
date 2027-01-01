@@ -55,6 +55,7 @@ public final class DroneInput {
     private boolean debug, analog;
     private int mode;
     private boolean drop, attackHeld, startPressed, startHeld = true;
+    private int selectionButton = -1;
     private boolean thermal;
     private int perspective;
     private float zoom = 1;
@@ -170,6 +171,30 @@ public final class DroneInput {
         }
     }
 
+    // A release and the next press can both arrive before the next client tick.
+    // Keep the edges of each mouse gesture, including taps shorter than a frame.
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void selectionMouse(InputEvent.MouseButton.Pre event) {
+        var input = active;
+        if (input == null || input.wing == null || !input.wing.geran) return;
+        var mc = Minecraft.getInstance();
+        int button = event.getButton();
+        if (event.getAction() == GLFW.GLFW_RELEASE && input.selectionButton == button) {
+            input.selectionButton = -1;
+            if (input.drone instanceof Hornet craft && input.wing.dragging()) {
+                boolean valid = input.pilot && input.perspective == 0 && input.live(mc);
+                input.wing.releaseBox(craft, HornetHud.pointerX(), HornetHud.pointerY(), valid);
+                if (valid) event.setCanceled(true);
+            }
+            return;
+        }
+        if (event.getAction() != GLFW.GLFW_PRESS || !mc.options.keyAttack.matchesMouse(button)
+                || !wingPilot() || input.perspective != 0 || !input.wing.cursor()) return;
+        input.selectionButton = button;
+        input.wing.beginBox(HornetHud.pointerX(), HornetHud.pointerY());
+        event.setCanceled(true);
+    }
+
     private void select(Hornet craft) {
         if (!pilot || perspective != 0) return;
         if (!craft.hasObservationCamera()) {
@@ -178,7 +203,7 @@ public final class DroneInput {
             return;
         }
         if (wing == null || !wing.cursor()) return;
-        if (wing.geran) wing.beginBox(cursorX(),cursorY());
+        if (wing.geran) wing.beginBox(HornetHud.pointerX(),HornetHud.pointerY());
         else if (WingHud.attackButton(wing)) wing.confirm(craft);
         else wing.select(HornetHud.aim(craft));
     }
@@ -411,10 +436,16 @@ public final class DroneInput {
     private void sendControls(Minecraft mc) {
         var keys = mc.options;
         boolean live = live(mc);
-        if (!keys.keyAttack.isDown()) {
-            attackHeld = false;
-            if (wing != null && wing.geran && drone instanceof Hornet h)
-                wing.releaseBox(h,cursorX(),cursorY(),live && pilot && perspective==0);
+        if (!keys.keyAttack.isDown()) attackHeld = false;
+        if (wing != null && wing.geran) {
+            boolean selecting = live && pilot && perspective == 0 && wing.cursor() && drone instanceof Hornet;
+            if (!selecting) {
+                selectionButton = -1;
+                wing.cancelBox();
+            } else if (selectionButton < 0 && !keys.keyAttack.isDown()) {
+                // Fallback for a keyboard binding or an injected interaction.
+                wing.releaseBox((Hornet)drone, HornetHud.pointerX(), HornetHud.pointerY(), true);
+            }
         }
         var tuning = settings();
         analog = live && pilot && tuning.poll(pad, sticks);

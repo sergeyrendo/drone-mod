@@ -113,6 +113,22 @@ public final class NativeClientTest {
             assert previous==0 && FlightMix.geranGain(radius*10/11,radius)>.08;
         }
         assert FlightMix.whistle(0)==1 && FlightMix.whistle(500)>.1 && FlightMix.whistle(650)==0;
+        assert FlightMix.jetPassGain(10)==1 && FlightMix.jetPassGain(96)==0;
+        assert FlightMix.jetPassGain(30)>FlightMix.jetPassGain(65);
+        for (int clearance : new int[]{8,40,80,112}) {
+            var jet=new FlightMix();
+            var prop=new FlightMix();
+            int jetPasses=0, propPasses=0;
+            for (int i=-40; i<=40; i++) {
+                double range=Math.hypot(6*i,clearance);
+                jet.updateJet(1,6,range);
+                prop.update(1,6,range,.31f);
+                if (jet.pass) jetPasses++;
+                if (prop.pass) propPasses++;
+            }
+            assert jetPasses==(clearance<96 ? 1 : 0);
+            assert propPasses==(clearance<14 ? 1 : 0);
+        }
         var path=new Vec3[512];
         for (double speed:new double[]{-6,0,6}) {
             for (int i=0;i<512;i++) path[(32-i)&511]=new Vec3(5000-speed*i,0,0);

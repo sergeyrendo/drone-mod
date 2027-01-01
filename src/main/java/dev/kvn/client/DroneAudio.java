@@ -491,7 +491,8 @@ public final class DroneAudio {
             mix.descend(running ? fall : 0,velocity);
         }
         if (bands!=null) mix.updateFpv(target,velocity,range);
-        else mix.update(target,velocity,range,jet ? .18f : motor==KvnMod.MAVIC_MOTOR ? .21f : .31f);
+        else if (jet) mix.updateJet(target,velocity,range);
+        else mix.update(target,velocity,range,motor==KvnMod.MAVIC_MOTOR ? .21f : .31f);
         if (!observed || (ticks+id)%6==0 || changed) {
             // Trace cover in the listener's vicinity, not kilometres of unloaded terrain.
             Vec3 end=geran && range>256 ? eye.lerp(source,256/range) : source;
@@ -513,9 +514,9 @@ public final class DroneAudio {
             if (running) started=ticks;
         }
         observed=true;
-        if (mix.pass && gain>.05f) {
+        if (mix.pass && gain>.05f && (!jet || running)) {
             // The recorded Geran passes already include the pitch drop.
-            float level=jet ? .78f : prop ? .69f : .26f;
+            float level=jet ? FlightMix.jetPassGain(range) : prop ? .69f : .26f;
             accent=replace(accent,motor.pass().get(),level*gain*mix.air,geran ? tuning : mix.rate);
         } else if (bands!=null && mix.surge!=0 && running && ticks-started>12 && blend<.75f) {
             accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),

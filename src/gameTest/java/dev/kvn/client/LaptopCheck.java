@@ -133,6 +133,27 @@ public final class LaptopCheck {
         }
     }
 
+    // A real short click has no tick or HUD draw between the two mouse events.
+    public static void tapGeran(Minecraft mc) {
+        var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
+        var input=DroneInput.wingControls(wing);
+        var old=input.marked();
+        if (old==null || input.mode()!=WingControls.Mode.ATTACK)
+            throw new AssertionError("Lost previous selection before tap");
+        var next=HornetHud.aimAt(wing,HornetHud.pointerX(),HornetHud.pointerY());
+        if (next==null || next.point().distanceTo(old.point())<1)
+            throw new AssertionError("Missing second test point "+next+" old "+old);
+        for (int action : new int[]{org.lwjgl.glfw.GLFW.GLFW_PRESS,org.lwjgl.glfw.GLFW.GLFW_RELEASE}) {
+            var event=new InputEvent.MouseButton.Pre(mc.options.keyAttack.getKey().getValue(),action,0);
+            DroneInput.selectionMouse(event);
+            if (!event.isCanceled()) throw new AssertionError("Unconsumed mouse edge "+action);
+        }
+        if (input.dragging() || !next.equals(input.marked()) || input.mode()!=WingControls.Mode.ATTACK)
+            throw new AssertionError("Failed to replace selection "+input.marked()+" expected "+next);
+        marked=next.point();
+        System.out.println("GERAN_TAP_OK "+old.point()+" -> "+marked);
+    }
+
     private static void moveTo(Minecraft mc,Vec3 position) {
         var pixel=HornetHud.project(position);
         if (pixel==null) throw new AssertionError("Test point behind the lens");

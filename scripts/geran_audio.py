@@ -3,7 +3,7 @@
 python scripts/geran_audio.py <directory with ID.source files> [ffmpeg]
 python scripts/geran_audio.py --starter <starter.mp4> [ffmpeg]
 python scripts/geran_audio.py --prop-videos <directory with five videos> [ffmpeg]
-python scripts/geran_audio.py --jet-videos <directory with four videos> [ffmpeg]
+python scripts/geran_audio.py --jet-videos <directory with five videos> [ffmpeg]
 python scripts/geran_audio.py --jet <supplied flyover.mp4> [ffmpeg]
 """
 import subprocess
@@ -197,6 +197,18 @@ def prop_videos(directory):
            [(0,0),(.08,.85),(.17,1),(.43,.64),(.71,.29),(1,0)])
 
 
+def jet_pass(path):
+    # One moving pass only. Leave the ignition transient with the booster.
+    # Use the rising motor tone under the rush, then let the rough exhaust decay.
+    roar = take(path, 12.34, 1.65)
+    body = ramp(band(roar, 74, 6200), 1.96, 1.06, .60)
+    growl = ramp(band(take(path, 8.85, 2.67), 64, 1300), 1.96, 1.18, .78)
+    low = ramp(band(roar, 68, 215), 1.96, .94, .58)
+    body = tone(body, [(0,-22), (88,1), (260,-3), (580,2), (960,1), (1850,-1), (4400,2), (8100,-6)])
+    shape = [(0,0),(.035,.40),(.10,.87),(.26,1),(.46,.93),(.64,.67),(.85,.35),(1,0)]
+    output("geran_4_flyby", body + .61*growl + .38*low, .153, shape)
+
+
 def jet_videos(directory):
     files = ["7663539461355048213@uasaverbot", "7624083909206084884@uasaverbot",
              "7674589902012517648@uasaverbot", "Download (5)"]
@@ -254,8 +266,7 @@ def jet_videos(directory):
                [(0,0),(.13,.3),(.45,1),(.7,.56),(1,0)])
         output("geran_4_stop"+suffix, ramp(source, 1.42, 1, .71), .044,
                [(0,0),(.08,.9),(.3,.8),(.74,.22),(1,0)])
-    output("geran_4_flyby", clip(1, 6.49, 8.61, 155, 1540), .084,
-           [(0,0),(.09,1),(.28,.92),(.54,.45),(1,0)])
+    jet_pass(directory / "Download (4).mp4")
 
 
 if __name__ == "__main__" and sys.argv[1] == "--starter":

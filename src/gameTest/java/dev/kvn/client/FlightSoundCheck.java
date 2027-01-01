@@ -173,7 +173,7 @@ public final class FlightSoundCheck {
         }
         if (t==0) starts.clear();
         double speed=jet ? 6 : 4.5;
-        double altitude=8+(diving ? Math.max(0,125-t)*speed*.61 : 0);
+        double altitude=(jet && !diving ? 36 : 8)+(diving ? Math.max(0,125-t)*speed*.61 : 0);
         update(drone,mc.player.getEyePosition().add((t-130)*speed,altitude,0),speed,7800);
         if (t!=269) return;
         remove(drone);

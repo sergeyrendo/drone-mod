@@ -36,7 +36,7 @@ public final class FlightClientBenchmark {
     private static final boolean BOOST = Boolean.getBoolean("kvn.flight.wingBoost");
     private static final boolean DARTS = Boolean.getBoolean("kvn.flight.dartsCheck");
     private static final boolean MODELS = BOOST || DARTS || Boolean.getBoolean("kvn.flight.wingModels");
-    private static final int MODEL_TICKS = DARTS ? 166 : BOOST ? 175 : 120;
+    private static final int MODEL_TICKS = DARTS ? 166 : BOOST ? 183 : 120;
     private static final WingVariant[] IMPORTED = java.util.EnumSet.range(BOOST ? WingVariant.GERAN_2_WHITE : WingVariant.DARTS_WHITE,
             DARTS ? WingVariant.MOLNIYA_1_LITE : WingVariant.GERAN_4).toArray(WingVariant[]::new);
     private static final boolean RAIL = Boolean.getBoolean("kvn.flight.railCheck");
@@ -395,6 +395,9 @@ public final class FlightClientBenchmark {
                     KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
                 }
                 case 318 -> dev.kvn.client.LaptopCheck.checkGeranLook(mc,true);
+                case 319 -> mc.player.setYRot(mc.player.getYRot()+7);
+                case 320 -> mc.player.setYRot(mc.player.getYRot()-12);
+                case 321 -> dev.kvn.client.LaptopCheck.tapGeran(mc);
             }
             return;
         }
@@ -716,6 +719,16 @@ public final class FlightClientBenchmark {
                     case 162 -> wingInput=305;
                     case 164 -> capture="geran-4-mark.png";
                     case 165 -> wingInput=318;
+                    case 166 -> wingInput=319;
+                    case 167, 172 -> wingInput=321;
+                    case 170, 174 -> {
+                        var point=((Hornet)fpv).waypoint();
+                        var expected=dev.kvn.client.LaptopCheck.marked;
+                        if (point==null || expected==null || point.distanceTo(expected)>.01)
+                            throw new AssertionError("Repeat click mismatch "+point+" expected "+expected);
+                        System.out.println("GERAN_RETARGET_OK "+age+" "+point);
+                        if (age==170) wingInput=320;
+                    }
                 }
             }
             if (BOOST) {

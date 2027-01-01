@@ -20,7 +20,7 @@ final class WingControls {
     private final WingCamera camera = new WingCamera();
     private final DartsStick stick;
     final boolean geran;
-    private boolean dragging, boxDisplayed;
+    private boolean dragging;
     private float originX, originY;
     private int boxWidth=24, boxHeight=18;
 
@@ -37,11 +37,10 @@ final class WingControls {
         originX=x;
         originY=y;
         dragging=true;
-        boxDisplayed=false;
     }
 
     boolean dragging() { return dragging; }
-    void boxDisplayed() { boxDisplayed=true; }
+    void cancelBox() { dragging=false; }
     float selectionX(float x) { return (originX+x)*.5f; }
     float selectionY(float y) { return (originY+y)*.5f; }
     int boxX() { return Math.round((originX+1)*HornetHud.W*.5f); }
@@ -50,11 +49,13 @@ final class WingControls {
     int boxHeight() { return boxHeight; }
 
     void releaseBox(Hornet craft,float x,float y,boolean live) {
-        if (!dragging || live && !boxDisplayed) return;
+        if (!dragging) return;
         dragging=false;
         if (!live || !cursor()) return;
         var aim=HornetHud.aimAt(craft,selectionX(x),selectionY(y));
         if (aim == null || !aim.valid(craft)) return;
+        Vec3 point = aim.focus(craft, 1);
+        if (point == null || !craft.canMark(point)) return;
         int w=Math.round(Math.abs(x-originX)*HornetHud.W*.5f);
         int h=Math.round(Math.abs(y-originY)*HornetHud.H*.5f);
         boxWidth=Math.clamp(w<4 ? 24 : w,6,240);
@@ -85,7 +86,7 @@ final class WingControls {
     }
 
     void observe(boolean enabled) {
-        dragging = boxDisplayed = false;
+        cancelBox();
         cancel |= mode == Mode.ATTACK;
         mode = enabled ? Mode.ACQUIRE : Mode.SEARCH;
         mark = null;
@@ -145,12 +146,28 @@ final class WingControls {
             var resolved = mark.resolve(craft);
             if (resolved != mark) {
                 mark = resolved;
-                if (mode == Mode.ATTACK) mark.send(craft);
+                if (mode == Mode.ATTACK) {
+                    if (geran) pending = 20;
+                    mark.send(craft);
+                }
             }
         }
         if (mode == Mode.ATTACK) {
             // Keep the same world-space focus across the server round trip.
-            if (craft.waypoint() != null) pending = 0;
+            Vec3 point = craft.waypoint();
+            if (geran && pending > 0) {
+                // The previous waypoint can still be replicated for several ticks
+                // after a second click. It cannot acknowledge the replacement.
+                var vehicle = craft.lockedTarget();
+                boolean accepted = mark.target() == -1
+                        ? vehicle == null && point != null && point.distanceToSqr(mark.point()) < .0001
+                        : vehicle != null && vehicle.getId() == mark.target();
+                if (accepted) pending = 0;
+                else if (--pending == 0) {
+                    if (point == null) lost();
+                    else mark = new HornetHud.Aim(point, vehicle == null ? -1 : vehicle.getId());
+                }
+            } else if (point != null) pending = 0;
             else if (pending == 0 || --pending == 0) lost();
         }
     }

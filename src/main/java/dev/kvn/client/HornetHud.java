@@ -84,6 +84,10 @@ final class HornetHud {
         return aim(craft,-1,true,x,y);
     }
 
+    // The displayed cursor, lens pose and depth pixel must refer to the same frame.
+    static float pointerX() { return mouseX; }
+    static float pointerY() { return mouseY; }
+
     static Vec3 cursorRay() { return ray(mouseX,mouseY); }
 
     private static Vec3 ray(float mouseX,float mouseY) {

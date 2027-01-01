@@ -24,14 +24,28 @@ final class FlightMix {
     float rotorPitch() { return .76f+drive*(.46f+.24f*drive); }
 
     void update(float rpm, float velocity, double range, float response) {
+        update(rpm, velocity, range, response, 14);
+    }
+
+    private static final int JET_PASS_RADIUS = 96;
+
+    void updateJet(float rpm, float velocity, double range) {
+        update(rpm, velocity, range, .18f, JET_PASS_RADIUS);
+    }
+
+    static float jetPassGain(double range) {
+        return 1 - ramp(range, 16, JET_PASS_RADIUS);
+    }
+
+    private void update(float rpm, float velocity, double range, float response, int passRadius) {
         double delta=initialized ? range-lastDistance : 0;
         // The change in delayed range can exceed actual travel on fast approaches.
         boolean cut=Math.abs(delta)>Math.max(CUT_DISTANCE,1.8*velocity);
         lastDistance=range;
         pass=false;
-        if (cut || range>19 || velocity<.22f) approaching=false;
+        if (cut || range>passRadius+5 || velocity<.22f) approaching=false;
         if (lockout>0) lockout--;
-        if (!cut && lockout==0 && velocity>.36f && range<14) {
+        if (!cut && lockout==0 && velocity>.36f && range<passRadius) {
             if (delta<-.16) approaching=true;
             if (approaching && delta>.025) {
                 pass=true;

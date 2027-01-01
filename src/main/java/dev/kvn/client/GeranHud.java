@@ -54,7 +54,6 @@ final class GeranHud {
     private static void selection(GuiGraphics gui,Hornet craft,int x,int y) {
         WingControls control=DroneInput.wingControls(craft);
         if (control!=null && control.dragging()) {
-            control.boxDisplayed();
             int x0=control.boxX(), y0=control.boxY();
             box(gui,Math.min(x0,x),Math.min(y0,y),Math.abs(x-x0),Math.abs(y-y0));
             return;
