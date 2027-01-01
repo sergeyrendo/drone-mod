@@ -102,8 +102,6 @@
 | [winter KYIV NIGHT, ANTI SHAHED AIR DEFENSE, DIST — joanasjoan](https://freesound.org/people/joanasjoan/sounds/785113/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 180–188,8 с, дальний гул geran_2 |
 | [2 radio control planes taking off — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176969/) | CC0 | 8,15–12,2 с, винтовой мотор geran_2 |
 | [rc plane fly-by — rcEyeSoar](https://freesound.org/people/rcEyeSoar/sounds/176972/) | CC0 | 13–20 с, обдув geran_2 |
-| [Jet Engine — m_cel](https://freesound.org/people/m_cel/sounds/534856/) | CC0 | 0,43–9,03 с, основа geran_4 |
-| [Jet Turbine Noise — qubodup](https://freesound.org/people/qubodup/sounds/205581/) | CC0 | 15–23,7 с, струя и обдув geran_4 |
-| [jetengine loop — smidoid](https://freesound.org/people/smidoid/sounds/128614/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 0,04–4,92 с, свист турбины geran_4 |
+| `7705851188989660448@uasaverbot.mp4` | Видео предоставлено автором мода | «Герань-4», приближение 0,41–4,47 с, ближний пролёт и обдув 3,52–8,46 с, удаление 7,21–11,51 с |
 
-Для повторной сборки поместите записи в одну папку с именами `<номер>.source` (205581 — `jet.source`). В `scripts/geran_audio.py` выполнены обрезка, фильтрация, изменение скорости, сведение, зацикливание с перекрёстным затуханием и кодирование в моно Ogg Vorbis 48 кГц. [Условия CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+Для повторной сборки «Герани-2» поместите записи [CC0](https://creativecommons.org/publicdomain/zero/1.0/) в одну папку под именами `<номер>.source` и передайте путь к папке в `scripts/geran_audio.py`. Для «Герани-4» выполните `python scripts/geran_audio.py --jet "7705851188989660448@uasaverbot.mp4"`. Все девять файлов «Герани-4» сделаны из этого видео. Запуск и остановка смонтированы из пролёта с изменением скорости. Три петли для разных расстояний сведены по уровню и полосе частот, с перекрёстным затуханием на стыках. Формат файлов — моно Ogg Vorbis 48 кГц.

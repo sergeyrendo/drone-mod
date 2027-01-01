@@ -20,6 +20,7 @@ pub struct Aircraft {
     motors: Motors,
     controller: Controller,
     ailerons: wing::Ailerons,
+    pilot_axes: DVec3,
     turn_age: f64,
     initialized: bool,
 }
@@ -29,7 +30,7 @@ pub struct Aircraft {
 /// 0..5 model/Hz/mode/armed/game seconds, 5..15 world position, velocity and
 /// xyzw attitude, 15..20 collective or normalized speed selection, pitch/yaw/roll
 /// sticks and climb request. Mode 1 on Lancet/Bulava is camera observation.
-/// Fixed wings use the otherwise unused rack layout slot 22 for moving panels.
+/// Fixed wings use the otherwise unused rack layout slot 22 for the geometry ID.
 /// 20..30 damage mask, payload kg, rack layout, heading, launch age, waypoint
 /// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
 /// 30..37 wind speed, deadzone, expo, rates,
@@ -63,7 +64,7 @@ impl Aircraft {
     /// 31..38 position and quaternion, 38..42 rotor phases, 42..48 contacts,
     /// waypoint release and pilot setting, 48..52 cable rotation and damage bits,
     /// 52..59 angular acceleration, mass and COM, 59..62 wind/heading feedback,
-    /// 62 signed aileron travel.
+    /// 62 differential travel, 63 common elevon travel.
     pub fn tick(&mut self, input: &[f64; 48], geometry: &[f64]) -> Option<[f64; 64]> {
         // Transactional commit. A malformed snapshot never contaminates the next tick.
         let mut next = *self;
@@ -126,7 +127,9 @@ impl Aircraft {
         let mut release = false;
         let mut alpha = DVec3::ZERO;
         let rail = fixed && v[24] < 7. && !net;
-        let moving_panels = fixed && v[22] == 1. && !rail && !net;
+        let mesh = if fixed { v[22] as i32 } else { -1 };
+        let speeds = wing::Speeds::for_mesh(mesh);
+        let moving_panels = (speeds.is_some() || mesh == crate::airframe::HORNET) && !rail && !net;
         if !moving_panels || v[40] != 0. {
             self.ailerons = wing::Ailerons::default();
         }
@@ -137,23 +140,44 @@ impl Aircraft {
         } else {
             0.
         };
+        let geran = matches!(mesh, crate::airframe::GERAN_2 | crate::airframe::GERAN_4);
+        let booster_launch = boost > 0. && geran;
         let travel_scale = if fixed && !rail && !net && c.armed && c.broken == 0 && charge > 0. {
-            WING_SPEED
+            if speeds.is_some() {
+                // Keep the shared lift/drag presets in their normal speed band.
+                // Scale from actual motion so changing the stick cannot jump lift.
+                let speed = b.velocity.length();
+                (speed / speed.clamp(23., 38.)).clamp(0.4, 4.)
+            } else {
+                WING_SPEED
+            }
         } else {
             1.
         };
         let inv_scale = travel_scale.recip();
         let selection = c.power;
-        let speed = f
-            .spec
-            .wing
-            .and_then(|w| w.speed_range)
-            .map(|[min, max]| (min + (max - min) * selection) * travel_scale);
+        let speed = speeds.map(|range| range.target(selection)).or_else(|| {
+            f.spec.wing.and_then(|w| w.speed_range)
+                .map(|[min, max]| (min + (max - min) * selection) * travel_scale)
+        });
         let camera_wing = fixed && model != HORNET;
         let observing = camera_wing && v[2] == 1. && c.armed;
-        let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
+        let tracking = (camera_wing && (observing || v[25] != 0.) || fixed && v[25] == 3.)
+            && !rail && !net;
+        // One input sample per 50 ms, independent of the physics substep rate.
+        // Camera movement and automatic control never accumulate manual input.
+        if rail || tracking || net || !c.armed {
+            self.pilot_axes = DVec3::ZERO;
+        } else if fixed || model == MAVIC {
+            // KVN and Swift already filter their axes at the physics rate.
+            self.pilot_axes = self.pilot_axes.lerp(c.axes, if fixed { 0.43 } else { 0.65 });
+            c.axes = self.pilot_axes;
+        }
         if boost > 0. && !rail && !tracking {
             c.axes.x -= 0.45 * boost * (1. - c.axes.x.abs());
+        }
+        if geran && moving_panels && !tracking && c.armed {
+            wing::limit_elevons(&mut c.axes);
         }
         if !tracking || observing || !c.armed || v[40] != 0. {
             self.turn_age = 0.;
@@ -186,7 +210,10 @@ impl Aircraft {
                         .clamp(0.1, 1.);
             }
             let motor_input = if fixed {
-                [c.power.sqrt(), 0., 0., 0.]
+                // For the Geran meshes only the disposable booster moves the
+                // aircraft at launch. Its fade hands over to the main motor.
+                let main = if booster_launch { 1. - boost } else { 1. };
+                [c.power.sqrt() * main, 0., 0., 0.]
             } else {
                 self.controller.mix(&c, b, &f, dt)
             };
@@ -238,7 +265,12 @@ impl Aircraft {
             let force = if rail {
                 // Launcher constrains transverse forces for its seven game ticks.
                 load.torque = DVec3::ZERO;
-                b.q * DVec3::Z * (f.mass * (54. + boost * 14.) + load.force.z)
+                let push = if booster_launch {
+                    f.mass * 68. * boost
+                } else {
+                    f.mass * (54. + boost * 14.) + load.force.z
+                };
+                b.q * DVec3::Z * push
             } else {
                 b.q * load.force - DVec3::Y * (G * f.mass)
             };
@@ -247,14 +279,24 @@ impl Aircraft {
                 // Change only speed along the current path. Bank, lift, wind drift
                 // and the collision solver keep control of the direction of travel.
                 let path = b.velocity.normalize_or_zero();
-                let ramp = 12. * travel_scale;
-                let change = ((target - b.velocity.length()) * 5.).clamp(-ramp, ramp);
+                let (ramp, gain) = match speeds {
+                    Some(range) => ((range.max * 0.24).clamp(7., 22.), 2.2),
+                    None => (12. * travel_scale, 5.),
+                };
+                let mut change = ((target - b.velocity.length()) * gain).clamp(-ramp, ramp);
+                if booster_launch {
+                    let push = (target - b.velocity.length()).clamp(0., ramp);
+                    change += (push - change) * boost;
+                }
                 acceleration += path * (change - acceleration.dot(path));
             }
             if boost > 0. && !rail && !tracking {
                 acceleration.y += 7. * boost;
             }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
+            if let Some(range) = speeds.filter(|_| !rail && c.armed && c.broken == 0) {
+                b.velocity = b.velocity.clamp_length_max(range.max);
+            }
             if tracking && !release && c.armed {
                 // Blend in the arcade turn after Z. Moving the camera in X
                 // must never build up a turn while the player is looking around.
@@ -334,6 +376,12 @@ impl Aircraft {
         out[60] = c.target_yaw.to_degrees();
         out[61] = v[30];
         out[62] = self.ailerons.travel();
+        if geran && moving_panels && c.armed {
+            // Use the same filtered pilot axes as the flight step, including the
+            // launch transition. Tracking has no residual manual stick input.
+            let axes = if tracking { DVec3::ZERO } else { c.axes };
+            (out[62], out[63]) = wing::elevons(axes, out[62]);
+        }
         Some(out)
     }
 }

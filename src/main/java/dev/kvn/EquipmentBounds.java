@@ -44,8 +44,15 @@ final class EquipmentBounds {
                 h.strut(new Vec3(.39*side,.07,1.42),new Vec3(.244*side,1.49,1.34),.155);
                 h.strut(new Vec3(.37*side,.07,-1.59),new Vec3(.244*side,.56,-1.56),.15);
             }
-            for (double z : new double[]{-2.05,-1.5,-.75,0,.75,1.4,2.05})
-                h.box(new Vec3(0,1.14+.31625*z,z),new Vec3(.36,.064,.08),pitch);
+            // Crossmembers are expressed along the inclined rails in unscaled model units.
+            for (double along : new double[]{-1.81,-1.455,-.816,-.182,.454,1.089,1.724,2.369}) {
+                boolean channel = along > -1.65 && along < .83;
+                double normal = 1.092 - (channel ? .465 : 0);
+                h.box(OrientedBox.rotate(pitch,new Vec3(0,normal,along)),new Vec3(.27,.082,.108),pitch);
+                if (channel) for (int side : new int[]{-1,1})
+                    h.strut(OrientedBox.rotate(pitch,new Vec3(.11*side,normal,along)),
+                            OrientedBox.rotate(pitch,new Vec3(.166*side,1.09,along)),.065);
+            }
             if (loaded != null) Airframe.mounted(h.parts,loaded,h.world(loaded.mount()),new Quaternionf(h.yaw).mul(pitch));
             return new ModelBounds(h.parts);
         }

@@ -9,6 +9,7 @@
   },
   "visibility": {
     "airframe": false,
+    "engine": false,
     "propeller": false,
     "booster": false
   }

@@ -19,9 +19,9 @@ public enum WingVariant {
     DARTS_TWIN_WHITE("darts_twin_white", 7, 28.95, -13.1, new Vec3(0, -.013, 11.84), new Vec3(.96, .29, .76)),
     DARTS_TWIN_BLACK("darts_twin_black", DARTS_TWIN_WHITE),
     MOLNIYA_1_LITE("molniya_1_lite", 8, 28.35, -13.1, new Vec3(0, 1.60, -9.12), new Vec3(.88, .20, .74)),
-    GERAN_2_WHITE("geran_2_white", 9, 29.72, 2, new Vec3(.018, -1.29, 25.98), new Vec3(1.5, .57, 1.75)),
+    GERAN_2_WHITE("geran_2_white", 9, 21.69, 2, new Vec3(.018, -1.29, 25.98), new Vec3(1.5, .57, 1.75)),
     GERAN_2_BLACK("geran_2_black", GERAN_2_WHITE),
-    GERAN_4("geran_4", 10, 24.37, 2, new Vec3(0, -1.426, 26.542), new Vec3(1.5, .305, 1.75));
+    GERAN_4("geran_4", 10, 21.69, 2, new Vec3(0, -1.426, 26.542), new Vec3(1.5, .305, 1.75));
 
     private final String id;
     private final int geometry;
@@ -52,8 +52,8 @@ public enum WingVariant {
         this.pivot = pivot / 16;
         // aircraft.py bakes this scale into both OBJ vertices and native OBB tables.
         scale = geran() ? 1.5f : geometry >= 6 ? 2f : 1f;
-        // Keep the bottom of the enlarged rest on the inclined rails.
-        double clearance = geran() ? (geometry == 9 ? 9.65 : 4.55) : geometry == 8 ? .73 : 1.05;
+        // Align the underside of the fuselage with the rail tops. The pod sits inside the channel.
+        double clearance = geran() ? (2.0) : geometry == 8 ? .73 : 1.05;
         // Scale the steel frame around the ground, and the aircraft around its shaft.
         // Their different factors meet at the foot of the inclined rest.
         double frameScale = geran() ? Launcher.GERAN_SCALE : 1;

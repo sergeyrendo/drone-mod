@@ -23,6 +23,7 @@ public final class NativeClientTest {
         camera();
         wingCamera();
         dartsControls();
+        wingIcons();
         swiftHorizon();
         pilotSettings();
         tracks();
@@ -37,6 +38,23 @@ public final class NativeClientTest {
         dustAndPowder();
         movingMuzzle();
         fires();
+    }
+
+    private static void wingIcons() throws IOException {
+        var sprites = new java.util.HashSet<Integer>();
+        for (var name : new String[]{"geran_2_black", "geran_2_white", "geran_4", "geran_4_launcher",
+                "darts_black", "darts_white", "darts_twin_black", "darts_twin_white", "molniya_1_lite"}) {
+            var path = "/assets/kvn/textures/item/" + name + ".png";
+            try (var stream = NativeClientTest.class.getResourceAsStream(path)) {
+                assert stream != null : path;
+                var icon = javax.imageio.ImageIO.read(stream);
+                assert icon.getWidth() == 16 && icon.getHeight() == 16 : path;
+                var pixels = icon.getRGB(0, 0, 16, 16, null, 0, 16);
+                assert Arrays.stream(pixels).anyMatch(p -> (p >>> 24) == 0) : path;
+                assert Arrays.stream(pixels).anyMatch(p -> (p >>> 24) == 255) : path;
+                assert sprites.add(Arrays.hashCode(pixels)) : "Duplicate artwork " + path;
+            }
+        }
     }
 
     private static void blastShock() {
@@ -83,6 +101,24 @@ public final class NativeClientTest {
         assert DroneAudio.delay(4)==0 && DroneAudio.delay(86)==5;
         assert DroneAudio.delay(205)==12 && DroneAudio.farMix(205,SkyBurst.VIEW_RANGE,0)==1;
         assert DroneAudio.doppler(-1)>1 && DroneAudio.doppler(1)<1;
+        assert DroneAudio.doppler(-7)>1 && DroneAudio.doppler(7)<1;
+        assert DroneAudio.jetMix(5,0)==0 && DroneAudio.jetMix(123,0)==1 && DroneAudio.jetMix(500,0)==2;
+        float lastBand=0;
+        for (int block=0; block<=1536; block++) {
+            float band=DroneAudio.jetMix(block,0);
+            assert band>=lastBand && band-lastBand<.016f;
+            assert DroneAudio.jetMix(block,1)>=band && DroneAudio.jetMix(block,1)<=2;
+            lastBand=band;
+        }
+        float spool=0;
+        for (int tick=-dev.kvn.Hornet.START_TICKS; tick<=dev.kvn.Hornet.BOOST_DROP; tick++) {
+            float drive=GeranBoost.thrust(tick,100);
+            if (tick<=dev.kvn.Hornet.BOOST_FADE) assert drive==0;
+            assert drive>=spool && drive-spool<=.15f;
+            spool=drive;
+        }
+        assert spool==1 && GeranBoost.thrust(60,100)==1;
+        assert GeranBoost.thrust(60,65)<spool && GeranBoost.thrust(60,0)<GeranBoost.thrust(60,65);
         assert DroneAudio.doppler(0)==1 && DroneAudio.doppler(-12)==1;
         var generator=RandomSource.create(3124);
         int previous=-1;
@@ -568,7 +604,25 @@ public final class NativeClientTest {
         }
     }
 
-    private static void pilotSettings() {
+    private static void pilotSettings() throws IOException {
+        var prefs = java.nio.file.Files.createTempFile("kvn-pitch-test-", ".properties");
+        try {
+            String existing = "# joystick calibration\npitchAxis=-4\nexpo=.55\n";
+            java.nio.file.Files.writeString(prefs, existing);
+            var client = new PilotSettings(new Properties());
+            assert client.pitchSign() == 1;
+            client.togglePitch(prefs);
+            assert client.pitchSign() == -1;
+            var loaded = new Properties();
+            loaded.load(new java.io.StringReader(java.nio.file.Files.readString(prefs)));
+            var restarted = new PilotSettings(loaded);
+            assert restarted.pitchSign() == -1 && restarted.expo == .55f;
+            restarted.togglePitch(prefs);
+            assert restarted.pitchSign() == 1;
+            assert java.nio.file.Files.readString(prefs).equals(existing+"\ninvertPitch=false\n");
+        } finally {
+            java.nio.file.Files.deleteIfExists(prefs);
+        }
         float rad = (float) Math.PI / 180;
         var noseDown = new Quaternionf().rotateX(20 * rad).rotateZ(15 * rad);
         assert Math.abs(FpvAttitude.pitch(noseDown) + 20) < .001;

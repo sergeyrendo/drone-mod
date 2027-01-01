@@ -94,6 +94,12 @@ public final class FpvHud {
                 if (variant != null) event.getToolTip().add(variant.rail().launcherItem().getDescription().copy()
                         .withStyle(ChatFormatting.YELLOW));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
+                if (variant != null && variant.geran()) {
+                    event.getToolTip().add(Component.translatable("hint.kvn.wing.jet",
+                            DroneInput.OBSERVE.getTranslatedKeyMessage(), DroneInput.IR.getTranslatedKeyMessage())
+                            .withStyle(ChatFormatting.AQUA));
+                    return;
+                }
                 if (variant != null && variant.fpvWing()) {
                     event.getToolTip().add(Component.translatable("hint.kvn.wing.fpv",
                             Minecraft.getInstance().options.keyJump.getTranslatedKeyMessage(),

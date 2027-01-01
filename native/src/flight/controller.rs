@@ -36,7 +36,7 @@ struct FpvInput {
 impl FpvInput {
     fn step(&mut self, axes: DVec3, power: f64, dt: f64, swift: bool) -> (DVec3, f64) {
         // Filter the pilot's commands at the physics rate, never the measured attitude.
-        let blend = 1. - (-dt / if swift { 0.046 } else { 0.025 }).exp();
+        let blend = 1. - (-dt / if swift { 0.055 } else { 0.027 }).exp();
         let ramp = if swift { 3.4 } else { 5. } * dt;
         let brake = if swift { 12. } else { 16. } * dt;
         for i in 0..3 {
@@ -64,7 +64,7 @@ impl FpvInput {
             let rise = if *throttle >= 0.5 && power > *throttle { 0.14 } else { 0.06 };
             *throttle += (power - *throttle) * (1. - (-dt / rise).exp());
         } else {
-            *throttle += (power - *throttle) * blend;
+            *throttle += (power - *throttle) * (1. - (-dt / 0.025).exp());
         }
         (self.axes, *throttle)
     }

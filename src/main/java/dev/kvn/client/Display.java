@@ -76,6 +76,19 @@ public final class Display {
     private static ClientLevel screenLevel;
     private static Drone screenCamera;
     private static long lastScreenFrame, lastCapture;
+    private static boolean raisedJetFeed;
+
+    // Only omit the hidden world behind a fully raised first-person Fieldbook.
+    // The remote scene and the actual 3D hands/laptop still render every frame.
+    public static boolean coveredByLaptop(LevelRenderer renderer) {
+        if (!raisedJetFeed || capturing()) return false;
+        var mc=Minecraft.getInstance();
+        return renderer==mc.levelRenderer && mc.player!=null && mc.screen==null
+                && !mc.options.hideGui && !mc.isPaused() && mc.options.getCameraType().isFirstPerson()
+                && DroneInput.perspective()==0 && mc.player.getMainHandItem()==radio
+                && FlightControl.powered(radio) && Fieldbook.raised(mc.player);
+    }
+
     private static java.lang.ref.WeakReference<ClientLevel> fireLevel = new java.lang.ref.WeakReference<>(null);
 
     public static net.minecraft.world.phys.Vec3 fireEye(Minecraft mc) {
@@ -315,6 +328,7 @@ public final class Display {
 
     @SubscribeEvent
     public static void updateRadio(RenderFrameEvent.Pre event) {
+        raisedJetFeed=false;
         var mc = Minecraft.getInstance();
         if (mc.isPaused()) return;
         if (screenLevel != null && (screenLevel != mc.level || mc.getOverlay() != null
@@ -511,13 +525,15 @@ public final class Display {
             }
             if (drone != null && screen == 0) {
                 heatMask = capture(mc, drone, partial, (float) width / height, thermal, 0);
+                raisedJetFeed=lcd && !scanning && drone instanceof Hornet h && h.variant().geran();
             }
             if (scanning && drone == null) {
                 target.bindWrite(true);
             } else if (thermal || analog) {
                 target.bindWrite(true);
                 if (thermal) MavicHud.thermal(main.getColorTextureId(), heatMask, (float) width / height,
-                        drone instanceof Hornet wing && wing.hasObservationCamera());
+                        drone instanceof Hornet wing && wing.hasObservationCamera(),
+                        drone instanceof Hornet h && h.variant().geran(), (mc.level.getGameTime()%24000+partial)*.05f);
                 else SwiftHud.video(main.getColorTextureId(),loss,(mc.level.getGameTime()%24000+partial)*.05f,
                         (float)width/height);
                 if (!lcd) {

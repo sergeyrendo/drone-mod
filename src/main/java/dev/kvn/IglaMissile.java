@@ -68,7 +68,11 @@ public final class IglaMissile extends Projectile {
         }
         if (reaches) {
             if (target instanceof Hornet hornet && !hornet.isInvulnerable()) {
-                hornet.shatter();
+                if (hornet.variant().geran() && hornet.getBoundingBox() instanceof ModelBounds model) {
+                    var contact = model.firstContact(position(),next);
+                    if (contact != null) hornet.intercept(contact.point(),contact.part(),4);
+                    else hornet.shatter();
+                } else hornet.shatter();
             } else if (!target.isInvulnerable()) {
                 FlightControl.crashed(server, target);
                 target.discard();

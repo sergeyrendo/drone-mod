@@ -89,9 +89,13 @@ public class WingGameTests {
                 test.assertTrue(frame.getType() == family.launcherType(), "Wrong platform");
                 if (family.geran()) {
                     var bounds = frame.getBoundingBox();
+                    double pitch = Math.toRadians(Launcher.GERAN_PITCH);
+                    double length = (4.55 * Math.cos(pitch) - .195 * Math.sin(pitch)) * (5. / 3.);
                     test.assertTrue(Math.abs(bounds.minY - frame.getY()) < .001
-                            && Math.max(bounds.getXsize(),bounds.getZsize()) > 10.8, "Platform size or feet " + yaw);
-                    var tip = frame.position().add(new Vec3(.535,4.30,4.94).yRot((float)-Math.toRadians(frame.getYRot())));
+                            && Math.abs(Math.max(bounds.getXsize(), bounds.getZsize()) - length) < .001,
+                            "Platform size or feet " + yaw);
+                    var tip = frame.position().add(new Vec3(.214, 1.72, 1.976).scale(frame.frameScale())
+                            .yRot((float)-Math.toRadians(frame.getYRot())));
                     var from = tip.add(0,2,0);
                     player.setPos(from.subtract(0,player.getEyeHeight(),0));
                     test.assertTrue(Launcher.pick(player,tip.add(0,-1,0)) == frame, "Missed end of rail " + yaw);
@@ -101,6 +105,55 @@ public class WingGameTests {
             }
         }
         test.succeed();
+    }
+
+    @GameTest(template = "flight")
+    public static void geranHullAndPayload(GameTestHelper test) {
+        for (var variant : WingVariant.values()) {
+            if (!variant.geran()) continue;
+            var craft = test.spawn(variant.aircraftType(), 7, 6, 7);
+            var rotation = new org.joml.Quaternionf().rotateY(.62f).rotateX(.23f).rotateZ(-.44f);
+            craft.getEntityData().set(Drone.ROTATION,rotation);
+            var hull = new Airframe(craft,1);
+            craft.refreshHull();
+            var bounds=(ModelBounds)craft.getBoundingBox();
+            var arm = hull.boxes().stream().filter(b -> b.part == OrientedBox.Part.ARM && b.index==0)
+                    .skip(5).findFirst().orElseThrow();
+            var vertical=OrientedBox.rotate(rotation,new Vec3(0,1,0));
+            var wingHit=bounds.firstContact(arm.center.add(vertical),arm.center.subtract(vertical));
+            test.assertTrue(wingHit!=null && wingHit.part()==OrientedBox.Part.ARM,variant+" first wing contact");
+            var pods = hull.boxes().stream().filter(b -> b.part == OrientedBox.Part.POD).toList();
+            test.assertTrue(pods.size()==1,variant+" payload count");
+            craft.intercept(wingHit.point(),wingHit.part(),2);
+            test.assertTrue(!craft.downed() && craft.damagePoints()==2,variant+" first impact");
+            craft.intercept(wingHit.point(),wingHit.part(),2);
+            craft.shatter();
+            test.assertTrue(craft.isAlive() && craft.downed() && craft.power()==0,variant+" should fall");
+            var saved = craft.saveWithoutId(new CompoundTag());
+            craft.readAdditionalSaveData(saved);
+            test.assertTrue(craft.downed() && craft.waypoint()==null,variant+" damage after reload");
+            craft.getEntityData().set(Drone.ROTATION,rotation);
+            var center=pods.getFirst().center;
+            var hit=bounds.firstContact(center.subtract(vertical),center);
+            test.assertTrue(hit!=null && hit.part()==OrientedBox.Part.POD,variant+" payload ray");
+            craft.intercept(hit.point(),hit.part(),2);
+            test.assertTrue(craft.isRemoved(),variant+" payload hit");
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight", timeoutTicks = 80)
+    public static void geranGroundWreck(GameTestHelper test) {
+        for (int i=2;i<13;i++) for (int j=2;j<13;j++)
+            test.setBlock(i,1,j,Blocks.GLASS);
+        var craft = test.spawn(WingVariant.GERAN_4.aircraftType(),7,5,7);
+        craft.shatter();
+        test.assertTrue(craft.downed() && craft.isAlive(),"Lost whole airframe before contact");
+        test.succeedWhen(() -> {
+            test.assertTrue(craft.isRemoved(),"Waiting for unpowered descent");
+            test.assertTrue(craft.getY()<test.absolutePos(new BlockPos(7,4,7)).getY(),"Did not descend");
+            for (int i=4;i<11;i++) for (int j=4;j<11;j++) test.assertBlockPresent(Blocks.GLASS,i,1,j);
+        });
     }
 
     @GameTest(template = "flight")

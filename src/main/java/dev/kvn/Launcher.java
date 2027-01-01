@@ -25,7 +25,7 @@ import java.util.UUID;
 /** A reusable frame. The loaded item becomes a flight entity only when the pilot starts it. */
 public final class Launcher extends Entity {
     public static final float PITCH = -14.84f;
-    public static final float GERAN_SCALE = 2.5f;
+    public static final float GERAN_SCALE = 5f / 3f;
     static final float GERAN_PITCH = -17.55f;
     private final WingVariant legacyVariant;
     public boolean geran() { return legacyVariant == WingVariant.GERAN_4; }

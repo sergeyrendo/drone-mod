@@ -1,5 +1,7 @@
 package dev.kvn;
 
+import net.minecraft.world.phys.Vec3;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.kvn.client.DroneInput;
 import net.minecraft.client.KeyMapping;
@@ -34,13 +36,18 @@ public final class FlightClientBenchmark {
     private static final boolean BOOST = Boolean.getBoolean("kvn.flight.wingBoost");
     private static final boolean DARTS = Boolean.getBoolean("kvn.flight.dartsCheck");
     private static final boolean MODELS = BOOST || DARTS || Boolean.getBoolean("kvn.flight.wingModels");
-    private static final int MODEL_TICKS = DARTS ? 166 : BOOST ? 158 : 120;
+    private static final int MODEL_TICKS = DARTS ? 166 : BOOST ? 175 : 120;
     private static final WingVariant[] IMPORTED = java.util.EnumSet.range(BOOST ? WingVariant.GERAN_2_WHITE : WingVariant.DARTS_WHITE,
             DARTS ? WingVariant.MOLNIYA_1_LITE : WingVariant.GERAN_4).toArray(WingVariant[]::new);
     private static final boolean RAIL = Boolean.getBoolean("kvn.flight.railCheck");
     private static double maxTravel;
     private static int stationaryFrames;
     private static volatile boolean cycleView, startMotor;
+    private static Vec3 closedPos, closedPoint, closedVelocity;
+    private static int closedPower;
+    private static long coveredSince;
+    private static int coveredFrames;
+    private static volatile Vec3 jetPiece;
     private static final int[] SIZES = {0, 1, 10, 25, 50, 100, 200, 1};
     private static final AtomicLong FRAMES = new AtomicLong();
     private static final ArrayList<Mavic> FLEET = new ArrayList<>();
@@ -75,6 +82,13 @@ public final class FlightClientBenchmark {
         }
         if (stopping) return;
         try {
+            if (BOOST && dev.kvn.client.Display.coveredByLaptop(mc.levelRenderer)) {
+                if (coveredFrames++==0) coveredSince=System.nanoTime();
+            } else if (coveredFrames>0) {
+                System.out.printf(java.util.Locale.ROOT,"M3T HUD frames=%d rate=%.1f%n",coveredFrames,
+                        coveredFrames*1e9/(System.nanoTime()-coveredSince));
+                coveredFrames=0;
+            }
             checkFrame(mc);
         } catch (AssertionError | RuntimeException e) {
             fail(e);
@@ -119,8 +133,12 @@ public final class FlightClientBenchmark {
             if (RAIL || STAIRS) mc.options.hideGui=true;
             if (MODELS) {
                 int age = ticks % MODEL_TICKS;
-                mc.options.hideGui = (age < 25 || !DARTS && age >= 70) && (ticks < 10 || ticks > 18);
+                mc.options.hideGui = (age < 25 || !DARTS && age >= 70 && !(BOOST && age>=148)) && (ticks < 10 || ticks > 18);
                 mc.options.fov().set(age < 25 || age >= 70 && age <= 85 ? 47 : 70);
+            }
+            if (BOOST && ticks>=IMPORTED.length*MODEL_TICKS) {
+                mc.options.hideGui=true;
+                mc.options.fov().set(64);
             }
             if (STAIRS) mc.options.fov().set(ticks<99 ? 70 : 30);
             if (!mc.isWindowActive()) mc.setWindowActive(true);
@@ -177,6 +195,8 @@ public final class FlightClientBenchmark {
             System.out.println("Y START "+FlightControl.find(mc.level,mc.player.getMainHandItem())+" screen "+mc.screen);
         }
         if (capture != null) {
+            if (capture.equals("ir-geran_2_white.png")) dev.kvn.client.LaptopCheck.checkPanels(mc);
+            if (capture.equals("geran-fragments.png")) jetPiece=dev.kvn.client.LaptopCheck.checkJetFragment(mc);
             if (DARTS && (capture.startsWith("fpv-") || capture.startsWith("align-") ||
                     capture.startsWith("air-") || capture.startsWith("onboard-") || capture.startsWith("inspect-"))) {
                 dev.kvn.client.LaptopCheck.fpv(mc, capture);
@@ -334,6 +354,36 @@ public final class FlightClientBenchmark {
     }
 
     private static void checkWingInput(Minecraft mc, int step) {
+        if (BOOST && step>=301) {
+            switch (step) {
+                case 301 -> {
+                    mc.player.setXRot(mc.player.getXRot()+5);
+                    mc.player.setYRot(mc.player.getYRot()-4);
+                }
+                case 302 -> {
+                    mc.options.keyAttack.setDown(true);
+                    DroneInput.useRadio(new InputEvent.InteractionKeyMappingTriggered(0,mc.options.keyAttack,InteractionHand.MAIN_HAND));
+                }
+                case 303 -> {
+                    mc.player.setYRot(mc.player.getYRot()+4);
+                    mc.player.setXRot(mc.player.getXRot()+2);
+                }
+                case 304 -> mc.options.keyAttack.setDown(false);
+                case 305 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z));
+                case 306 -> mc.options.keyUp.setDown(true);
+                case 307 -> mc.options.keyUp.setDown(false);
+                case 308 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
+                case 309 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_R));
+                case 310 -> mc.options.keyRight.setDown(true);
+                case 311 -> mc.options.keyRight.setDown(false);
+                case 312 -> mc.player.setXRot(mc.player.getXRot()-12);
+                case 313 -> mc.options.keyLeft.setDown(true);
+                case 314 -> mc.options.keyLeft.setDown(false);
+                case 315 -> mc.options.keyDown.setDown(true);
+                case 316 -> mc.options.keyDown.setDown(false);
+            }
+            return;
+        }
         if (DARTS) {
             switch (step) {
                 case 95 -> {
@@ -404,6 +454,46 @@ public final class FlightClientBenchmark {
     }
 
     // -PflightBench -PwingCheck: exercise real laptop input, both optical modes and the lock packet.
+    private static void wreckCheck(net.minecraft.server.level.ServerPlayer pilot, int age) {
+        var level = pilot.serverLevel();
+        if (age == 0) {
+            level.setDayTime(3000);
+            pilot.teleportTo(level,x+1.,187,z+23.,0,48);
+            for (int i=0;i<IMPORTED.length;i++) {
+                var wing=IMPORTED[i].aircraftType().create(level);
+                wing.setPos(x+1+(i-1)*5.6,183,z+31);
+                level.addFreshEntity(wing);
+                wing.intercept(wing.position().add(1,.4,-1),OrientedBox.Part.ARM,4);
+                if (wing.isRemoved() || !wing.downed()) throw new AssertionError("Quiet crash failed");
+                fpv=wing;
+            }
+        }
+        if (age==58) {
+            if (!fpv.isRemoved() || fpv.getY()>182) throw new AssertionError("No crash "+fpv.position());
+            capture="geran-wrecks.png";
+        }
+        if (age==64) pilot.teleportTo(level,x+8.8,183,z+26.,26,40);
+        if (age==78) capture="geran-wreck-detail.png";
+        if (age==90) {
+            pilot.teleportTo(level,x,190,z+47.,0,57);
+            var wing=WingVariant.GERAN_4.aircraftType().create(level);
+            wing.setPos(x,183,z+55);
+            level.addFreshEntity(wing);
+            var payload=new Airframe(wing,1).boxes().stream().filter(b -> b.part==OrientedBox.Part.POD).findFirst().orElseThrow();
+            wing.intercept(payload.center,payload.part,2);
+            if (!wing.isRemoved()) throw new AssertionError("Missing payload detonation");
+        }
+        if (age==175) capture="geran-fragments.png";
+        if (age==177) {
+            if (jetPiece==null) return;
+            var eye=jetPiece.add(1.75,1.35,-1.45);
+            pilot.teleportTo(level,eye.x,eye.y-pilot.getEyeHeight(),eye.z,50.36f,30.7f);
+        }
+        if (age==190) capture="geran-jet-debris.png";
+        if (age>=193 && capture==null) stopping=true;
+        ticks++;
+    }
+
     private static void wingCheck(net.minecraft.server.level.ServerPlayer pilot) {
         var level = pilot.serverLevel();
         if (ticks==9 && !laptopReady) return;
@@ -419,6 +509,10 @@ public final class FlightClientBenchmark {
             farCheck(pilot);
             return;
         }
+        if (BOOST && ticks >= IMPORTED.length * MODEL_TICKS) {
+            wreckCheck(pilot,ticks - IMPORTED.length * MODEL_TICKS);
+            return;
+        }
         if (ticks >= (MODELS ? IMPORTED.length * MODEL_TICKS : 615) || (ticks == 102 && Boolean.getBoolean("kvn.flight.stopCheck"))) {
             stopping = true;
             return;
@@ -428,7 +522,7 @@ public final class FlightClientBenchmark {
         if (ticks == 0) {
             x = 32;
             z = MODELS ? 70 : 48;
-            level.setDayTime(BOOST ? 12900 : 1000);
+            level.setDayTime(BOOST ? 11000 : 1000);
             for (int i = -29; i <= 12; i++)
                 for (int j = MODELS ? -15 : -2; j < 148; j++)
                     level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
@@ -479,7 +573,9 @@ public final class FlightClientBenchmark {
                 if (BOOST) {
                     var center = rail.position().add(variant.mount());
                     float pitch = (float)Math.toDegrees(Math.atan2(180 + pilot.getEyeHeight() - center.y, 3.75));
-                    pilot.teleportTo(level, x+4.25, 180, center.z, 90, pitch);
+                    if (variant == WingVariant.GERAN_4)
+                        pilot.teleportTo(level,x+.5+3.75*Math.sin(Math.PI/3),180.8,center.z-1.875,60,3);
+                    else pilot.teleportTo(level, x+4.25, 180, center.z, 90, pitch);
                 }
                 else pilot.teleportTo(level, x+4.8, 180, z+6., 90, 0);
             }
@@ -518,12 +614,84 @@ public final class FlightClientBenchmark {
                         + " power=" + fpv.power() + " rpm=" + fpv.telemetry()[12] + " removed=" + fpv.isRemoved());
             startMotor=true;
         }
-        if (age==76 && (((Hornet)fpv).awaitingStart() || fpv.telemetry()[12]<500))
+        if (age==76 && (((Hornet)fpv).awaitingStart()
+                || (variant.geran() ? fpv.telemetry()[12]!=0 : fpv.telemetry()[12]<500)))
             throw new AssertionError("Y failed to start the motor");
         if (MODELS) {
-            if (BOOST && age == 35) pilot.teleportTo(level, x+11., 181, z+7.3, 91, 0);
+            if (BOOST && age == 35) {
+                // The laptop keeps the operator's original look angles after linking.
+                if (variant == WingVariant.GERAN_4) pilot.teleportTo(level,x+4.1,180.35,z+1.8,60,3);
+                else pilot.teleportTo(level, x+8., 180, z+5.75, 90, -15);
+            }
+            if (BOOST && variant == WingVariant.GERAN_4 && age == 73) capture = "ignition-geran_4.png";
             if (age == 49) capture = "camera-" + variant.id() + ".png";
             if (age == 77) capture = "spool-" + variant.id() + ".png";
+            if (BOOST && age==52) wingInput=309;
+            if (BOOST && age==101 && fpv instanceof Hornet plane) {
+                var pose=plane.modelPose(1);
+                var at=plane.position().add(0,variant.pivot(),0).add(pose.offset());
+                var arrow=net.minecraft.world.entity.EntityType.ARROW.create(level);
+                arrow.setPos(at.add(OrientedBox.rotate(pose.rotation(),new Vec3(1.12,.70,-.94))));
+                arrow.setDeltaMovement(OrientedBox.rotate(pose.rotation(),new Vec3(0,-1.4,0)));
+                if (!plane.hurt(level.damageSources().arrow(arrow,pilot),9) || plane.holes().length!=4)
+                    throw new AssertionError("Missing projectile hole "+variant);
+                arrow.discard();
+            }
+            if (BOOST && age==106) capture="puncture-"+variant.id()+".png";
+            if (BOOST && age==57) capture="ir-"+variant.id()+".png";
+            if (BOOST && age==61) wingInput=309;
+            if (BOOST && variant!=WingVariant.GERAN_4) {
+                if (age==109) wingInput=variant==WingVariant.GERAN_2_WHITE ? 310 : 313;
+                if (age==116) {
+                    float angle=((Hornet)fpv).aileronAngle(1);
+                    if (angle*(variant==WingVariant.GERAN_2_WHITE ? 1 : -1)<.065)
+                        throw new AssertionError("No differential travel "+variant+" "+angle);
+                    System.out.println("BANK "+variant+" travel="+angle+" heading="+fpv.getYRot());
+                }
+                if (age==119) wingInput=variant==WingVariant.GERAN_2_WHITE ? 311 : 314;
+                if (age==124) wingInput=312;
+                if (age==127) {
+                    float pitch=((Hornet)fpv).elevonAngle(1);
+                    System.out.println("ELEVONS "+variant+" pitch="+pitch);
+                    if (Math.abs(pitch)<.01) throw new AssertionError("No common travel "+variant);
+                }
+                if (age==131) wingInput=315;
+                if (age==137) wingInput=316;
+                if (age==151) {
+                    var plane=(Hornet)fpv;
+                    if (plane.power()>=65 || Math.abs(plane.elevonAngle(1))>.015
+                            || Math.abs(plane.aileronAngle(1))>.05)
+                        throw new AssertionError("Throttle or return to neutral failed "+variant+" power="+plane.power()
+                                +" pitch="+plane.elevonAngle(1)+" bank="+plane.aileronAngle(1));
+                    capture="acro-"+variant.id()+".png";
+                }
+                if (age==154) wingInput=309;
+                if (age==160) capture="thermal-"+variant.id()+".png";
+                if (age==163) wingInput=309;
+            }
+            if (BOOST && variant==WingVariant.GERAN_4) {
+                switch (age) {
+                    case 104 -> wingInput=306;
+                    case 110 -> wingInput=310;
+                    case 116 -> {
+                        if (((Hornet)fpv).aileronAngle(1)<.06)
+                            throw new AssertionError("No jet roll input");
+                    }
+                    case 118 -> wingInput=311;
+                    case 135 -> wingInput=307;
+                    case 147 -> wingInput=309;
+                    case 148 -> wingInput=308;
+                    case 150 -> wingInput=301;
+                    case 153 -> wingInput=302;
+                    case 155 -> wingInput=303;
+                    case 152 -> capture="geran-4-thermal.png";
+                    case 154 -> wingInput=309;
+                    case 157 -> capture="geran-4-hud.png";
+                    case 159 -> wingInput=304;
+                    case 162 -> wingInput=305;
+                    case 164 -> capture="geran-4-mark.png";
+                }
+            }
             if (BOOST) {
                 if (age == 83 || age == 85 || age == 87 || age == 89 || age == 91 || age == 93 || age == 95 || age == 116 || age == 128
                         || age == 133 || age == 135 || age == 137 || age == 140)
@@ -533,6 +701,8 @@ public final class FlightClientBenchmark {
                     long parts = new Airframe(wing,1).boxes().stream()
                             .filter(box -> box.part == OrientedBox.Part.RACK).count();
                     boolean firing = age == 100;
+                    if (firing ? wing.telemetry()[12] > 1 : wing.telemetry()[12] < 100)
+                        throw new AssertionError("Wrong engine during booster handover " + wing.telemetry()[12]);
                     if (wing.hasBooster() != firing || (wing.boostPower(0) > 0) != firing || parts != (firing ? 1 : 0))
                         throw new AssertionError("Booster phase " + variant + " " + wing.flightTicks() + " boxes=" + parts);
                     double rise = wing.getY() - rail.getY();
@@ -543,6 +713,8 @@ public final class FlightClientBenchmark {
             if (DARTS) {
                 switch (age) {
                     case 95,111,130,140,147,155 -> wingInput = age;
+                    case 96,112,131,141,148,156 -> { if (wingInput!=0) return; }
+                    case 153 -> { if (capture!=null) return; }
                     case 106 -> capture="fpv-" + variant.id() + ".png";
                     case 124 -> capture=(variant == WingVariant.MOLNIYA_1_LITE ? "air-" : "align-") + variant.id() + ".png";
                     case 135 -> capture="follow-" + variant.id() + ".png";
@@ -553,17 +725,40 @@ public final class FlightClientBenchmark {
                 if (age == (BOOST ? 96 : 87)) cycleView = true;
                 if (age == 100) capture = "follow-" + variant.id() + ".png";
                 if (age == 101 && capture != null) return;
-                if (age == MODEL_TICKS - 15) cycleView = true;
-                if (age == MODEL_TICKS - 12) cycleView = true;
+                if (age == (BOOST ? 143 : MODEL_TICKS - 15)) cycleView = true;
+                if (age == (BOOST ? 146 : MODEL_TICKS - 12)) cycleView = true;
             }
             if (age == MODEL_TICKS - 8) {
                 if (!(fpv instanceof Hornet wing) || wing.variant() != variant || wing.isRemoved()
                         || wing.flightTicks() < 10 || wing.distanceTo(rail) < 5)
                     throw new AssertionError("Launch failed for " + variant);
                 System.out.println("WING LAUNCHED " + variant + " distance=" + wing.distanceTo(rail));
+                if (BOOST || DARTS) {
+                    closedPos=wing.position();
+                    closedVelocity=wing.getDeltaMovement();
+                    closedPower=wing.power();
+                    closedPoint=variant==WingVariant.GERAN_2_BLACK || variant==WingVariant.DARTS_BLACK
+                            ? closedPos.add(closedVelocity.normalize().scale(140)) : null;
+                    if (closedPoint!=null) wing.designate(pilot,closedPoint);
+                    if (variant==WingVariant.GERAN_4) {
+                        closedPoint=wing.waypoint();
+                        if (closedPoint == null) throw new AssertionError("M3T lost mouse selection after Z");
+                        System.out.println("M3T selection: "+closedPoint);
+                    }
+                }
                 FlightControl.stop(pilot.getMainHandItem(), level);
-                fpv.discard();
+                if (!BOOST && !DARTS) fpv.discard();
                 pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            }
+            if ((BOOST || DARTS) && age == MODEL_TICKS-2) {
+                var detached = (Hornet)fpv;
+                if (detached.controlledBy(pilot) || detached.isRemoved() || detached.power()!=closedPower
+                        || detached.telemetry()[12]<100 || detached.position().subtract(closedPos).dot(closedVelocity)<=0
+                        || closedPoint!=null && (detached.waypoint()==null || detached.waypoint().distanceTo(closedPoint)>.01))
+                    throw new AssertionError("Flight stopped after closing laptop " + variant+" power="+detached.power()
+                            +" was="+closedPower+" point="+detached.waypoint());
+                System.out.println("LAPTOP CLOSED " + variant + " continued " + detached.position().distanceTo(closedPos));
+                fpv.discard();
             }
             ticks++;
             return;

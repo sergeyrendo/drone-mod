@@ -414,7 +414,7 @@ public final class FlightControl {
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("31");
+        var registrar = event.registrar("32");
         registrar.playToServer(START_WING, StreamCodec.of((buf, message) -> buf.writeVarInt(message.id()),
                 buf -> new StartWing(buf.readVarInt())), (message, ctx) -> message.handle((ServerPlayer)ctx.player()));
         registrar.optional().playToClient(TerrainUpdate.TYPE,StreamCodec.ofMember(TerrainUpdate::write,TerrainUpdate::read),

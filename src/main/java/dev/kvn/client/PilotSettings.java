@@ -8,6 +8,8 @@ import org.lwjgl.glfw.GLFWGamepadState;
 import java.io.IOException;
 import java.nio.FloatBuffer;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Properties;
 
@@ -19,6 +21,7 @@ final class PilotSettings {
             swiftTilt=20
             kvnFov=75
             swiftFov=80
+            invertPitch=false
             # Multipliers of the airframe rates, then stick response.
             ratePitch=1
             rateYaw=1
@@ -41,9 +44,42 @@ final class PilotSettings {
     private final int joystick;
     private final boolean gamepad;
     private final int[] axes;
+    private boolean invertPitch;
+
+    private static Path path() {
+        return Minecraft.getInstance().gameDirectory.toPath().resolve("config/kvn-controls.properties");
+    }
+
+    int pitchSign() { return invertPitch ? -1 : 1; }
+
+    boolean togglePitch() {
+        try {
+            togglePitch(path());
+            return true;
+        } catch (IOException e) {
+            LogUtils.getLogger().warn("Could not save KVN pitch inversion", e);
+            return false;
+        }
+    }
+
+    void togglePitch(Path target) throws IOException {
+        // Keep user comments, controller calibration and unrelated properties intact.
+        String old = Files.exists(target) ? Files.readString(target) : DEFAULTS;
+        String value = "invertPitch=" + !invertPitch;
+        var line = java.util.regex.Pattern.compile("(?m)^[ \\t]*invertPitch[ \\t]*[=:].*$").matcher(old);
+        String next = line.find() ? line.replaceAll(value) : old + "\n" + value + "\n";
+        Path pending = Files.createTempFile(target.getParent(), "kvn-controls-", ".tmp");
+        try {
+            Files.writeString(pending, next);
+            Files.move(pending, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            invertPitch = !invertPitch;
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
 
     static PilotSettings load() {
-        var path = Minecraft.getInstance().gameDirectory.toPath().resolve("config/kvn-controls.properties");
+        var path = path();
         var values = new Properties();
         try {
             if (Files.notExists(path)) {
@@ -61,6 +97,7 @@ final class PilotSettings {
     }
 
     PilotSettings(Properties values) {
+        invertPitch = Boolean.parseBoolean(values.getProperty("invertPitch", "false"));
         kvnTilt = radians(values, "kvnTilt", 15, -45, 80);
         swiftTilt = radians(values, "swiftTilt", 20, -45, 80);
         kvnFov = radians(values, "kvnFov", 75, 35, 130);

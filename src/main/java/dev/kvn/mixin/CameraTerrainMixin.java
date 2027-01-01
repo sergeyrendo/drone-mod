@@ -15,6 +15,16 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 // Vanilla centres the terrain mesh on the player even when rendering from a different camera.
 @Mixin(value = LevelRenderer.class, remap = false)
 abstract class CameraTerrainMixin {
+    @Inject(method = "renderLevel", at = @At("HEAD"), cancellable = true)
+    private void kvn$coveredWorld(CallbackInfo ci) {
+        if (!Display.coveredByLaptop((LevelRenderer)(Object)this)) return;
+        // Leave an opaque bezel behind the hand pass on wide displays.
+        com.mojang.blaze3d.systems.RenderSystem.clearColor(.027f,.032f,.045f,1);
+        com.mojang.blaze3d.systems.RenderSystem.clear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT
+                | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
+        ci.cancel();
+    }
+
     @Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"))
     private void kvn$dirty(int x, int y, int z, boolean immediate, CallbackInfo ci) {
         if (!Display.cameraRenderer((LevelRenderer)(Object)this)) Display.updateSection(x,y,z);

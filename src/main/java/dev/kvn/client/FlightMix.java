@@ -2,6 +2,8 @@ package dev.kvn.client;
 
 /** One listener and one moving source. Rates are per game tick, distances in blocks. */
 final class FlightMix {
+    // A fast pass can change the delayed source distance by almost ten blocks per tick.
+    static final int CUT_DISTANCE = 10;
     float drive, air, rate=1, low, mid, high;
     boolean pass;
     int surge;
@@ -23,7 +25,7 @@ final class FlightMix {
 
     void update(float rpm, float velocity, double range, float response) {
         double delta=initialized ? range-lastDistance : 0;
-        boolean cut=Math.abs(delta)>6;
+        boolean cut=Math.abs(delta)>CUT_DISTANCE;
         lastDistance=range;
         pass=false;
         if (cut || range>19 || velocity<.22f) approaching=false;

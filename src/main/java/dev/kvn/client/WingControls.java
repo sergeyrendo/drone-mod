@@ -14,9 +14,48 @@ final class WingControls {
     private float elevator, bank;
     private final WingCamera camera = new WingCamera();
     private final DartsStick stick;
+    final boolean geran;
+    private boolean manualGeran, dragging, boxDisplayed;
+    private float originX, originY;
+    private int boxWidth=24, boxHeight=18;
 
     WingControls() { this(false); }
-    WingControls(boolean fpvWing) { stick = fpvWing ? new DartsStick() : null; }
+    WingControls(boolean fpvWing) { this(fpvWing,false); }
+    WingControls(boolean fpvWing, boolean geran) {
+        stick = fpvWing ? new DartsStick() : null;
+        this.geran = geran;
+        manualGeran = geran;
+    }
+
+    void beginBox(float x,float y) {
+        originX=x;
+        originY=y;
+        dragging=true;
+        boxDisplayed=false;
+    }
+
+    boolean dragging() { return dragging; }
+    void boxDisplayed() { boxDisplayed=true; }
+    float selectionX(float x) { return (originX+x)*.5f; }
+    float selectionY(float y) { return (originY+y)*.5f; }
+    int boxX() { return Math.round((originX+1)*HornetHud.W*.5f); }
+    int boxY() { return Math.round((originY+1)*HornetHud.H*.5f); }
+    int boxWidth() { return boxWidth; }
+    int boxHeight() { return boxHeight; }
+
+    void releaseBox(Hornet craft,float x,float y,boolean live) {
+        if (!dragging || live && !boxDisplayed) return;
+        dragging=false;
+        if (!live || !cursor()) return;
+        var aim=HornetHud.aimAt(craft,selectionX(x),selectionY(y));
+        if (aim == null || !aim.valid(craft)) return;
+        int w=Math.round(Math.abs(x-originX)*HornetHud.W*.5f);
+        int h=Math.round(Math.abs(y-originY)*HornetHud.H*.5f);
+        boxWidth=Math.clamp(w<4 ? 24 : w,6,240);
+        boxHeight=Math.clamp(h<4 ? 18 : h,6,180);
+        select(aim);
+        confirm(craft);
+    }
     boolean manualFpv() { return stick != null && mode == Mode.SEARCH; }
     void sampleFpv(boolean flying, int pitch, int roll, boolean level) {
         if (flying) stick.step(pitch, roll, level);
@@ -26,11 +65,18 @@ final class WingControls {
     Mode mode() { return mode; }
     HornetHud.Aim marked() { return mark; }
     boolean observing() { return mode == Mode.ACQUIRE || mode == Mode.LOCKED; }
-    boolean cursor() { return observing() || mode == Mode.ATTACK; }
+    boolean cursor() { return geran ? !manualGeran : observing() || mode == Mode.ATTACK; }
     boolean freeLook() { return mode == Mode.ACQUIRE && !bodyView; }
     void changeCamera() { bodyView = !bodyView; }
 
     void toggleLook() {
+        if (geran) {
+            manualGeran = !manualGeran;
+            elevator = bank = 0;
+            dragging = false;
+            if (manualGeran) observe(false);
+            return;
+        }
         if (freeLook() && camera.atStop()) return;
         observe(mode != Mode.ACQUIRE);
     }
@@ -119,7 +165,7 @@ final class WingControls {
             NativeClient.routeLook(look, dx, dy, zoom, true);
             if (stick != null) look[DroneInput.CURSOR_X] = Math.clamp(look[DroneInput.CURSOR_X],
                     -DartsHud.CURSOR_LIMIT, DartsHud.CURSOR_LIMIT);
-            if (!freeLook()) return;
+            if (geran || !freeLook()) return;
             dx -= (look[DroneInput.CURSOR_X] - x) * 58f;
             dy -= (look[DroneInput.CURSOR_Y] - y) * 35f;
             if (Math.abs(dx) < .00001f && Math.abs(dy) < .00001f) return;
@@ -134,7 +180,7 @@ final class WingControls {
             stick.move(dx, dy, zoom);
             return;
         }
-        bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
+        if (!geran) bank = Math.clamp(bank + dx / (18 * zoom), -1f, 1f);
         elevator = Math.clamp(elevator + dy / (24 * zoom), -1f, 1f);
     }
 
@@ -151,6 +197,7 @@ final class WingControls {
     float elevator() { return manualFpv() ? stick.pitch() : elevator; }
 
     float orient(Quaternionf attitude, Hornet craft, Vec3 eye, float partial, float zoom) {
+        if (geran) return zoom;
         Vec3 point = mark == null ? null : mark.focus(craft, partial);
         double now = (craft.tickCount + (double)partial) / 20.;
         return camera.mount(attitude, eye, point, mode, bodyView, zoom, now);

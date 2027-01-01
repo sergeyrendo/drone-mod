@@ -43,7 +43,9 @@ public final class Hornet extends Drone {
     private float lastSway, sway;
     private static final EntityDataAccessor<Byte> AILERON =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
-    private byte lastAileron, aileron;
+    private static final EntityDataAccessor<Byte> ELEVON =
+            SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
+    private byte lastAileron, aileron, lastElevon, elevon;
     private double meanWind;
     private static final EntityDataAccessor<CompoundTag> DAMAGE =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.COMPOUND_TAG);
@@ -55,6 +57,7 @@ public final class Hornet extends Drone {
     private float pitchInput, rollInput;
     private int yawInput;
     private UUID launcher;
+    private Vec3 cruiseDirection;
 
     Hornet(EntityType<? extends Hornet> type, Level level, WingVariant variant) {
         super(type, level);
@@ -76,6 +79,7 @@ public final class Hornet extends Drone {
         builder.define(START, 0L);
         builder.define(GUST, (byte)0);
         builder.define(AILERON, (byte)0);
+        builder.define(ELEVON, (byte)0);
         builder.define(DAMAGE, new CompoundTag());
         builder.define(TARGET, -1);
     }
@@ -86,6 +90,8 @@ public final class Hornet extends Drone {
     public int damagePoints() { return entityData.get(DAMAGE).getInt("Points"); }
     public boolean burning() { return damagePoints() >= 4; }
     @Override public boolean damaged() { return burning() || super.damaged(); }
+
+    boolean downed() { return variant.geran() && (burning() || brokenRotor(0)); }
 
     @Override public boolean hurt(DamageSource source, float amount) {
         if (!source.is(DamageTypeTags.IS_EXPLOSION)) return super.hurt(source, amount);
@@ -99,35 +105,69 @@ public final class Hornet extends Drone {
     }
 
     boolean impact(Airframe.Hit hit, DamageSource source, float amount) {
-        if (hit.box().part == OrientedBox.Part.POD || hit.box().part == OrientedBox.Part.BLADE) return false;
+        if (hit.box().part == OrientedBox.Part.POD) {
+            recordCut(hit.point(), 3);
+            return false;
+        }
+        if (hit.box().part == OrientedBox.Part.BLADE) {
+            if (variant.geran()) puncture(hit.point(), 4);
+            return false;
+        }
         puncture(hit.point(), source.is(DamageTypeTags.IS_PROJECTILE) ? Mth.clamp(Mth.ceil(amount / 5),1,3) : 1);
         return true;
     }
 
-    void puncture(Vec3 point, int severity) {
+    // Splash and proximity fuses have no direct part contact.
+    void intercept(Vec3 point, OrientedBox.Part part, int severity) {
         if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable()) return;
+        if (variant.geran() && part == OrientedBox.Part.POD) {
+            recordCut(point, severity);
+            detonate(server, 0, point, null);
+        } else puncture(point, severity);
+    }
+
+    private void recordCut(Vec3 point,int severity) {
+        int[] previous = holes();
+        if (previous.length >= FAILURE*4) return;
         var pose = modelPose(1);
         Vec3 local = OrientedBox.rotate(pose.rotation().conjugate(),
                 point.subtract(position()).subtract(pose.offset()).subtract(0,variant.pivot(),0));
-        int[] previous = holes();
+        // Store a panel hit in the neutral mesh. The renderer moves the rim and
+        // the hole with the surface as the controls return to centre.
+        var hinge=variant.aileron();
+        if (hinge!=null && local.z<hinge.z() && local.z>=hinge.back()-.03
+                && Math.abs(local.x)>=hinge.root() && Math.abs(local.x)<=hinge.tip()) {
+            float angle=elevonAngle(1)-Math.signum((float)local.x)*aileronAngle(1);
+            Vec3 pivot=new Vec3(0,hinge.y(),hinge.z());
+            var neutral=OrientedBox.rotate(new Quaternionf().rotationX(-angle), local.subtract(pivot));
+            if (Math.abs(neutral.y)<=hinge.halfHeight()+.012 && neutral.z<0)
+                local=neutral.add(pivot);
+        }
         int[] cuts = java.util.Arrays.copyOf(previous,previous.length+4);
         int n = previous.length;
         cuts[n] = (int)Math.round(local.x*4096);
         cuts[n+1] = (int)Math.round(local.y*4096);
         cuts[n+2] = (int)Math.round(local.z*4096);
         cuts[n+3] = Mth.clamp(severity,1,3);
-        int total = damagePoints()+severity;
-        if (total >= FAILURE || cuts.length >= FAILURE*4) {
-            shatter();
-            return;
-        }
+        int total = Math.min(damagePoints()+severity,variant.geran() ? 4 : FAILURE);
         var tag = new CompoundTag();
         tag.putIntArray("Cuts",cuts);
         tag.putInt("Points",total);
         entityData.set(DAMAGE,tag);
+    }
+
+    void puncture(Vec3 point, int severity) {
+        if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable() || downed()) return;
+        recordCut(point,severity);
+        if (damagePoints()>=FAILURE) {
+            shatter();
+            return;
+        }
         if (burning()) {
             entityData.set(POWER,0);
             clearCourse();
+            cruiseDirection = null;
+            if (downed() && flightTicks() < 0) breakApart(server, true);
         }
         server.playSound(null,point.x,point.y,point.z,KvnMod.AIRFRAME_HIT.near().get(),
                 SoundSource.NEUTRAL,.72f,1.09f-.06f*severity);
@@ -135,18 +175,22 @@ public final class Hornet extends Drone {
 
     void shatter() {
         if (!(level() instanceof ServerLevel server) || !isAlive()) return;
-        breakApart(server);
+        if (variant.geran()) {
+            puncture(position().add(0, variant.pivot(), 0), 4);
+            return;
+        }
+        breakApart(server, false);
     }
 
-    private void breakApart(ServerLevel server) {
-        HornetBurst.send(server,this);
+    private void breakApart(ServerLevel server, boolean wreck) {
+        HornetBurst.send(server, this, wreck);
         FlightControl.crashed(server,this);
         discard();
     }
 
     @Override protected void detonate(ServerLevel server,int slot,Vec3 point,Entity attacker) {
         if (!isAlive()) return;
-        breakApart(server);
+        breakApart(server, false);
         crashExplosion(server);
     }
 
@@ -230,6 +274,13 @@ public final class Hornet extends Drone {
         }
         // Integrate the speed ramp so the propeller accelerates continuously.
         double age = Math.clamp(START_TICKS + flightTicks(), 0, START_TICKS);
+        if (variant.geran()) {
+            // On Y the starter prepares the lower booster. Keep the propeller
+            // stowed and the main engine cold while the aircraft is on its rail.
+            flight.out[12] = flight.out[38] = 0;
+            syncRotors();
+            return;
+        }
         flight.out[12] = 4120 * age / START_TICKS;
         flight.out[38] = (age * flight.out[12] / 2400 % 1) * Mth.TWO_PI;
         syncRotors();
@@ -267,7 +318,8 @@ public final class Hornet extends Drone {
     }
 
     @Override void connect(ServerPlayer player) {
-        int setting = hasCourse() ? power() : 65;
+        int setting = hasCourse() || cruiseDirection != null ? power() : 65;
+        cruiseDirection = null;
         super.connect(player);
         settingInput = 0;
         if (!damaged()) entityData.set(POWER, awaitingStart() ? 0 : setting);
@@ -282,13 +334,20 @@ public final class Hornet extends Drone {
             discard();
             return;
         }
-        // A selected point is flown on the server even after the video link closes.
+        if (flightTicks() >= 0 && launcher != null && !damaged() && !netted() && signal() && ownerAvailable()) {
+            // Preserve the actual direction of travel, including the vertical component.
+            // A commanded waypoint takes precedence over this fallback heading.
+            Vec3 travel = getDeltaMovement();
+            cruiseDirection = (travel.lengthSqr() > .0001 ? travel : getLookAngle()).normalize();
+            return;
+        }
+        cruiseDirection = null;
         if (damaged() || !hasCourse()) super.disconnect();
     }
 
     @Override void controls(FlightControl.Keys packet) {
         super.controls(packet);
-        if (!hasObservationCamera()) return;
+        if (!hasObservationCamera() || downed()) return;
         if (packet.mode() == OBSERVE_MODE) clearCourse();
         // The secondary action is a laptop command only after rail release.
         if (packet.drop() && packet.mode() == DETONATE_MODE && flightTicks() >= 7 && level() instanceof ServerLevel server)
@@ -405,10 +464,19 @@ public final class Hornet extends Drone {
         return position * (24f * Mth.DEG_TO_RAD / 127f);
     }
 
+    public float elevonAngle(float partial) {
+        if (!variant.geran() || flightTicks() < 7) return 0;
+        float position = level().isClientSide ? Mth.lerp(partial, (float)lastElevon, elevon)
+                : entityData.get(ELEVON);
+        return position * (24f * Mth.DEG_TO_RAD / 127f);
+    }
+
     @Override public void tick() {
         if (level().isClientSide) {
             lastAileron = aileron;
             aileron = entityData.get(AILERON);
+            lastElevon = elevon;
+            elevon = entityData.get(ELEVON);
             lastSway = sway;
             sway = entityData.get(GUST) / 127f;
         }
@@ -433,20 +501,29 @@ public final class Hornet extends Drone {
     }
 
     @Override protected void command(double[] input, boolean connected, FlightControl.Keys keys) {
-        if (burning()) connected = false;
+        if (burning() || downed()) connected = false;
         if (damaged() || !connected && !ownerAvailable()
                 || entityData.get(TARGET) != -1 && !canLock(lockedTarget())) clearCourse();
         if (!connected || tickCount - lastInput > 5) {
             pitchInput = rollInput = 0;
             yawInput = settingInput = 0;
         }
-        boolean powered = connected || hasCourse();
+        if (connected || damaged() || netted() || burning() || !signal() || !ownerAvailable())
+            cruiseDirection = null;
+        boolean powered = connected || hasCourse() || cruiseDirection != null;
         input[3] = powered ? 1 : 0;
         input[15] = powered ? pilotSetting(settingInput, keys) : 0;
         input[16] += pitchInput;
         input[17] += yawInput;
         input[18] += rollInput;
-        if (!hasCourse()) input[25] = 0;
+        if (!hasCourse()) {
+            input[25] = cruiseDirection == null ? 0 : 3;
+            if (cruiseDirection != null) {
+                input[26] = cruiseDirection.x * 128;
+                input[27] = cruiseDirection.y * 128;
+                input[28] = cruiseDirection.z * 128;
+            }
+        }
     }
 
     @Override protected void afterFlight(double[] state) {
@@ -460,11 +537,15 @@ public final class Hornet extends Drone {
         sway += (float) (fade * Math.tanh(gust) - sway) * .24f;
         entityData.set(GUST,(byte)Math.round(127 * sway));
         entityData.set(AILERON, (byte)Math.round(127 * Mth.clamp(state[62], -1., 1.)));
+        if (variant.geran()) entityData.set(ELEVON, (byte)Math.round(127 * Mth.clamp(state[63], -1., 1.)));
         if (state[46] != 0) clearCourse();
     }
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
-        if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {
+        if (downed()) {
+            if (horizontalCollision || verticalCollision || onGround() || hull.hitsEntity(this, travel))
+                breakApart((ServerLevel) level(), true);
+        } else if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {
             detonate((ServerLevel) level(), 0, position().add(0,variant.pivot(),0), null);
         }
     }
@@ -474,6 +555,12 @@ public final class Hornet extends Drone {
         tag.put("HornetDamage",entityData.get(DAMAGE).copy());
         tag.putLong("Start", entityData.get(START));
         if (launcher != null) tag.putUUID("Launcher", launcher);
+        if (cruiseDirection != null && !damaged()) {
+            tag.putDouble("CruiseX", cruiseDirection.x);
+            tag.putDouble("CruiseY", cruiseDirection.y);
+            tag.putDouble("CruiseZ", cruiseDirection.z);
+            tag.putInt("Throttle", power());
+        }
         // A runtime entity ID must never become a stale fixed point on reload.
         Vec3 point = entityData.get(LOCK).isPresent() ? waypoint() : null;
         if (point != null && !damaged()) {
@@ -488,11 +575,20 @@ public final class Hornet extends Drone {
         super.readAdditionalSaveData(tag);
         var damage=tag.getCompound("HornetDamage");
         int length=damage.getIntArray("Cuts").length;
-        entityData.set(DAMAGE,length%4==0 && length<FAILURE*4 && damage.getInt("Points")<FAILURE
+        int points=damage.getInt("Points");
+        entityData.set(DAMAGE,length%4==0 && length/4<=points && points<FAILURE
                 ? damage.copy() : new CompoundTag());
         clearCourse();
         entityData.set(START, tag.getLong("Start"));
         if (tag.hasUUID("Launcher")) launcher = tag.getUUID("Launcher");
+        cruiseDirection = null;
+        if (tag.contains("CruiseX") && launcher != null && !damaged() && flightTicks() >= 0) {
+            Vec3 travel = new Vec3(tag.getDouble("CruiseX"),tag.getDouble("CruiseY"),tag.getDouble("CruiseZ"));
+            if (Double.isFinite(travel.lengthSqr()) && travel.lengthSqr() > .0001) {
+                cruiseDirection = travel.normalize();
+                entityData.set(POWER, Mth.clamp(tag.getInt("Throttle"),0,100));
+            }
+        }
         if (tag.contains("PointX") && !damaged()) {
             setWaypoint(new Vec3(tag.getDouble("PointX"), tag.getDouble("PointY"), tag.getDouble("PointZ")));
             entityData.set(POWER, Mth.clamp(tag.getInt("Throttle"),0,100));

@@ -28,7 +28,7 @@ final class HornetSkin {
     private static final Map<Hornet, HornetSkin> cache = new WeakHashMap<>();
     private static final Map<BakedModel,List<Face>> originals = new IdentityHashMap<>();
     private static final Map<BakedModel,Panels> panels = new IdentityHashMap<>();
-    private Panels damagedPanels;
+    private final Panels damagedPanels;
     private final BakedModel model;
     private final int[] cuts;
     final List<Face> faces;
@@ -36,29 +36,26 @@ final class HornetSkin {
     static void clear() { cache.clear(); originals.clear(); panels.clear(); }
 
     static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers,
-                       int light, boolean damaged, float angle) {
+                       int light, boolean damaged, float angle, float pitch) {
         var model = Minecraft.getInstance().getModelManager().getModel(body);
         var output = buffers.getBuffer(TYPE);
-        var faces = damaged ? surface(model, plane, plane.holes()) : original(model);
         var hinge = plane.variant().aileron();
-        if (hinge == null || angle == 0) {
-            draw(faces, pose, output, light);
+        if (hinge == null || angle == 0 && pitch == 0) {
+            draw(damaged ? surface(model, plane, plane.holes()) : original(model), pose, output, light);
             return;
         }
-        // Share intact geometry across aircraft. A new damage cut invalidates only that aircraft.
         Panels parts;
         if (damaged) {
-            var skin = cache.get(plane);
-            if (skin.damagedPanels == null) skin.damagedPanels = splitPanels(model, faces, hinge);
-            parts = skin.damagedPanels;
+            surface(model, plane, plane.holes());
+            parts = cache.get(plane).damagedPanels;
         } else {
-            parts = panels.computeIfAbsent(model, m -> splitPanels(m, faces, hinge));
+            parts = panels.computeIfAbsent(model, m -> splitPanels(m, original(m), hinge));
         }
         draw(parts.fixed, pose, output, light);
         for (int sign = -1; sign <= 1; sign += 2) {
             pose.pushPose();
             pose.translate(0, hinge.y(), hinge.z());
-            pose.mulPose(Axis.XP.rotation(-sign * angle));
+            pose.mulPose(Axis.XP.rotation(pitch - sign * angle));
             pose.translate(0, -hinge.y(), -hinge.z());
             draw(sign < 0 ? parts.negative : parts.positive, pose, output, light);
             pose.popPose();
@@ -123,12 +120,13 @@ final class HornetSkin {
         } else {
             old = null;
         }
-        var skin = new HornetSkin(model, holes, old);
+        var skin = new HornetSkin(model, holes, old, plane == null ? null : plane.variant().aileron());
         if (plane != null) cache.put(plane, skin);
         return skin.faces;
     }
 
-    record Vertex(Vec3 pos, float u, float v) {
+    record Vertex(Vec3 pos, float u, float v, int rgb) {
+        Vertex(Vec3 pos,float u,float v) { this(pos,u,v,0xffffff); }
         Vertex between(Vertex b, double t) {
             return new Vertex(pos.lerp(b.pos,t), (float)(u+(b.u-u)*t), (float)(v+(b.v-v)*t));
         }
@@ -171,14 +169,27 @@ final class HornetSkin {
         return originals.computeIfAbsent(model,HornetSkin::decode);
     }
 
-    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old) {
+    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old, WingVariant.Aileron hinge) {
         this.model=model;
         this.cuts=cuts;
         var surface=old == null ? original(model) : old.faces;
         var section=new HornetSection(model.getParticleIcon());
+        // Resolve the seam before clipping. A new hole introduces vertices inside
+        // the panel that cannot be classified from the two original edge rows.
+        Panels moving = hinge == null ? null : old != null ? old.damagedPanels :
+                panels.computeIfAbsent(model, m -> splitPanels(m,original(m),hinge));
         for (int i=old == null ? 0 : old.cuts.length;i+3<cuts.length;i+=4) {
             var p=new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
-            surface=cut(surface,p,.044+.027*cuts[i+3],i+cuts[i]*31L+cuts[i+2],section);
+            var aperture=aperture(original(model),p,.049+.028*cuts[i+3],i+cuts[i]*31L+cuts[i+2]);
+            if (moving == null) surface=cut(surface,aperture,section);
+            else moving=new Panels(cut(moving.fixed,aperture,section),cut(moving.negative,aperture,section),
+                    cut(moving.positive,aperture,section));
+        }
+        damagedPanels=moving;
+        if (moving!=null && cuts.length!=0) {
+            surface=new ArrayList<>(moving.fixed);
+            surface.addAll(moving.negative);
+            surface.addAll(moving.positive);
         }
         faces=surface;
     }
@@ -198,36 +209,67 @@ final class HornetSkin {
             var normal=vertex[1].pos.subtract(origin).cross(vertex[2].pos.subtract(origin));
             if (normal.lengthSqr()<1e-16) continue;
             boolean triangle=vertex[3].pos.equals(vertex[2].pos) || vertex[3].pos.equals(origin);
-            surface.add(new Face(triangle ? List.of(vertex[0],vertex[1],vertex[2]) : List.of(vertex),normal.normalize(),255));
+            // Vec3.normalize() zeroes vectors shorter than 1e-4. Small imported
+            // triangles still need a unit normal for the aperture basis.
+            surface.add(new Face(triangle ? List.of(vertex[0],vertex[1],vertex[2]) : List.of(vertex),
+                    normal.scale(1.0/normal.length()),255));
         }
         return surface;
     }
 
     private record Plane(Vec3 normal, double dist) {}
 
-    // Clip out a ragged aperture and two rings of discoloured paint. Both
-    // sides of thin wings are cut by the same prism, through every skin layer.
-    private static List<Face> cut(List<Face> surface, Vec3 p, double radius, long seed, HornetSection section) {
-        var x=new Vec3(1,0,0);
-        var y=new Vec3(0,1,0);
-        var z=new Vec3(0,0,1);
-        boolean wing=Math.abs(p.x)>.135;
-        boolean side=!wing && (p.y>.19 || Math.abs(p.x)>Math.abs(p.y));
-        if (Math.abs(p.z)>1.22 && !wing) { y=z; z=new Vec3(0,1,0); }
-        else if (side) { y=x; x=new Vec3(0,1,0); }
+    record Aperture(Vec3 center, Vec3 axis, Vec3 across, Vec3 up, double radius, List<Plane> planes) {}
+
+    // An OBB contact can be outside the visible skin. Project to the closest
+    // convex polygon, including its boundary, and cut along that face's normal.
+    static Aperture aperture(List<Face> faces, Vec3 hit, double radius, long seed) {
+        double best=Double.POSITIVE_INFINITY;
+        Vec3 center=hit, y=new Vec3(0,1,0);
+        for (Face face:faces) {
+            Vec3 n=face.normal, a=face.points.getLast().pos;
+            if (n.lengthSqr()<.99) continue;
+            double distance=hit.subtract(a).dot(n);
+            if (distance*distance>=best) continue;
+            Vec3 projected=hit.subtract(n.scale(distance));
+            boolean inside=true;
+            for (Vertex vertex:face.points) {
+                Vec3 b=vertex.pos, edge=b.subtract(a), delta=projected.subtract(a);
+                if (edge.cross(delta).dot(n)<-1e-9) inside=false;
+                Vec3 nearest=a.add(edge.scale(Math.clamp(delta.dot(edge)/Math.max(1e-14,edge.lengthSqr()),0,1)));
+                double d=nearest.distanceToSqr(hit);
+                if (d<best) { best=d; center=nearest; y=n; }
+                a=b;
+            }
+            if (inside && distance*distance<best) { best=distance*distance; center=projected; y=n; }
+        }
+        y=y.normalize();
+        Vec3 x=y.cross(Math.abs(y.z)<.85 ? new Vec3(0,0,1) : new Vec3(1,0,0)).normalize();
+        Vec3 z=x.cross(y);
         var rng=RandomSource.create(seed);
         List<Plane> planes=new ArrayList<>();
         for (int k=0;k<12;k++) {
             double a=(k+rng.nextDouble()*.34)*Math.PI/6;
             planes.add(new Plane(x.scale(Math.cos(a)).add(z.scale(Math.sin(a)*1.13)),radius*(.78+.31*rng.nextDouble())));
         }
+        return new Aperture(center,y,x,z,radius,planes);
+    }
+
+    static List<Face> cut(List<Face> surface,Vec3 p,double radius,long seed,HornetSection section) {
+        return cut(surface,aperture(surface,p,radius,seed),section);
+    }
+
+    private static List<Face> cut(List<Face> surface,Aperture hole,HornetSection section) {
+        Vec3 p=hole.center,y=hole.axis,x=hole.across,z=hole.up;
+        double radius=hole.radius;
+        var planes=hole.planes;
         List<Face> out=new ArrayList<>(surface.size()), near=new ArrayList<>();
         for (var f:surface) {
-            if (outside(f,p,y,.30) || outside(f,p,x,radius*1.8) || outside(f,p,z,radius*1.8)) out.add(f);
+            if (outside(f,p,y,.58) || outside(f,p,x,radius*1.8) || outside(f,p,z,radius*1.8)) out.add(f);
             else near.add(f);
         }
         for (int layer=0;layer<3;layer++) {
-            double scale=layer==0 ? 1.49 : layer==1 ? 1.23 : 1;
+            double scale=layer==0 ? 1.68 : layer==1 ? 1.22 : 1;
             List<Face> ring=new ArrayList<>();
             for (var plane:planes) {
                 List<Face> inside=new ArrayList<>();
@@ -235,7 +277,7 @@ final class HornetSkin {
                 for (var face:near) face.split(plane.normal,d,inside,ring);
                 near=inside;
             }
-            for (var face:ring) out.add(layer==0 ? face : face.color(layer==1 ? 71 : 31));
+            for (var face:ring) out.add(layer==0 ? face : face.color(layer==1 ? 116 : 29));
         }
         // Line the inside of the aperture, leaving the actual opening clear.
         for (var plane:planes)
@@ -268,7 +310,7 @@ final class HornetSkin {
 
     private static void put(Vertex v,Face f,PoseStack.Pose pose,VertexConsumer out,int light) {
         out.addVertex(pose.pose(),(float)v.pos.x,(float)v.pos.y,(float)v.pos.z)
-                .setColor(f.tint,f.tint,f.tint,255).setUv(v.u,v.v)
+                .setColor((v.rgb>>16)*f.tint/255, (v.rgb>>8&255)*f.tint/255, (v.rgb&255)*f.tint/255,255).setUv(v.u,v.v)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
                 .setNormal(pose,(float)f.normal.x,(float)f.normal.y,(float)f.normal.z);
     }

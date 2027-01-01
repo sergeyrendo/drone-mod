@@ -24,9 +24,16 @@ final class WingDepth {
     static void capture(Hornet wing, Matrix4f matrix) {
         var controls = DroneInput.wingControls(wing);
         if (controls == null || !controls.cursor() || !VoxyView.active()) return;
+        // The M3T pointer is always visible. Only a drag needs a depth sample.
+        if (controls.geran && !controls.dragging()) return;
         var scene = Minecraft.getInstance().getMainRenderTarget();
-        int x = Math.clamp((int)((1 + DroneInput.cursorX()) * .5f * scene.width), 0, scene.width-1);
-        int y = Math.clamp((int)((1 - DroneInput.cursorY()) * .5f * scene.height), 0, scene.height-1);
+        float mx=DroneInput.cursorX(), my=DroneInput.cursorY();
+        if (controls.geran) {
+            mx=controls.selectionX(mx);
+            my=controls.selectionY(my);
+        }
+        int x = Math.clamp((int)((1 + mx) * .5f * scene.width), 0, scene.width-1);
+        int y = Math.clamp((int)((1 - my) * .5f * scene.height), 0, scene.height-1);
         int read = GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int draw = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         try {

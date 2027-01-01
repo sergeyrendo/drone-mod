@@ -68,6 +68,7 @@ public final class DroneInput {
     static final KeyMapping THERMAL = key("thermal", GLFW.GLFW_KEY_V);
     static final KeyMapping MODE = key("mode", GLFW.GLFW_KEY_F6);
     static final KeyMapping TELEMETRY = key("telemetry", GLFW.GLFW_KEY_F7);
+    static final KeyMapping INVERT = key("invert_pitch", GLFW.GLFW_KEY_F8);
     private static final KeyMapping FORWARD = key("forward", GLFW.GLFW_KEY_UP);
     private static final KeyMapping BACK = key("back", GLFW.GLFW_KEY_DOWN);
     private static final KeyMapping RIGHT = key("right", GLFW.GLFW_KEY_RIGHT);
@@ -87,11 +88,16 @@ public final class DroneInput {
             public boolean isActive() { return wingPilot(); }
             public boolean conflicts(IKeyConflictContext other) { return this == other; }
         };
-        for (var key : new KeyMapping[]{OBSERVE, ATTACK, IR, CAMERA, DETONATE}) {
+        ATTACK.setKeyConflictContext(new IKeyConflictContext() {
+            public boolean isActive() { return wingPilot() && !active.wing.geran; }
+            public boolean conflicts(IKeyConflictContext other) { return this == other || other == laptop; }
+        });
+        event.register(ATTACK);
+        for (var key : new KeyMapping[]{OBSERVE, IR, CAMERA, DETONATE}) {
             key.setKeyConflictContext(laptop);
             event.register(key);
         }
-        for (var key : new KeyMapping[]{THERMAL, MODE, TELEMETRY, FORWARD, BACK, RIGHT, LEFT})
+        for (var key : new KeyMapping[]{THERMAL, MODE, TELEMETRY, INVERT, FORWARD, BACK, RIGHT, LEFT})
             event.register(key);
     }
 
@@ -154,7 +160,7 @@ public final class DroneInput {
         // Latch a real key press on the current link only, never a GLFW repeat.
         boolean start = START.isActiveAndMatches(InputConstants.getKey(code, scan));
         if (start && event.getAction() == GLFW.GLFW_PRESS) active.startPressed = true;
-        if (!start && !(wingPilot() && (ATTACK.matches(code, scan)
+        if (!start && !(wingPilot() && (!active.wing.geran && ATTACK.matches(code, scan)
                 || IR.matches(code, scan) || DETONATE.matches(code, scan)
                 || CAMERA.matches(code, scan) || OBSERVE.matches(code, scan)))) return;
         for (var key : Minecraft.getInstance().options.keyMappings) {
@@ -172,7 +178,8 @@ public final class DroneInput {
             return;
         }
         if (wing == null || !wing.cursor()) return;
-        if (WingHud.attackButton(wing)) wing.confirm(craft);
+        if (wing.geran) wing.beginBox(cursorX(),cursorY());
+        else if (WingHud.attackButton(wing)) wing.confirm(craft);
         else wing.select(HornetHud.aim(craft));
     }
 
@@ -203,7 +210,7 @@ public final class DroneInput {
         var radio = VideoDevice.controls(player);
         mavic = drone instanceof Mavic || drone == null && radio.is(KvnMod.RC_PRO.get());
         hornet = drone instanceof Hornet || drone == null && radio.is(KvnMod.LAPTOP.get());
-        if (drone instanceof Hornet h && h.hasObservationCamera()) wing = new WingControls(h.variant().fpvWing());
+        if (drone instanceof Hornet h && h.hasObservationCamera()) wing = new WingControls(h.variant().fpvWing(), h.variant().geran());
         mode = drone == null ? -1 : drone.defaultFlightMode();
         pilotYaw = player.getYRot();
         pilotPitch = Mth.clamp(player.getXRot(), -75, 75);
@@ -289,10 +296,13 @@ public final class DroneInput {
         } else {
             active.drone = drone;
             if (active.wing == null && drone instanceof Hornet h && h.hasObservationCamera())
-                active.wing = new WingControls(h.variant().fpvWing());
+                active.wing = new WingControls(h.variant().fpvWing(), h.variant().geran());
             if (active.mode < 0 && drone != null) active.mode = drone.defaultFlightMode();
             if (active.live(mc)) {
                 float dx = player.getYRot() - active.pilotYaw, dy = player.getXRot() - active.pilotPitch;
+                // Invert manual deltas before integration. Do not flip an existing
+                // trim value or the laptop cursor when toggling during a flight.
+                if (active.pilot && !active.cursor()) dy *= settings().pitchSign();
                 if (active.wing != null)
                     active.wing.mouse(active.look, dx, dy, active.zoom);
                 else NativeClient.routeLook(active.look, dx, dy, active.zoom, active.hornet);
@@ -349,19 +359,26 @@ public final class DroneInput {
             active.startHeld = !watch || down;
         }
         while (START.consumeClick()) start = true;
+        while (INVERT.consumeClick()) {
+            if (active == null || !active.pilot || !active.live(mc)) continue;
+            var tuning = settings();
+            var key = !tuning.togglePitch() ? "kvn.pitch.error" :
+                    tuning.pitchSign() < 0 ? "kvn.pitch.inverted" : "kvn.pitch.normal";
+            mc.player.displayClientMessage(Component.translatable(key), true);
+        }
         if (start && canStart()) new FlightControl.StartWing(active.droneId).send();
         while (OBSERVE.consumeClick()) {
             if (wingPilot()) active.wing.toggleLook();
         }
         while (ATTACK.consumeClick()) {
-            if (wingPilot()) active.wing.confirm((Hornet) active.drone);
+            if (wingPilot() && !active.wing.geran) active.wing.confirm((Hornet) active.drone);
         }
         while (IR.consumeClick()) {
             if (wingPilot()) active.thermal = !active.thermal;
         }
         while (CAMERA.consumeClick()) {
             if (wingPilot()) {
-                if (active.wing.manualFpv()) active.perspective = active.perspective == 0 ? 1 : 0;
+                if (active.wing.manualFpv() || active.wing.geran) active.perspective = active.perspective == 0 ? 1 : 0;
                 else active.wing.changeCamera();
             }
         }
@@ -387,14 +404,19 @@ public final class DroneInput {
 
     private void sendControls(Minecraft mc) {
         var keys = mc.options;
-        if (!keys.keyAttack.isDown()) attackHeld = false;
         boolean live = live(mc);
+        if (!keys.keyAttack.isDown()) {
+            attackHeld = false;
+            if (wing != null && wing.geran && drone instanceof Hornet h)
+                wing.releaseBox(h,cursorX(),cursorY(),live && pilot && perspective==0);
+        }
         var tuning = settings();
         analog = live && pilot && tuning.poll(pad, sticks);
         int forward = live ? axis(FORWARD.isDown(), BACK.isDown()) : 0;
+        if (!mavic) forward *= tuning.pitchSign();
         int right = live ? axis(RIGHT.isDown(), LEFT.isDown()) : 0;
         float yaw = analog ? sticks[1] : 0;
-        float pitch = analog ? sticks[2] : 0;
+        float pitch = analog ? sticks[2] * (mavic ? 1 : tuning.pitchSign()) : 0;
         float roll = analog ? sticks[3] : 0;
         if (mavic) {
             if (right != 0) yaw = right;
@@ -425,9 +447,10 @@ public final class DroneInput {
                 yaw = Mth.clamp(yaw + .6f * rollInput, -1, 1);
             }
         }
+        int turn = live && !observing ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0;
+        if (wing != null && wing.geran && turn != 0) rollInput = turn * .68f;
         var sample = new FlightControl.Keys(false, false,
-                throttle,
-                live && !observing ? axis(keys.keyRight.isDown(), keys.keyLeft.isDown()) : 0,
+                throttle, turn,
                 pitchInput, rollInput,
                 live ? axis(keys.keyJump.isDown(), keys.keyShift.isDown()) : 0, live && drop,
                 wing != null && drop ? Hornet.DETONATE_MODE :

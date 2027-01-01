@@ -49,6 +49,8 @@ public final class HornetModels {
             if (variant.propellers() == 2) event.register(model(variant, "propeller2"));
             if (variant.geran()) {
                 event.register(model(variant, "mounted"));
+                event.register(model(variant, "engine"));
+                event.register(model(variant, "shell"));
                 event.register(model(variant, "booster"));
                 event.register(model(variant, "saddle"));
             }
@@ -106,11 +108,11 @@ public final class HornetModels {
             pose.translate(offset.x, entity.variant().pivot() + offset.y, offset.z);
             pose.mulPose(modelPose.rotation());
             var shell = entity.flightTicks() < 0 ? mounted : body;
-            boolean damaged = entity.damagePoints() != 0 && (entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) <= 96*96
-                    || SkyRangerClient.observing(entity.getId()));
+            boolean damaged = entity.damagePoints() != 0;
             float angle = entity.aileronAngle(partial);
-            if (!damaged && angle == 0) part(plane, shell, pose, buffers, light);
-            else HornetSkin.render(entity, shell, pose, buffers, light, damaged, angle);
+            float pitch = entity.elevonAngle(partial);
+            if (!damaged && angle == 0 && pitch == 0) part(plane, shell, pose, buffers, light);
+            else HornetSkin.render(entity, shell, pose, buffers, light, damaged, angle, pitch);
             if (shadow!=null) shadow.model(pose,shell);
             if (booster != null && shell == body && entity.hasBooster()) {
                 part(plane, booster, pose, buffers, light);
@@ -179,7 +181,7 @@ public final class HornetModels {
                     pose.pushPose();
                     pose.translate(mount.x, mount.y - CENTER, mount.z);
                     pose.mulPose(Axis.XP.rotationDegrees(type.pitch()));
-                    pose.translate(0, (type == WingVariant.GERAN_4 ? -4.55 : -9.65) * type.scale() / 16 * drop, 0);
+                    pose.translate(0, -2.0 * type.scale() / 16 * drop, 0);
                     pose.scale(1, Math.max(.001f,1-drop), 1);
                     var saddle = model(type, "saddle");
                     if (shadow != null) shadow.model(pose, saddle);
@@ -204,7 +206,9 @@ public final class HornetModels {
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
                 var body = model(variant, variant.geran() ? "mounted" : "airframe");
                 if (shadow != null) shadow.model(pose, body);
-                part(plane, body, pose, buffers, light);
+                if (waiting!=null && waiting.damagePoints()!=0)
+                    HornetSkin.render(waiting,body,pose,buffers,light,true,0,0);
+                else part(plane, body, pose, buffers, light);
                 for (int i = 0; i < variant.propellers(); i++) {
                     var prop = model(variant, i == 0 ? "propeller" : "propeller2");
                     if (shadow != null) shadow.model(pose, prop);

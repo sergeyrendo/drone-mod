@@ -92,6 +92,24 @@ final class HornetSection {
         }
     }
 
+    // Short bent strips inside the damaged skin. Two crossing ribbons keep
+    // the lead visible from above and from the side as the fragment spins.
+    void lead(List<Face> out, Vec3 start, Vec3 elbow, Vec3 end) {
+        var prev = start;
+        for (int i=1; i<=6; i++) {
+            double t = i/6.;
+            var next = start.lerp(elbow,t).lerp(elbow.lerp(end,t),t);
+            for (var width : new Vec3[]{new Vec3(.009,0,0),new Vec3(0,.009,0)}) {
+                var normal = next.subtract(prev).cross(width).normalize();
+                out.add(new Face(List.of(wire(prev.subtract(width)),wire(next.subtract(width)),
+                        wire(next.add(width)),wire(prev.add(width))),normal,68));
+            }
+            prev = next;
+        }
+    }
+
+    private Vertex wire(Vec3 p) { return new Vertex(p,atlas.getU(.14f),atlas.getV(.125f)); }
+
     // Reuse the opaque speckled part of the airframe paint for the dark core.
     private Vertex vertex(Vec3 p,Vec3 across,Vec3 up) {
         // The adjacent row in the atlas contains black lens and antenna pixels.

@@ -69,6 +69,11 @@ final class Fieldbook {
         }
     }
 
+    static boolean raised(LivingEntity player) {
+        var motion=held.get(player);
+        return motion!=null && motion.linked && motion.lastRaise==10 && motion.raise==10;
+    }
+
     private final float angle, lift, tilt, size, y, z, reach, open;
     private final boolean right;
 

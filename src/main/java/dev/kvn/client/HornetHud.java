@@ -79,13 +79,24 @@ final class HornetHud {
         return aim(craft,hovered,true);
     }
 
-    static Vec3 cursorRay() {
+    static Aim aimAt(Hornet craft, float x, float y) {
+        // Resolve the centre of a dragged rectangle against the displayed frame.
+        return aim(craft,-1,true,x,y);
+    }
+
+    static Vec3 cursorRay() { return ray(mouseX,mouseY); }
+
+    private static Vec3 ray(float mouseX,float mouseY) {
         return new Vec3(rotation.transform(new Vector3f(mouseX*CX, -mouseY*CY, -focal).normalize()));
     }
 
     static Aim aim(Hornet craft, int hovered, boolean click) {
+        return aim(craft,hovered,click,mouseX,mouseY);
+    }
+
+    private static Aim aim(Hornet craft, int hovered, boolean click, float mouseX, float mouseY) {
         if (entity != craft.getId() || eye == null) return null;
-        Vec3 direction = cursorRay();
+        Vec3 direction = ray(mouseX,mouseY);
         // At a side stop, part of the picture is behind the wing. Reject the
         // actual pixel before vehicle snapping, terrain tracing or Voxy depth.
         if (craft.hasObservationCamera() && !craft.inObservationArc(direction)) return null;
@@ -150,7 +161,10 @@ final class HornetHud {
         thermal = DroneInput.thermal();
 
         int x = Math.round(CX*(1+mouseX)), y = Math.round(CY*(1+mouseY));
-        if (craft.variant().fpvWing()) {
+        if (craft.variant().geran()) {
+            hovered = -1;
+            GeranHud.draw(gui,craft,x,y);
+        } else if (craft.variant().fpvWing()) {
             DartsHud.draw(gui, craft);
             hovered = DroneInput.fpvView(craft) ? -1 : WingHud.draw(gui,craft,changed,x,y);
         } else if (craft.variant() == WingVariant.HORNET) {
@@ -180,7 +194,10 @@ final class HornetHud {
             gui.drawCenteredString(font, line, 0, 0, craft.awaitingStart() ? 0xffffd36a : 0xff75ffae);
             gui.pose().popPose();
         }
-        if (!DroneInput.fpvView(craft)) {
+        if (craft.variant().geran()) {
+            var controls=DroneInput.wingControls(craft);
+            if (controls!=null && controls.cursor()) pointer(gui,false);
+        } else if (!DroneInput.fpvView(craft)) {
             if (!craft.hasObservationCamera()) pointer(gui,false);
             else WingHud.drawPointer(gui,hovered);
         }

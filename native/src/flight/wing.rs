@@ -6,6 +6,35 @@ use super::{
 };
 use glam::{DQuat, DVec3, EulerRot};
 
+/// Minecraft world speeds in blocks/s. The initial 65% setting is cruise.
+#[derive(Clone, Copy)]
+pub struct Speeds {
+    cruise: f64,
+    pub max: f64,
+}
+
+impl Speeds {
+    pub fn for_mesh(mesh: i32) -> Option<Self> {
+        use crate::airframe::{DARTS, DARTS_TWIN, GERAN_2, GERAN_4, MOLNIYA};
+        let (cruise, max) = match mesh {
+            DARTS | DARTS_TWIN => (60., 160.),
+            MOLNIYA => (100., 140.),
+            GERAN_2 => (150., 190.),
+            GERAN_4 => (325., 500.),
+            _ => return None,
+        };
+        Some(Self { cruise: cruise / 3.6, max: max / 3.6 })
+    }
+
+    pub fn target(self, setting: f64) -> f64 {
+        if setting <= 0.65 {
+            self.cruise * (0.65 + 0.35 * setting / 0.65)
+        } else {
+            self.cruise + (self.max - self.cruise) * ((setting - 0.65) / 0.35)
+        }
+    }
+}
+
 /// One differential servo for the two game meshes. Store travel rather
 /// than torque so slowing to a stop also removes roll authority.
 #[derive(Default, Clone, Copy)]
@@ -30,6 +59,25 @@ impl Ailerons {
     pub fn travel(self) -> f64 {
         self.0
     }
+}
+
+const ROLL_THROW: f64 = 0.75;
+const PITCH_THROW: f64 = 0.76;
+
+/// Pitch and bank share each panel's travel. Limit the filtered demand before
+/// the game simulation so full diagonal commands also respect the travel limit.
+pub fn limit_elevons(axes: &mut DVec3) {
+    let limit = (axes.z.abs() * ROLL_THROW + axes.x.abs() * PITCH_THROW).max(1.);
+    axes.z /= limit;
+    axes.x /= limit;
+}
+
+/// Include the feedback servo when posing the mesh and collision boxes.
+pub fn elevons(axes: DVec3, servo: f64) -> (f64, f64) {
+    let roll = ROLL_THROW * axes.z + 0.45 * servo;
+    let common = -PITCH_THROW * axes.x;
+    let scale = (roll.abs() + common.abs()).max(1.);
+    (roll / scale, common / scale)
 }
 
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
@@ -122,6 +170,25 @@ pub fn aerodynamic(
 mod tests {
     use super::super::{profile::HORNET, scenario};
     use super::*;
+
+    #[test]
+    fn geran_common_and_differential_travel_share_the_hinge_limit() {
+        assert_eq!(elevons(DVec3::ZERO, 0.), (0., 0.));
+        let (roll, lift) = elevons(-DVec3::X, 0.);
+        assert!(roll == 0. && lift > 0.);
+        let (roll, lift) = elevons(DVec3::Z, 0.);
+        assert!(roll > 0. && lift == 0.);
+        for bank in [-1., 0., 1.] {
+            for pitch in [-1., 0., 1.] {
+                let mut axes = DVec3::new(pitch, 0.3, bank);
+                limit_elevons(&mut axes);
+                assert_eq!(axes.y, 0.3);
+                assert!(axes.z.abs() * ROLL_THROW + axes.x.abs() * PITCH_THROW <= 1.000001);
+                let (r, p) = elevons(axes, bank);
+                assert!((p + r).abs().max((p - r).abs()) <= 1.000001);
+            }
+        }
+    }
 
     #[test]
     fn panel_travel_drives_roll_and_returns_to_neutral() {

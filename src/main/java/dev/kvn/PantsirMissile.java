@@ -203,7 +203,7 @@ public final class PantsirMissile extends Projectile {
         if (gunner==null || gunner.level()!=level || !level.mayInteract(gunner,BlockPos.containing(hit.point()))
                 || hit.block()!=null && !level.mayInteract(gunner,hit.block().getBlockPos())) return;
         setPos(p);
-        boolean hornetHit=hit.entity() instanceof Hornet h && !h.isInvulnerable();
+        boolean hornetHit=hit.entity() instanceof Hornet h && !h.isInvulnerable() && !h.variant().geran();
         if (hit.block()!=null && hit.block().getDirection()==net.minecraft.core.Direction.UP)
             GroundBurst.send(level,this,p,2.35f,.15,SkyBurst.VIEW_RANGE);
         FlightControl.broadcast(level,launcher,new SkyBurst(SkyBurst.key(launcher,-getId()),
@@ -216,7 +216,8 @@ public final class PantsirMissile extends Projectile {
                 : SoundEvents.GENERIC_EXPLODE);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         if (hit.entity() instanceof Hornet hornet && !hornet.isInvulnerable()) {
-            hornet.shatter();
+            if (hornet.variant().geran()) hornet.intercept(hit.modelPoint(), hit.part(), 4);
+            else hornet.shatter();
         } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable() && drone.isAlive()) {
             FlightControl.crashed(level,drone);
             drone.discard();

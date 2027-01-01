@@ -88,15 +88,26 @@ public final class ModelBounds extends AABB {
         }
         return true;
     }
-    @Override public Optional<Vec3> clip(Vec3 from,Vec3 to) {
+    record Contact(Vec3 point, OrientedBox.Part part) {}
+
+    Contact firstContact(Vec3 from,Vec3 to) {
         Vec3 start=from.subtract(offset),end=to.subtract(offset),best=null;
+        OrientedBox.Part part=null;
         var path=new AABB(start,end).inflate(1e-6);
         for (var box:boxes) {
             if (box.part==SOCKET || !box.bounds.intersects(path)) continue;
             Vec3 point=box.pick(start,end);
-            if (point!=null && (best==null || point.distanceToSqr(start)<best.distanceToSqr(start))) best=point;
+            if (point!=null && (best==null || point.distanceToSqr(start)<best.distanceToSqr(start))) {
+                best=point;
+                part=box.part;
+            }
         }
-        return best==null ? Optional.empty() : Optional.of(best.add(offset));
+        return best==null ? null : new Contact(best.add(offset),part);
+    }
+
+    @Override public Optional<Vec3> clip(Vec3 from,Vec3 to) {
+        var contact=firstContact(from,to);
+        return contact==null ? Optional.empty() : Optional.of(contact.point());
     }
     public VoxelShape shape() { return new Collision(this,boxes,offset); }
 

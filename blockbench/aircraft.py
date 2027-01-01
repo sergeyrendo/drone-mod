@@ -1,4 +1,4 @@
-"""Export the supplied Blockbench meshes, inventory thumbnails and local collision boxes.
+"""Export the supplied Blockbench meshes and local collision boxes. Item sprites are maintained separately.
 Usage: python blockbench/aircraft.py <folder with .bbmodel files>  (NumPy, Pillow)
 Dimensions in blocks: darts.ua/products, war-sanctions.gur.gov.ua/ru/page-molniya/components
 and /ru/page-geran-4/, missilethreat.csis.org/missile/shahed-131-and-136/.
@@ -48,49 +48,9 @@ def atlas(textures):
     return pixels, offsets
 
 
-def icon(name, vertices, triangles, texture):
-    # Orthographic, textured mesh preview with a depth buffer for thin wings.
-    right = np.array([.8, 0., -.6])
-    view = np.array([.48, .6, .64])
-    projection = np.array([right, np.cross(right, view), view])
-    pts = np.asarray(vertices) @ projection.T
-    pts -= (pts.max(0) + pts.min(0)) / 2
-    pts *= 370 / np.ptp(pts[:, :2], axis=0).max()
-    pts[:, :2] += 192
-    depth = np.full((384, 384), -np.inf)
-    buffer = np.zeros((384, 384, 4), dtype=np.uint8)
-    for indices, uv in triangles:
-        a, b, c = pts[indices]
-        u, v = b-a, c-a
-        n = np.cross(u, v)
-        if abs(n[2]) < 1.e-7:
-            continue
-        x, y = pts[indices, :2].min(0).astype(int)
-        r, s = pts[indices, :2].max(0).astype(int) + 1
-        j, i = np.ogrid[y:s, x:r]
-        p = ((i-a[0])*v[1] - (j-a[1])*v[0]) / n[2]
-        q = ((j-a[1])*u[0] - (i-a[0])*u[1]) / n[2]
-        z = a[2] + p*u[2] + q*v[2]
-        hit = (p >= 0) & (q >= 0) & (p + q <= 1) & (z > depth[y:s, x:r])
-        if not hit.any():
-            continue
-        depth[y:s, x:r][hit] = z[hit]
-        tex = uv[0] + p[hit, None]*(uv[1]-uv[0]) + q[hit, None]*(uv[2]-uv[0])
-        col = texture[tex[:, 1].astype(int), tex[:, 0].astype(int)].astype(float)
-        light = np.dot(n, [-.4, -.7, .55]) * np.sign(n[2]) / np.linalg.norm(n)
-        col[:, :3] = col[:, :3] * (.77 + .35 * light) + 8
-        buffer[y:s, x:r][hit] = col.clip(0, 255)
-    Image.fromarray(buffer).resize((96, 96), Image.Resampling.LANCZOS).save(ASSETS / f"textures/item/{name}.png")
-
-
 def saddle(kind, pixels):
-    """A dark telescoping front rest between the two platform rails, in plane axes."""
-    base, top = (-9.65, -2.15) if kind == "geran_2" else (-4.55, -1.94)
-    # Leave a gap for the centreline pod to pass between the rails.
-    boxes = [((0, base, 10), (3.9, base+.62, .91)),
-             ((0, top-.48, 10), (2.45, top, .95))]
-    for side in (-1, 1):
-        boxes.append(((side*1.97, base+.62, 10), (.41, top-.48, .45)))
+    """Low pads in contact with the belly instead of the raised display stand."""
+    boxes = [((0, -2.04, 10), (3.9, -1.83, .95))]
     shades = pixels[:, :, :3].astype(float)
     cost = np.linalg.norm(shades - [47, 53, 61], axis=2)
     cost[pixels[:, :, 3] != 255] = np.inf
@@ -190,15 +150,33 @@ def export(folder, source, kind):
         output = ROOT / "build/Molniya-1-Lite-Tail.bbmodel"
         output.parent.mkdir(exist_ok=True)
         output.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-    vertices, coords, groups, triangles, meshes = [], {}, {}, [], []
+    vertices, coords, groups, meshes = [], {}, {}, []
     for index, (e, raw) in enumerate(zip(elements, points)):
         assert e["type"] == "mesh"
         v = (raw - mid)*scale
+        if platform and index == 2:
+            # Recess the centre of the four crossmembers under the booster.
+            # The end brackets stay bolted to the sloping side rails.
+            angle = np.radians(17.55)
+            up = np.array([0, np.cos(angle), -np.sin(angle)])
+            along = np.array([0, np.sin(angle), np.cos(angle)])
+            length = (v + [0, 1.125, 0]) @ along
+            centre = (abs(v[:, 0]) < .13) & (length > -1.65) & (length < .83)
+            v[centre] -= up * .465
         group = "airframe"
-        if kind.startswith("geran") and index >= 20:
+        # Keep the exact Blockbench motor as its own mesh. A transverse cut
+        # across the tail would also take both trailing edges and the fins.
+        if (kind == "geran_4" and index == 15) or (kind == "geran_2" and index in (11, 12, 13, 14)):
+            group = "engine"
+        elif kind.startswith("geran") and index >= 20:
             group = "booster"
         elif e["name"].startswith("Лопасть") or "Двухлопастной винт" in e["name"]:
             group = "propeller2" if e["origin"][0] < 0 else "propeller"
+        if kind == "geran_2" and group == "propeller":
+            # Stow the two blades horizontally until the pod clears the rail.
+            angle = np.radians(24)
+            c, s = np.cos(angle), np.sin(angle)
+            v[:, :2] = v[:, :2] @ np.array([[c, s], [-s, c]])
         faces = groups.setdefault(group, [])
         keys = list(e["vertices"])
         ids = {k: i for i, k in enumerate(keys)}
@@ -214,12 +192,8 @@ def export(folder, source, kind):
                 key = f"vt {u / pixels.shape[1]:.7f} {1 - t / pixels.shape[0]:.7f}"
                 refs.append(f"{len(vertices)+k+1}/{coords.setdefault(key, len(coords)+1)}")
             faces.append("f " + " ".join(refs))
-            for i in range(1, len(indices)-1):
-                tri = [0, i, i+1]
-                triangles.append(([len(vertices)+indices[j] for j in tri], uv[tri]))
         vertices.extend(v)
         meshes.append((v*16, np.array(sorted(edges)), group))
-    icon(name, vertices, triangles, pixels)
     if "booster" in groups:
         for pts, uv in saddle(kind, pixels):
             pts *= factor
@@ -254,7 +228,9 @@ def export(folder, source, kind):
     del model["display"]
     parts = {group: {group} for group in groups}
     if "booster" in groups:
-        parts["mounted"] = {"airframe", "booster", "saddle"}
+        parts["mounted"] = {"airframe", "booster", "saddle", "engine"}
+        parts["shell"] = {"airframe"}
+        parts["airframe"].add("engine")
     for group, visible in parts.items():
         model["visibility"] = {g: False for g in groups if g not in visible}
         (base.parent / f"{name}_{group}.json").write_text(json.dumps(model, indent=2)+"\n")
@@ -330,8 +306,11 @@ def hull(kind, meshes):
             axis, count = 1, 3
         elif kind.startswith("darts") and i in (0, 2):
             count = 4
-        for section in slices(v, edges, axis, count):
-            parts.append((tag, arms.index(i) if i in arms else 0, section))
+        for segment, section in enumerate(slices(v, edges, axis, count)):
+            # Give one existing hull segment the gameplay payload tag, without
+            # adding a second overlapping collider or changing the silhouette.
+            payload = kind.startswith("geran") and i == 0 and segment == 2
+            parts.append(("Pod" if payload else tag, arms.index(i) if i in arms else 0, section))
     for i, vertices in enumerate(props.values()):
         parts.append(("Blade", i, np.asarray(vertices)))
     table = rust_parts(kind, parts)

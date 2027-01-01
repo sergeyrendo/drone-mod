@@ -14,12 +14,57 @@ public final class LaptopCheck {
     public static volatile Vec3 marked;
     private static double initialOffset;
 
-    private static void checkPanels(Minecraft mc) {
+    // Read only on the render thread, after the explosion and landing.
+    public static Vec3 checkJetFragment(Minecraft mc) {
+        var manager = mc.getModelManager();
+        var variant = WingVariant.GERAN_4;
+        var engine = HornetSkin.original(manager.getModel(HornetModels.model(variant,"engine")));
+        var shell = HornetSkin.original(manager.getModel(HornetModels.model(variant,"shell")));
+        var whole = HornetSkin.original(manager.getModel(HornetModels.model(variant,"airframe")));
+        if (engine.isEmpty() || shell.size()+engine.size()!=whole.size()) throw new AssertionError("Bad engine split");
+        for (var face:engine) for (var corner:face.points()) {
+            if (Math.abs(corner.pos().x)>.22) throw new AssertionError("Wing on jet fragment");
+        }
+        try {
+            var all=HornetDebris.class.getDeclaredField("pieces");
+            all.setAccessible(true);
+            for (var part:(Iterable<?>)all.get(null)) {
+                var faces=part.getClass().getDeclaredField("faces");
+                faces.setAccessible(true);
+                var list=(java.util.List<?>)faces.get(part);
+                if (list.isEmpty() || list.getFirst()!=engine.getFirst()) continue;
+                if (!list.equals(engine)) throw new AssertionError("Extra debris attached to jet");
+                var pos=part.getClass().getDeclaredField("pos");
+                pos.setAccessible(true);
+                System.out.println("JET FRAGMENT standalone, faces="+list.size());
+                return (Vec3)pos.get(part);
+            }
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+        throw new AssertionError("No detached jet in scene");
+    }
+
+    public static void checkPanels(Minecraft mc) {
         for (var variant : WingVariant.values()) {
             var hinge = variant.aileron();
             if (hinge == null) continue;
             var model = mc.getModelManager().getModel(HornetModels.model(variant, "airframe"));
             var p = HornetSkin.splitPanels(model, HornetSkin.original(model), hinge);
+            var original=HornetSkin.original(model);
+            if (original.stream().anyMatch(f -> Math.abs(f.normal().lengthSqr()-1)>.00001))
+                throw new AssertionError("Degenerate surface normal "+variant);
+            if (variant.geran()) {
+                var hit=new Vec3(1.12,.08,-.94);
+                var hole=HornetSkin.aperture(original,hit,.10,934);
+                var cut=HornetSkin.cut(original,hit,.10,934,new HornetSection(model.getParticleIcon()));
+                if (cut.size()<original.size()/2 || cut.stream().noneMatch(f->f.tint()==29) ||
+                        Math.abs(hole.across().dot(hole.up()))>.00001 || hole.axis().lengthSqr()<.99)
+                    throw new AssertionError("Aperture erased the airframe or left no rim "+variant);
+                var charred=Scorch.apply(cut,new org.joml.Vector3f(4.5f,.5f,5.25f),8,true);
+                var shades=charred.stream().flatMap(f->f.points().stream()).mapToInt(v->v.rgb()>>16).summaryStatistics();
+                if (shades.getMin()>70 || shades.getMax()<226) throw new AssertionError("No partial scorching "+variant);
+            }
             for (var side : java.util.List.of(p.positive(), p.negative())) {
                 if (side.isEmpty()) throw new AssertionError("Missing panels " + variant);
                 double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;

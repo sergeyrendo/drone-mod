@@ -47,6 +47,13 @@ final class PantsirSmoke extends TextureSheetParticle {
         pickSprite(frames);
     }
 
+    private boolean starter;
+
+    static void exhaust(Vec3 point,Vec3 motion,float size,int ticks,int color,float opacity) {
+        var cloud=emit(point,motion,size,ticks,color,opacity,null,0);
+        if (cloud!=null) cloud.starter=true;
+    }
+
     static void emit(Vec3 point,Vec3 motion,float size,int ticks,int color,float opacity) {
         emit(point,motion,size,ticks,color,opacity,null,0);
     }
@@ -62,7 +69,7 @@ final class PantsirSmoke extends TextureSheetParticle {
         if (remaining>0) emit(point,motion,size,Math.clamp(remaining,1,TRAIL_TICKS),color,0.60f,trail,along);
     }
 
-    private static void emit(Vec3 point,Vec3 motion,float size,int ticks,int color,float opacity,Trail trail,double along) {
+    private static PantsirSmoke emit(Vec3 point,Vec3 motion,float size,int ticks,int color,float opacity,Trail trail,double along) {
         var particle=Minecraft.getInstance().particleEngine.createParticle(KvnMod.PANTSIR_SMOKE.get(),
                 point.x,point.y,point.z,motion.x,motion.y,motion.z);
         if (particle instanceof PantsirSmoke cloud) {
@@ -75,7 +82,9 @@ final class PantsirSmoke extends TextureSheetParticle {
                 cloud.gravity=-0.007f;
             } else cloud.lifetime=ticks+cloud.random.nextInt(6);
             cloud.setColor((color>>16&255)/255f,(color>>8&255)/255f,(color&255)/255f);
+            return cloud;
         }
+        return null;
     }
 
     @Override public ParticleRenderType getRenderType() { return SkyParticles.SMOKE; }
@@ -83,6 +92,10 @@ final class PantsirSmoke extends TextureSheetParticle {
     @Override public int getLightColor(float t) {
         int ambient=VoxyView.active() && !VoxyView.loaded(level,x,z)
                 ? net.minecraft.client.renderer.LightTexture.pack(0,15) : super.getLightColor(t);
+        if (starter && age<12) {
+            int glow=(int)(240*(1-(age+t)/12f));
+            return (ambient&0xffff0000) | Math.max(ambient&0xffff,glow);
+        }
         return SkyParticles.powderLight(ambient,age+t,true);
     }
 
@@ -101,6 +114,13 @@ final class PantsirSmoke extends TextureSheetParticle {
         if (trail!=null && VoxyView.active() && d2>128*128)
             size=Math.max(size,1.3f*SkyEffectView.pixelSize(Mth.sqrt(d2)));
         int half=d2<900 && age<90 ? 2 : d2<8100 && (trail!=null || age<240) ? 1 : 0;
+        if (starter) {
+            // SnAssets smoke clusters with one shared light sample and a distance budget.
+            int slices=d2<32*32 ? 2 : d2<80*80 ? 1 : 0;
+            int tint=(int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
+            SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,slices,opacity,tint,getLightColor(partial));
+            return;
+        }
         if (GasSpace.clipper(level,eye,dx,dy,dz,size*1.45f)!=null) {
             int tint=(int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
             SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,half,opacity,tint,getLightColor(partial));

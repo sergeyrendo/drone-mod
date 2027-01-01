@@ -117,11 +117,15 @@ final class WingHud {
         return vehicle;
     }
 
-    private static void speed(GuiGraphics gui,Hornet craft) {
+    static int speedKmh(Hornet craft) {
         var t = craft.telemetry();
         double mps = t[29] > 0 ? Math.sqrt(t[0]*t[0]+t[1]*t[1]+t[2]*t[2])
                 : craft.getDeltaMovement().length()*20;
-        int kmh = craft.awaitingStart() ? 0 : (int)Math.round(mps*3.6);
+        return craft.flightTicks() <= 0 ? 0 : (int)Math.round(mps*3.6);
+    }
+
+    private static void speed(GuiGraphics gui,Hornet craft) {
+        int kmh = speedKmh(craft);
         gui.pose().pushPose();
         gui.pose().translate(W-148,H-124,0);
         SPEED.draw(gui,kmh!=lastSpeed,g -> {

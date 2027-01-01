@@ -17,16 +17,16 @@ extern "system" fn Java_dev_kvn_NativeCore_damagedRadius(_: *mut JNIEnv, _: jcla
     damaged_radius() as f32
 }
 
-const HORNET: i32 = 2;
+pub(crate) const HORNET: i32 = 2;
 const SWIFT: i32 = 3;
 const LANCET: i32 = 4;
 const BULAVA: i32 = 5;
 // Geometry IDs only. The flight model IDs are independent.
-const DARTS: i32 = 6;
-const DARTS_TWIN: i32 = 7;
-const MOLNIYA: i32 = 8;
-const GERAN_2: i32 = 9;
-const GERAN_4: i32 = 10;
+pub(crate) const DARTS: i32 = 6;
+pub(crate) const DARTS_TWIN: i32 = 7;
+pub(crate) const MOLNIYA: i32 = 8;
+pub(crate) const GERAN_2: i32 = 9;
+pub(crate) const GERAN_4: i32 = 10;
 include!("wing_parts.rs");
 pub(crate) const STRIDE: usize = 24;
 pub(crate) const MAX_PARTS: usize = 45; // Fully loaded Mavic: 22 body parts + 23 rack parts.
@@ -188,11 +188,11 @@ impl<'a> Frame<'a> {
         }
     }
 
-    fn aileron(&mut self, index: usize, mut center: V, size: V) {
+    fn aileron(&mut self, index: usize, mut center: V, size: V, pitch: f32, height: f32) {
         // Same pivot and handedness as the client mesh, before world attitude.
-        let angle = -self.spin[1] * center[0].signum() as f32;
+        let angle = pitch - self.spin[1] * center[0].signum() as f32;
         let (s, c) = (angle as f64).sin_cos();
-        let y = center[1] - self.origin - self.spin[2] as f64;
+        let y = center[1] - self.origin - height as f64;
         let z = center[2] - self.spin[3] as f64;
         center[1] += (c - 1.) * y - s * z;
         center[2] += s * y + (c - 1.) * z;
@@ -221,7 +221,12 @@ impl<'a> Frame<'a> {
         for &(part, index, mut center, size) in parts.iter().chain(mount) {
             center[1] += self.origin;
             if let Aileron = part {
-                self.aileron(index, center, size);
+                // Both Geran meshes pivot at .006 blocks above the model origin.
+                let (pitch, height) = match model {
+                    GERAN_2 | GERAN_4 => (self.spin[2], 0.096),
+                    _ => (0., self.spin[2]),
+                };
+                self.aileron(index, center, size, pitch, height);
             } else if let Blade = part {
                 // The existing flight preset has one shared motor channel.
                 // Each blade pair rotates about its own mesh centre.
@@ -257,7 +262,7 @@ impl<'a> Frame<'a> {
             self.add(Arm, i, [side * 2.475, 7.345, 0.48], [2.25, 1.07, 4.13]);
             self.add(Arm, i, [side * 12.61, 7.425, 0.9175], [18.02, 0.87, 2.995]);
             self.add(Arm, i, [side * 5.96833, 7.425, -1.0225], [4.73667, 0.87, 0.885]);
-            self.aileron(i, [side * 14.97833, 7.36, -1.0225], [13.28334, 0.71, 0.885]);
+            self.aileron(i, [side * 14.97833, 7.36, -1.0225], [13.28334, 0.71, 0.885], 0., self.spin[2]);
             self.add(Arm, i, [side * 22.78, 7.34, 0.45], [2.33, 0.68, 3.73]);
         }
         self.add(Arm, 2, [0., 5.75, -17.385], [15.96, 0.54, 2.97]);
@@ -711,9 +716,10 @@ mod tests {
             (GERAN_2, 0.096, -30.2696, 2),
             (GERAN_4, 0.096, -24.285, 4),
         ] {
-            let pose = |angle| {
+            let pose = |angle, pitch| {
                 let mut data = [0.; MAX_PARTS * STRIDE];
-                let mut f = Frame::new(&mut data, model, IDENTITY, 1., [0., angle, y, z], 0);
+                let third = if matches!(model, GERAN_2 | GERAN_4) { pitch } else { y };
+                let mut f = Frame::new(&mut data, model, IDENTITY, 1., [0., angle, third, z], 0);
                 if model == HORNET {
                     f.hornet();
                 } else {
@@ -721,8 +727,9 @@ mod tests {
                 }
                 (f.count, f.origin, data)
             };
-            let (count, origin, rest) = pose(0.);
-            let (_, _, turn) = pose(0.4);
+            let (count, origin, rest) = pose(0., 0.);
+            let (_, _, turn) = pose(0.4, 0.);
+            let (_, _, lift) = pose(0., 0.3);
             let mut moving = 0;
             for i in (0..count * STRIDE).step_by(STRIDE) {
                 if turn[i..i + STRIDE] == rest[i..i + STRIDE] {
@@ -734,6 +741,10 @@ mod tests {
                 };
                 assert!((radius(&turn) - radius(&rest)).abs() < 1e-6);
                 assert!(turn[i + 2] * (turn[i + 3] - rest[i + 3]) < 0.);
+                if matches!(model, GERAN_2 | GERAN_4) {
+                    assert!(lift[i + 3] > rest[i + 3]);
+                    assert!((radius(&lift) - radius(&rest)).abs() < 1e-6);
+                }
                 assert!((turn[i + 5].abs() - 0.2f64.sin()).abs() < 1e-6);
                 moving += 1;
             }

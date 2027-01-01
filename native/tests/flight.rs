@@ -112,6 +112,43 @@ fn booster_climbs_then_returns_to_normal_flight() {
 }
 
 #[test]
+fn imported_wings_cruise_and_limit_world_speed() {
+    for (preset, mesh, cruise, max) in [
+        (4, 6, 60., 160.),
+        (5, 7, 60., 160.),
+        (4, 8, 100., 140.),
+        (5, 9, 150., 190.),
+        (5, 10, 325., 500.),
+    ] {
+        let mut r = Run::new(preset, 200);
+        r.v[22] = mesh as f64;
+        r.v[10] = 0.;
+        let pitch: f64 = if mesh >= 9 { -17.55 } else { -14.84 };
+        r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(pitch.to_radians()).to_array());
+        for (power, target) in [(0.65, cruise), (1., max), (0.65, cruise), (0., cruise * 0.65)] {
+            r.v[15] = power;
+            for _ in 0..160 {
+                r.v[24] = (r.v[4] * 20.).round();
+                r.v[47] = if mesh >= 9 && r.v[24] < 40. { 1. } else { 0. };
+                let before = DVec3::from_slice(&r.v[8..]).length();
+                r.steps(1);
+                let speed = DVec3::from_slice(&r.v[8..]).length();
+                assert!(speed * 3.6 <= max + 0.001, "mesh {mesh} overspeed");
+                if r.v[24] > 7. {
+                    assert!((speed-before).abs() < 1.6, "mesh {mesh} acceleration jump");
+                }
+            }
+            let start = DVec3::from_slice(&r.v[5..]);
+            r.steps(20);
+            let kmh = start.distance(DVec3::from_slice(&r.v[5..])) * 3.6;
+            r.show("measured speed");
+            assert!((kmh - target).abs() < 0.5, "mesh {mesh} moved at {kmh}, expected {target}");
+            assert!(r.v[9].abs() < 1.5, "mesh {mesh} unstable level flight");
+        }
+    }
+}
+
+#[test]
 fn x_wings_leave_the_rail_hold_speed_slow_down_and_glide() {
     for (model, min, max) in [(4, 27., 60.), (5, 25.5, 55.5)] {
         let mut r = Run::new(model, 200);

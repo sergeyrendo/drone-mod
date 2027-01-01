@@ -29,7 +29,10 @@ final class SkySight {
     private static final float PANTSIR_SHELL_POWER = 0.5f * 4.0f;
     private static final int WAVE_RADIUS = 5;
     private static final Direction[] FACES=Direction.values();
-    record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied, Vec3 modelPoint) {
+    record Hit(Vec3 point, Entity entity, BlockHitResult block, boolean denied, Vec3 modelPoint, OrientedBox.Part part) {
+        Hit(Vec3 point,Entity entity,BlockHitResult block,boolean denied,Vec3 modelPoint) {
+            this(point,entity,block,denied,modelPoint,null);
+        }
         Hit(Vec3 point,Entity entity,BlockHitResult block,boolean denied) { this(point,entity,block,denied,point); }
         Hit(Vec3 point,Entity entity,BlockHitResult block) { this(point,entity,block,false); }
     }
@@ -62,23 +65,31 @@ final class SkySight {
         Vec3 point = block.getLocation();
         Entity target = null;
         Vec3 modelPoint = null;
+        OrientedBox.Part part = null;
         for (var entity : level.getEntities(sky, new AABB(start, point).inflate(moving ? 5 : 1.5),
                 e -> e.isPickable() && e.isAlive() && !e.isSpectator() && !e.isPassengerOfSameVehicle(sky))) {
             var step = moving ? entity.position().subtract(entity.getPosition(0)) : Vec3.ZERO;
             Vec3 from = step.lengthSqr()<=25 ? start.add(step) : start;
             var bounds = entity.getBoundingBox();
-            // Airframe.Target.clip tests the drone's individual OBBs.
-            var hit = bounds.clip(from,end).orElse(null);
+            // Do not re-classify the hit point after the explosion. Hull and
+            // wing OBBs can overlap, and the first surface determines damage.
+            ModelBounds.Contact contact = null;
+            Vec3 hit;
+            if (entity instanceof Hornet && bounds instanceof ModelBounds model) {
+                contact = model.firstContact(from,end);
+                hit = contact == null ? null : contact.point();
+            } else hit = bounds.clip(from,end).orElse(null);
             if (hit == null || from.distanceToSqr(end)<1e-12) continue;
             Vec3 impact = start.lerp(end,from.distanceTo(hit)/from.distanceTo(end));
             if (start.distanceToSqr(impact)<start.distanceToSqr(point)) {
                 target = entity;
                 modelPoint = hit;
+                part = contact == null ? null : contact.part();
                 point = impact;
             }
         }
         return target == null && block.getType()==HitResult.Type.MISS ? null :
-                new Hit(point,target,target==null ? block : null,false,modelPoint==null ? point : modelPoint);
+                new Hit(point,target,target==null ? block : null,false,modelPoint==null ? point : modelPoint,part);
     }
 
     private static Hit shotSegment(ServerLevel level,SkyRanger sky,Player gunner,Vec3 start,Vec3 end,boolean moving) {
@@ -274,9 +285,9 @@ final class SkySight {
             blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         });
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
-        // without triggering the drone's own secondary warhead.
+        // including the Geran's separate payload zone.
         if (hit.entity() instanceof Hornet hornet) {
-            hornet.puncture(hit.modelPoint(), 2);
+            hornet.intercept(hit.modelPoint(), hit.part(), 2);
         } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();
