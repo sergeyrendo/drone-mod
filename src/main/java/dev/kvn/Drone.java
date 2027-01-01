@@ -91,6 +91,51 @@ public class Drone extends Entity {
         return new ItemStack(KvnMod.DRONE_ITEM.get());
     }
 
+    /** Marks aircraft spawned for target practice, including those already shot down. */
+    static final String TARGET_TAG = "kvn_target";
+    private boolean hanging;
+
+    /** Hang in the air under power, without a pilot, until damage takes the aircraft down. */
+    void hang(Vec3 base, float yaw) {
+        moveTo(base.x, base.y, base.z, yaw, 0);
+        levelFrame();
+        addTag(TARGET_TAG);
+        hanging = true;
+        runEngines();
+    }
+
+    boolean hanging() { return hanging; }
+
+    private boolean holdPosition() {
+        if (!hanging) return false;
+        if (pilot != null || lostControl()) {
+            // The flight model takes over with the engines at their current speed.
+            if (pilot != null) removeTag(TARGET_TAG);
+            hanging = false;
+            flight.restore = true;
+            return false;
+        }
+        setDeltaMovement(Vec3.ZERO);
+        setOnGround(false);
+        runEngines();
+        refreshHull();
+        FlightNoise.engines(this);
+        return true;
+    }
+
+    // Typical cruise or hover speed for each flight preset, in the order of flightModel().
+    private static final int[] TARGET_RPM = {6000, 5400, 7800, 8000, 7500, 7000};
+
+    private void runEngines() {
+        entityData.set(POWER, this instanceof Hornet ? 65 : 50);
+        int rpm = TARGET_RPM[flightModel()];
+        for (int i = 0; i < (this instanceof Hornet ? 1 : 4); i++) {
+            flight.out[12 + i] = brokenRotor(i) ? 0 : rpm;
+            flight.out[38 + i] = (flight.out[38 + i] + flight.out[12 + i] * Mth.TWO_PI / 1200) % Mth.TWO_PI;
+        }
+        syncRotors();
+    }
+
     boolean available(ServerPlayer player) {
         return !netted() && level() == player.level() && (owner == null || owner.equals(player.getUUID()));
     }
@@ -327,11 +372,11 @@ public class Drone extends Entity {
     @Override public boolean canBeCollidedWith() { return isAlive(); }
 
     final void refreshHull() {
-        if (!isRemoved()) setBoundingBox(new ModelBounds(new Airframe(this,1).boxes()));
+        if (!isRemoved()) setBoundingBox(new ModelBounds(new Airframe(this,1).boxes(),true));
     }
 
     boolean fits() {
-        var hull=new ModelBounds(new Airframe(this,1).boxes());
+        var hull=new ModelBounds(new Airframe(this,1).boxes(),true);
         if (!hull.fits(this)) return false;
         setBoundingBox(hull);
         return true;
@@ -551,6 +596,7 @@ public class Drone extends Entity {
             setDeltaMovement(Vec3.ZERO);
             velocity = Vec3.ZERO;
         }
+        if (holdPosition()) return;
         int refresh = this instanceof Hornet ? 5 : 10;
         if (!(this instanceof Mavic) && (!onGround() || velocity.y > 0) && tickCount % refresh == 1) {
             DroneView.loadFlightPath(this, velocity);
@@ -778,6 +824,7 @@ public class Drone extends Entity {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         cutFall=tag.getBoolean("FiberCutFall");
+        hanging=tag.getBoolean("Hanging");
         levelFrame();
         entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
         entityData.set(NETTED, tag.getBoolean("Netted"));
@@ -821,6 +868,7 @@ public class Drone extends Entity {
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         if (cutFall) tag.putBoolean("FiberCutFall",true);
+        if (hanging) tag.putBoolean("Hanging",true);
         if (netted()) tag.putBoolean("Netted", true);
         if (locating() || pilot != null && (this instanceof Swift || getType() == KvnMod.FLYING_DRONE.get()))
             tag.putBoolean("Locator", true);

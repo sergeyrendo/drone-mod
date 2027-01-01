@@ -117,6 +117,11 @@ public final class Swift extends Drone {
         return payload().isEmpty() ? FEET : mount()[0] * UNIT;
     }
 
+    void arm(ItemStack pod) {
+        entityData.set(BATTERY, new ItemStack(KvnMod.SWIFT_BATTERY.get()));
+        entityData.set(PAYLOAD, pod);
+    }
+
     // Entity Y denotes the lowest part, which changes on fitting a pod.
     // On bricks the motor feet stay put while the pod occupies the gap.
     private boolean supportedByBricks() {

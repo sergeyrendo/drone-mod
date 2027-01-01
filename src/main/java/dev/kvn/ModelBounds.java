@@ -18,9 +18,15 @@ import static dev.kvn.OrientedBox.Part.SOCKET;
 public final class ModelBounds extends AABB {
     final List<OrientedBox> boxes;
     private final Vec3 offset;
+    // TaCZ shifts the target five ticks back along its path before clipping a bullet.
+    // Drone.hurt then looks for the same bullet on the actual hull. Keep the rays of an
+    // aircraft on that hull, or no shot can ever hit one that is moving.
+    private final boolean aircraft;
 
-    ModelBounds(List<OrientedBox> boxes) {
-        this(boxes,envelope(boxes),Vec3.ZERO);
+    ModelBounds(List<OrientedBox> boxes) { this(boxes,false); }
+
+    ModelBounds(List<OrientedBox> boxes,boolean aircraft) {
+        this(boxes,envelope(boxes),Vec3.ZERO,aircraft);
     }
 
     private static AABB envelope(List<OrientedBox> boxes) {
@@ -29,20 +35,21 @@ public final class ModelBounds extends AABB {
         return total;
     }
 
-    private ModelBounds(List<OrientedBox> boxes,AABB bounds,Vec3 offset) {
+    private ModelBounds(List<OrientedBox> boxes,AABB bounds,Vec3 offset,boolean aircraft) {
         super(bounds.minX,bounds.minY,bounds.minZ,bounds.maxX,bounds.maxY,bounds.maxZ);
         this.boxes=boxes;
         this.offset=offset;
+        this.aircraft=aircraft;
     }
 
     @Override public AABB inflate(double x,double y,double z) {
-        return new ModelBounds(boxes,super.inflate(x,y,z),offset);
+        return new ModelBounds(boxes,super.inflate(x,y,z),offset,aircraft);
     }
     @Override public AABB expandTowards(double x,double y,double z) {
-        return new ModelBounds(boxes,super.expandTowards(x,y,z),offset);
+        return new ModelBounds(boxes,super.expandTowards(x,y,z),offset,aircraft);
     }
     @Override public AABB move(double x,double y,double z) {
-        return new ModelBounds(boxes,super.move(x,y,z),offset.add(x,y,z));
+        return new ModelBounds(boxes,super.move(x,y,z),offset.add(x,y,z),aircraft);
     }
     @Override public boolean contains(double x,double y,double z) {
         if (!super.contains(x,y,z)) return false;
@@ -91,6 +98,7 @@ public final class ModelBounds extends AABB {
     record Contact(Vec3 point, OrientedBox.Part part) {}
 
     Contact firstContact(Vec3 from,Vec3 to) {
+        var offset=aircraft ? Vec3.ZERO : this.offset;
         Vec3 start=from.subtract(offset),end=to.subtract(offset),best=null;
         OrientedBox.Part part=null;
         var path=new AABB(start,end).inflate(1e-6);

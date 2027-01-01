@@ -114,6 +114,11 @@ public final class Display {
         return Thread.currentThread() == captureThread;
     }
 
+    /** The aircraft carrying the camera would fill its own picture with outlines. */
+    public static boolean onboard(Entity entity) {
+        return capturing() && DroneInput.perspective() == 0 && CAMERA.getEntity() == entity;
+    }
+
     // During the feed pass Minecraft's main camera still points at the operator.
     public static Camera renderCamera() {
         return capturing() ? CAMERA : Minecraft.getInstance().gameRenderer.getMainCamera();
