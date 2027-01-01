@@ -1,0 +1,13 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/darts_white.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/darts_white"
+  },
+  "visibility": {
+    "airframe": false
+  }
+}

@@ -96,6 +96,8 @@ public final class Airframe {
         float[] mounts = SOCKETS;
         Quaternionf attitude;
         if (drone instanceof Hornet wing) {
+            model = wing.variant().geometry();
+            if (wing.hasBooster()) layout = wing.flightTicks() < 0 ? 1 : 2;
             var pose = simulation ? wing.physicsPose() : wing.modelPose(partial);
             base = base.add(pose.offset());
             attitude = pose.rotation();
@@ -140,7 +142,7 @@ public final class Airframe {
 
     static void mounted(List<OrientedBox> result,WingVariant wing,Vec3 pivot,Quaternionf q) {
         double[] data=new double[STRIDE*MAX_PARTS];
-        int n=NativeCore.airframe(wing.model(),-1,0,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
+        int n=NativeCore.airframe(wing.geometry(),1,0,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
         Vec3 base=pivot.subtract(0,wing.pivot(),0);
         for (int i=0;i<n*STRIDE;i+=STRIDE)
             result.add(new OrientedBox(PARTS[(int)data[i]],(int)data[i+1],base,data,i+2));

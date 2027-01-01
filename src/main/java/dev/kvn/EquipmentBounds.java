@@ -32,6 +32,21 @@ final class EquipmentBounds {
 
     static ModelBounds launcher(Launcher frame,double travel,WingVariant loaded) {
         var h=new EquipmentBounds(frame);
+        if (frame.geran()) {
+            var pitch = new Quaternionf().rotationX((float)Math.toRadians(Launcher.GERAN_PITCH));
+            // Platform-Cut, centred between the end caps. Feet rest at y=0.
+            for (int side : new int[]{-1,1}) {
+                h.box(new Vec3(.214*side,1.096,0),new Vec3(.157,.195,4.55),pitch);
+                h.box(new Vec3(.39*side,.047,1.42),new Vec3(.51,.094,.39),new Quaternionf());
+                h.box(new Vec3(.37*side,.047,-1.59),new Vec3(.49,.094,.31),new Quaternionf());
+                h.strut(new Vec3(.39*side,.07,1.42),new Vec3(.244*side,1.49,1.34),.155);
+                h.strut(new Vec3(.37*side,.07,-1.59),new Vec3(.244*side,.56,-1.56),.15);
+            }
+            for (double z : new double[]{-2.05,-1.5,-.75,0,.75,1.4,2.05})
+                h.box(new Vec3(0,1.14+.31625*z,z),new Vec3(.36,.064,.08),pitch);
+            if (loaded != null) Airframe.mounted(h.parts,loaded,h.world(loaded.mount()),new Quaternionf(h.yaw).mul(pitch));
+            return new ModelBounds(h.parts);
+        }
         var pitch=new Quaternionf().rotationX((float)Math.toRadians(Launcher.PITCH));
         h.box(new Vec3(0,1.545,.02),new Vec3(.27,.19,4.85),pitch);
         // Seat the tilted struts inside the feet. A lower endpoint at .025

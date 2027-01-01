@@ -32,7 +32,7 @@ pub struct Aircraft {
 /// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
 /// 30..37 wind speed, deadzone, expo, rates,
 /// charge. 37..46 restored body rates, restore flag, weather and four RPM.
-/// 46 is the net flag. 47 reserved. All vectors are XYZ, range ends exclusive.
+/// 46 is the net flag. 47 is the optional launch effect strength. All vectors are XYZ, range ends exclusive.
 pub fn scenario(model: usize, hz: usize) -> [f64; 48] {
     let mut v = [0.; 48];
     v[0] = model as f64;
@@ -123,6 +123,13 @@ impl Aircraft {
         let mut release = false;
         let mut alpha = DVec3::ZERO;
         let rail = fixed && v[24] < 7. && !net;
+        // A short arcade launch curve supplied by the synced game clock.
+        // Keep the ordinary rail and the other aircraft on their existing path.
+        let boost = if fixed && !net && c.armed && c.broken == 0 && charge > 0. {
+            v[47].clamp(0., 1.)
+        } else {
+            0.
+        };
         let travel_scale = if fixed && !rail && !net && c.armed && c.broken == 0 && charge > 0. {
             WING_SPEED
         } else {
@@ -138,6 +145,9 @@ impl Aircraft {
         let camera_wing = fixed && model != HORNET;
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = camera_wing && (observing || v[25] != 0.) && !rail && !net;
+        if boost > 0. && !rail && !tracking {
+            c.axes.x -= 0.45 * boost * (1. - c.axes.x.abs());
+        }
         if !tracking || observing || !c.armed || v[40] != 0. {
             self.turn_age = 0.;
         }
@@ -217,7 +227,7 @@ impl Aircraft {
             let force = if rail {
                 // Launcher constrains transverse forces for its seven game ticks.
                 load.torque = DVec3::ZERO;
-                b.q * DVec3::Z * (f.mass * 54. + load.force.z)
+                b.q * DVec3::Z * (f.mass * (54. + boost * 14.) + load.force.z)
             } else {
                 b.q * load.force - DVec3::Y * (G * f.mass)
             };
@@ -229,6 +239,9 @@ impl Aircraft {
                 let ramp = 12. * travel_scale;
                 let change = ((target - b.velocity.length()) * 5.).clamp(-ramp, ramp);
                 acceleration += path * (change - acceleration.dot(path));
+            }
+            if boost > 0. && !rail && !tracking {
+                acceleration.y += 7. * boost;
             }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
             if tracking && !release && c.armed {

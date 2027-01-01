@@ -66,13 +66,18 @@ public final class SkyRadar {
     }
 
     public enum Type {
-        MAVIC, HORNET, FPV, PLAYER, MOB, LANCET, BULAVA;
+        MAVIC, HORNET, FPV, PLAYER, MOB, LANCET, BULAVA, DARTS, DARTS_TWIN, MOLNIYA, GERAN_2, GERAN_4;
 
         static Type of(Entity e) {
             if (e instanceof Hornet wing) return switch (wing.variant()) {
                 case HORNET -> HORNET;
                 case LANCET -> LANCET;
                 case BULAVA -> BULAVA;
+                case DARTS_WHITE, DARTS_BLACK -> DARTS;
+                case DARTS_TWIN_WHITE, DARTS_TWIN_BLACK -> DARTS_TWIN;
+                case MOLNIYA_1_LITE -> MOLNIYA;
+                case GERAN_2_WHITE, GERAN_2_BLACK -> GERAN_2;
+                case GERAN_4 -> GERAN_4;
             };
             return e instanceof Mavic ? MAVIC : e instanceof Drone ? FPV
                     : e instanceof Player ? PLAYER : MOB;

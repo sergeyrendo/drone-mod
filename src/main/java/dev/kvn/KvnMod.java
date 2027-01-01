@@ -280,6 +280,7 @@ public final class KvnMod {
                     output.accept(RC_PRO.get());
                     for (var variant : WingVariant.values()) output.accept(variant.aircraftItem());
                     output.accept(LAUNCHER.get());
+                    output.accept(WingVariant.GERAN_4.launcherItem());
                     output.accept(LAPTOP.get());
                     output.accept(MONITOR.get());
                     output.accept(VIDEO_CABLE.get());

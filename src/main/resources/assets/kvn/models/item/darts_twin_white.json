@@ -1,0 +1,111 @@
+{
+  "loader": "neoforge:separate_transforms",
+  "gui_light": "front",
+  "textures": {
+    "particle": "kvn:block/darts_twin_white"
+  },
+  "perspectives": {
+    "gui": {
+      "loader": "neoforge:item_layers",
+      "textures": {
+        "layer0": "kvn:item/darts_twin_white"
+      }
+    }
+  },
+  "base": {
+    "loader": "neoforge:obj",
+    "model": "kvn:models/hornet/darts_twin_white.obj",
+    "automatic_culling": false,
+    "flip_v": true,
+    "ambientocclusion": false,
+    "textures": {
+      "particle": "kvn:block/darts_twin_white"
+    },
+    "display": {
+      "gui": {
+        "rotation": [
+          38,
+          -36,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      },
+      "ground": {
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.23399999999999999,
+          0.23399999999999999,
+          0.23399999999999999
+        ]
+      },
+      "fixed": {
+        "rotation": [
+          38,
+          -36,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      },
+      "firstperson_righthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      },
+      "firstperson_lefthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      },
+      "thirdperson_righthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      },
+      "thirdperson_lefthand": {
+        "rotation": [
+          15,
+          150,
+          0
+        ],
+        "scale": [
+          0.36,
+          0.36,
+          0.36
+        ]
+      }
+    }
+  }
+}

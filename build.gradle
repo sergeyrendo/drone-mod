@@ -80,6 +80,8 @@ neoForge {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                     systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
+                    systemProperty 'kvn.flight.wingModels', project.hasProperty('wingModels').toString()
+                    systemProperty 'kvn.flight.wingBoost', project.hasProperty('wingBoost').toString()
                     systemProperty 'kvn.flight.farCheck', project.hasProperty('farCheck').toString()
                     systemProperty 'kvn.flight.terrainCheck', project.hasProperty('terrainCheck').toString()
                     systemProperty 'kvn.flight.stairCheck', project.hasProperty('stairCheck').toString()

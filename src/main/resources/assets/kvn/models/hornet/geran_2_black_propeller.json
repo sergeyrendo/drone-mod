@@ -1,0 +1,15 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/geran_2_black.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/geran_2_black"
+  },
+  "visibility": {
+    "airframe": false,
+    "booster": false,
+    "saddle": false
+  }
+}

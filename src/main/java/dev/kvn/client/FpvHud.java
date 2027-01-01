@@ -87,8 +87,12 @@ public final class FpvHud {
         } else if (stack.is(KvnMod.LAPTOP.get()) || WingVariant.isEquipment(stack)) {
             event.getToolTip().add(Component.translatable("hint.kvn.hornet.setup").withStyle(ChatFormatting.GREEN));
             if (stack.getItem() instanceof Launcher.Item) {
-                event.getToolTip().add(Component.translatable("hint.kvn.launcher.aircraft").withStyle(ChatFormatting.AQUA));
+                event.getToolTip().add(Component.translatable(stack.is(WingVariant.GERAN_4.launcherItem())
+                        ? "hint.kvn.launcher.geran" : "hint.kvn.launcher.aircraft").withStyle(ChatFormatting.AQUA));
             } else if (!stack.is(KvnMod.HORNET.get())) {
+                var variant = WingVariant.aircraft(stack);
+                if (variant != null) event.getToolTip().add(variant.rail().launcherItem().getDescription().copy()
+                        .withStyle(ChatFormatting.YELLOW));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.camera", DroneInput.OBSERVE.getTranslatedKeyMessage(),
                         DroneInput.IR.getTranslatedKeyMessage()).withStyle(ChatFormatting.AQUA));

@@ -109,9 +109,13 @@ public final class HornetDebris {
         shatter(section,center,burst,burst.rotation(),scatter,rng,size,8);
         shatter(section,tail,burst,burst.rotation(),scatter,rng,size,8);
         if (burst.propeller() && step==1) {
-            var prop=models.getModel(HornetModels.model(burst.variant(), "propeller"));
-            shatter(new HornetSection(prop.getParticleIcon()),HornetSkin.original(prop),burst,
-                    new Quaternionf(burst.rotation()).rotateZ(burst.rotor()),scatter,rng,size,4);
+            for (int i = 0; i < burst.variant().propellers(); i++) {
+                var prop = models.getModel(HornetModels.model(burst.variant(), i == 0 ? "propeller" : "propeller2"));
+                var orientation = new Quaternionf(burst.rotation());
+                if (burst.variant().propellers() == 1) orientation.rotateZ(burst.rotor());
+                shatter(new HornetSection(prop.getParticleIcon()),HornetSkin.original(prop),burst,
+                        orientation,scatter,rng,size,4);
+            }
         }
     }
 
@@ -200,6 +204,15 @@ public final class HornetDebris {
         pieces.addLast(new Piece(faces,burst,rotation,scatter,bounds));
     }
 
+    // The spent pod leaves whole. Use the same ground contacts and cleanup as debris.
+    static void releaseBooster(Hornet wing) {
+        var models = Minecraft.getInstance().getModelManager();
+        var faces = HornetSkin.original(models.getModel(HornetModels.model(wing.variant(), "booster")));
+        if (faces.isEmpty()) return;
+        if (pieces.size() >= LIMIT) pieces.removeFirst();
+        pieces.addLast(new Piece(faces, wing));
+    }
+
     private static final class Piece {
         final List<Face> faces;
         final Vec3 pivot;
@@ -214,6 +227,24 @@ public final class HornetDebris {
         int expires=Integer.MAX_VALUE;
         double ground;
         int settledAt;
+
+        Piece(List<Face> faces, Hornet wing) {
+            this.faces = faces;
+            var bounds = Bounds.of(faces);
+            pivot = bounds.center();
+            var pose = wing.modelPose(0);
+            rotation = new Quaternionf(pose.rotation());
+            thinAxis = new Vector3f().setComponent(bounds.extent().minComponent(), 1);
+            panel = false;
+            pos = previous = wing.getPosition(0).add(0,wing.variant().pivot(),0).add(pose.offset())
+                    .add(new Vec3(rotation.transform(pivot.toVector3f())));
+            velocity = wing.position().subtract(wing.getPosition(0)).scale(.88).add(0,-.12,0);
+            spin = -.065f;
+            tilt = .055f;
+            yaw = .018f;
+            flutter = 0;
+            expires = 20 * 14;
+        }
 
         Piece(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
             this.faces=faces;

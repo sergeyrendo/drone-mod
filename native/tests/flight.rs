@@ -84,6 +84,34 @@ fn envelope() {
     }
 }
 #[test]
+fn booster_climbs_then_returns_to_normal_flight() {
+    for hz in [100, 200, 500] {
+        let launch = |boost: f64| {
+            let mut r = Run::new(5, hz);
+            r.v[10] = 0.;
+            r.v[15] = 0.65;
+            r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(-17.55_f64.to_radians()).to_array());
+            for age in 0..49 {
+                r.v[24] = age as f64;
+                let t = ((49. - age as f64 - 0.5) / 10.).clamp(0., 1.);
+                r.v[47] = boost * t * t * (3. - 2. * t);
+                r.steps(1);
+            }
+            r
+        };
+        let mut lifted = launch(1.);
+        let standard = launch(0.);
+        assert!(lifted.v[6] > standard.v[6] + 6.);
+        assert!(lifted.v[10] > 0.);
+        lifted.v[47] = 0.;
+        lifted.v[24] = 49.;
+        lifted.steps(120);
+        assert!(lifted.v[9].abs() < 0.75);
+        assert!((lifted.v[10] - standard.v[10].hypot(standard.v[9])).abs() < 1.);
+    }
+}
+
+#[test]
 fn x_wings_leave_the_rail_hold_speed_slow_down_and_glide() {
     for (model, min, max) in [(4, 27., 60.), (5, 25.5, 55.5)] {
         let mut r = Run::new(model, 200);

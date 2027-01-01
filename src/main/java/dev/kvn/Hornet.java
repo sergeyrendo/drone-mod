@@ -156,6 +156,21 @@ public final class Hornet extends Drone {
         updateRotation();
     }
 
+    // Game ticks relative to leaving the launcher. START is already synced to spectators.
+    public static final int BOOST_FADE = 39;
+    public static final int BOOST_DROP = 49;
+
+    public boolean hasBooster() {
+        return variant.geran() && entityData.get(START) != 0 && flightTicks() < BOOST_DROP;
+    }
+
+    public float boostPower(float partial) {
+        if (!hasBooster() || awaitingStart() || netted() || damaged()) return 0;
+        float age = flightTicks() + partial;
+        float fade = Mth.clamp((BOOST_DROP - age) / (BOOST_DROP - BOOST_FADE), 0, 1);
+        return Mth.clamp((age + 2) * .5f, 0, 1) * fade * fade * (3 - 2 * fade);
+    }
+
     public boolean awaitingStart() { return entityData.get(START) == Long.MAX_VALUE; }
 
     @Override public Quaternionf orientation(float partial) {

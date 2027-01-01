@@ -227,4 +227,16 @@
 
 Команда `node blockbench/export.mjs` обновит OBJ, MTL и PNG всех моделей из списка экспортёра в `src/main/resources/assets/kvn`. Скрипт рассчитан на меши из треугольников и четырёхугольников с запечёнными поворотами и встроенными PNG. Материалы с одинаковыми именами общие.
 
+## DARTS, «Молния» и «Герань»
+
+Для повторного экспорта установите NumPy и Pillow и выполните `python blockbench/aircraft.py <папка>` из корня проекта. Положите в папку исходные проекты Blockbench с расширением `.bbmodel`. Суффикс `[1]` в имени допускается.
+
+- `DARTS-White`, `DARTS-Black`, `DARTS-Twin-White`, `DARTS-Twin-Black`
+- `Molniya-1-Lite`
+- `Geran-2-White-V6`, `Geran-2-Black-V6`, `Geran-4-M3T-Blend`, `Geran-4-Platform-Cut`
+
+Экспортёр сохраняет модели, атласы, иконки предметов и таблицы OBB в `native/src/wing_parts.rs`. Масштаб задан в `SIZES` из расчёта один блок на метр. Длина измеряется в полётной конфигурации. При перестановке элементов в Blockbench обновите их индексы в `hull`. Для проверки обоих типов установок, камеры и запуска всех восьми вариантов выполните `.\kvn.bat runClient -PflightBench -PwingCheck -PwingModels`.
+
+## Сборка
+
 Для сборки нужны JDK 21 и Rust с Cargo. Выполните `.\kvn.bat build prepareMods` в Windows или `./gradlew build prepareMods` в Linux. JAR появится в `build/libs`, комплект с зависимостями — в `build/mods`. Готовые игровые ресурсы уже входят в репозиторий, запуск экспортёра нужен только после правок в Blockbench.

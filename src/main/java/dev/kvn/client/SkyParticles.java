@@ -78,7 +78,7 @@ public final class SkyParticles {
     private static int blastBudget;
     // Depth-test against the world, but keep the halo, core and smoke from
     // cutting holes in one another when multiple rounds overlap in projection.
-    private static final ParticleRenderType LIGHT = new Sheet(true);
+    static final ParticleRenderType LIGHT = new Sheet(true);
     static final ParticleRenderType GAS = new Sheet(false);
     public static boolean distantSheet(ParticleRenderType sheet) {
         return sheet==GAS || sheet==LIGHT || sheet==SMOKE;
@@ -164,6 +164,11 @@ public final class SkyParticles {
             return s;
         }
         return null;
+    }
+
+    static void boosterSpark(Vec3 p, Vec3 motion, float size) {
+        var spark = emit(SKY_TRACER,p,motion,size,6,0xffb342,.95f);
+        if (spark != null) spark.sparkPhysics();
     }
 
     private static void budget(ClientLevel level) {
@@ -730,6 +735,11 @@ public final class SkyParticles {
         }
 
         boolean oldEnough(int ticks) { return age>=ticks; }
+
+        void sparkPhysics() {
+            hasPhysics = true;
+            gravity = .48f;
+        }
 
         void surfaceFoam() {
             foam=true;

@@ -62,7 +62,12 @@ public class SwiftGameTests {
         } finally {
             NeoForge.EVENT_BUS.unregister(capture);
         }
-        float[] expected={2/1.5f,2,2,2,2/1.5f,2.8f/1.5f,2.4f,2.8f,3.6f};
+        var pods = new float[]{2/1.5f,2.8f/1.5f,2.4f,2.8f,3.6f};
+        int wings = WingVariant.values().length;
+        var expected = new float[1+wings+pods.length];
+        expected[0] = 2/1.5f;
+        java.util.Arrays.fill(expected,1,1+wings,2);
+        System.arraycopy(pods,0,expected,1+wings,pods.length);
         test.assertTrue(radii.size()==expected.length,"Explosion events "+radii);
         for (int i=0;i<expected.length;i++)
             test.assertTrue(Math.abs(radii.get(i)-expected[i])<.0001f,"Unexpected blast strength "+radii);

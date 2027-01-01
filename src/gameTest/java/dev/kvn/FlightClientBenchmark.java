@@ -31,6 +31,11 @@ public final class FlightClientBenchmark {
     private static final boolean FAR = Boolean.getBoolean("kvn.flight.farCheck");
     private static final boolean TERRAIN = Boolean.getBoolean("kvn.flight.terrainCheck");
     private static final boolean STAIRS = Boolean.getBoolean("kvn.flight.stairCheck");
+    private static final boolean BOOST = Boolean.getBoolean("kvn.flight.wingBoost");
+    private static final boolean MODELS = BOOST || Boolean.getBoolean("kvn.flight.wingModels");
+    private static final int MODEL_TICKS = BOOST ? 158 : 120;
+    private static final WingVariant[] IMPORTED = java.util.EnumSet.range(BOOST ? WingVariant.GERAN_2_WHITE : WingVariant.DARTS_WHITE,
+            WingVariant.GERAN_4).toArray(WingVariant[]::new);
     private static final boolean RAIL = Boolean.getBoolean("kvn.flight.railCheck");
     private static double maxTravel;
     private static int stationaryFrames;
@@ -95,6 +100,11 @@ public final class FlightClientBenchmark {
         if (WING) {
             if (mc.screen==null && mc.getOverlay()==null) laptopReady=true;
             if (RAIL || STAIRS) mc.options.hideGui=true;
+            if (MODELS) {
+                int age = ticks % MODEL_TICKS;
+                mc.options.hideGui = age < 25 || age >= 70;
+                mc.options.fov().set(age < 25 || age >= 70 && age <= 85 ? 47 : 70);
+            }
             if (STAIRS) mc.options.fov().set(ticks<99 ? 70 : 30);
             if (!mc.isWindowActive()) mc.setWindowActive(true);
             // Keep real mouse motion out of the scripted camera movements.
@@ -370,20 +380,20 @@ public final class FlightClientBenchmark {
             farCheck(pilot);
             return;
         }
-        if (ticks >= 615 || (ticks == 102 && Boolean.getBoolean("kvn.flight.stopCheck"))) {
+        if (ticks >= (MODELS ? IMPORTED.length * MODEL_TICKS : 615) || (ticks == 102 && Boolean.getBoolean("kvn.flight.stopCheck"))) {
             stopping = true;
             return;
         }
-        int age = ticks % 205;
-        var variant = ticks < 205 ? WingVariant.LANCET : ticks < 410 ? WingVariant.BULAVA : WingVariant.HORNET;
+        int age = ticks % (MODELS ? MODEL_TICKS : 205);
+        var variant = MODELS ? IMPORTED[ticks / MODEL_TICKS] : ticks < 205 ? WingVariant.LANCET : ticks < 410 ? WingVariant.BULAVA : WingVariant.HORNET;
         if (ticks == 0) {
             x = 32;
-            z = 48;
-            level.setDayTime(1000);
+            z = MODELS ? 70 : 48;
+            level.setDayTime(BOOST ? 12900 : 1000);
             for (int i = -29; i <= 12; i++)
-                for (int j = -2; j < 148; j++)
+                for (int j = MODELS ? -15 : -2; j < 148; j++)
                     level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
-            level.setBlockAndUpdate(new BlockPos(x+4, 180, z+3), Blocks.STONE.defaultBlockState());
+            if (!MODELS) level.setBlockAndUpdate(new BlockPos(x+4, 180, z+3), Blocks.STONE.defaultBlockState());
             if (RAIL) pilot.teleportTo(level,x+5.5,180,z+6.,90,1);
             else pilot.teleportTo(level, x+4.5, 181, z+3., 53, 10);
         }
@@ -392,23 +402,37 @@ public final class FlightClientBenchmark {
             for (var old:level.getEntitiesOfClass(SkyRanger.class,pad)) old.discard();
             for (var old:level.getEntitiesOfClass(Hornet.class,pad)) old.discard();
             for (var old:level.getEntitiesOfClass(Launcher.class,pad)) old.discard();
-            rail = KvnMod.LAUNCHER_ENTITY.get().create(level);
+            rail = variant.rail().launcherType().create(level);
+            if (MODELS) {
+                pilot.getAbilities().flying = true;
+                pilot.onUpdateAbilities();
+                pilot.teleportTo(level, x+3.25, 183, z+8.6, 137, 39);
+            }
             if (RAIL) rail.setYRot(180);
             rail.setPos(x+.5, 180, z+6.);
             level.addFreshEntity(rail);
             pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(variant.aircraftItem()));
             rail.interact(pilot, InteractionHand.MAIN_HAND);
-            vehicle = variant == WingVariant.BULAVA ? KvnMod.PANTSIR_ENTITY.get().create(level)
-                    : KvnMod.SKYRANGER_ENTITY.get().create(level);
-            int vehicleZ = variant == WingVariant.HORNET || RAIL ? 89 : 121;
-            vehicle.setPos(x-11., 180, z+vehicleZ);
-            for (int i = -18; i <= -4; i++)
-                for (int j = vehicleZ-7; j <= vehicleZ+7; j++)
-                    level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
-            if (!level.addFreshEntity(vehicle)) throw new AssertionError("Test vehicle missing");
+            if (!MODELS) {
+                vehicle = variant == WingVariant.BULAVA ? KvnMod.PANTSIR_ENTITY.get().create(level)
+                        : KvnMod.SKYRANGER_ENTITY.get().create(level);
+                int vehicleZ = variant == WingVariant.HORNET || RAIL ? 89 : 121;
+                vehicle.setPos(x-11., 180, z+vehicleZ);
+                for (int i = -18; i <= -4; i++)
+                    for (int j = vehicleZ-7; j <= vehicleZ+7; j++)
+                        level.setBlockAndUpdate(new BlockPos(x+i, 179, z+j), Blocks.GRASS_BLOCK.defaultBlockState());
+                if (!level.addFreshEntity(vehicle)) throw new AssertionError("Test vehicle missing");
+            }
             pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         }
-        if (!RAIL) {
+        if (MODELS) {
+            if (age == 21) capture = "mounted-" + variant.id() + ".png";
+            if (age == 22 && capture != null) return;
+            if (age == 23) {
+                if (BOOST) pilot.teleportTo(level, x+6.2, 180, z+7.3, 91, -9);
+                else pilot.teleportTo(level, x+4.8, 180, z+6., 90, 0);
+            }
+        } else if (!RAIL) {
             // The first model may take several server ticks to upload. Wait
             // for a rendered frame before taking and retiring the debug view.
             if (age==12 || age==16) wingInput=age;
@@ -432,14 +456,52 @@ public final class FlightClientBenchmark {
             }
             rail.launch(pilot, laptop);
             fpv = FlightControl.find(level, laptop);
+            if (fpv == null) throw new AssertionError("No link to " + variant + " loaded=" + rail.loaded());
         }
         if (age==59) {
             if (!(fpv instanceof Hornet h) || !h.awaitingStart() || h.power()!=0 || h.telemetry()[12]!=0)
-                throw new AssertionError("Aircraft started without Y");
+                throw new AssertionError("Invalid state before Y " + variant + " entity=" + fpv
+                        + " power=" + fpv.power() + " rpm=" + fpv.telemetry()[12] + " removed=" + fpv.isRemoved());
             startMotor=true;
         }
         if (age==76 && (((Hornet)fpv).awaitingStart() || fpv.telemetry()[12]<500))
             throw new AssertionError("Y failed to start the motor");
+        if (MODELS) {
+            if (age == 49) capture = "camera-" + variant.id() + ".png";
+            if (age == 77) capture = "spool-" + variant.id() + ".png";
+            if (BOOST) {
+                if (age == 83 || age == 85 || age == 87 || age == 89 || age == 91 || age == 93 || age == 95 || age == 116 || age == 128
+                        || age == 133 || age == 135 || age == 137 || age == 140)
+                    capture = "boost-" + variant.id() + "-" + age + ".png";
+                if (age == 100 || age == 142) {
+                    var wing = (Hornet)fpv;
+                    long parts = new Airframe(wing,1).boxes().stream()
+                            .filter(box -> box.part == OrientedBox.Part.RACK).count();
+                    boolean firing = age == 100;
+                    if (wing.hasBooster() != firing || (wing.boostPower(0) > 0) != firing || parts != (firing ? 1 : 0))
+                        throw new AssertionError("Booster phase " + variant + " " + wing.flightTicks() + " boxes=" + parts);
+                    double rise = wing.getY() - rail.getY();
+                    System.out.println("BOOST " + variant + " age=" + wing.flightTicks() + " rise=" + rise + " parts=" + parts);
+                    if (!firing && rise < 10) throw new AssertionError("Missing climb " + variant);
+                }
+            }
+            if (age == (BOOST ? 96 : 87)) cycleView = true;
+            if (age == 100) capture = "follow-" + variant.id() + ".png";
+            if (age == 101 && capture != null) return;
+            if (age == MODEL_TICKS - 15) cycleView = true;
+            if (age == MODEL_TICKS - 12) cycleView = true;
+            if (age == MODEL_TICKS - 8) {
+                if (!(fpv instanceof Hornet wing) || wing.variant() != variant || wing.isRemoved()
+                        || wing.flightTicks() < 10 || wing.distanceTo(rail) < 5)
+                    throw new AssertionError("Launch failed for " + variant);
+                System.out.println("WING LAUNCHED " + variant + " distance=" + wing.distanceTo(rail));
+                FlightControl.stop(pilot.getMainHandItem(), level);
+                fpv.discard();
+                pilot.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            }
+            ticks++;
+            return;
+        }
         if (RAIL) {
             if (age==19 || age>=24 && age<=30 || age==50 || age==78 || age==81 || age>=85 && age<=96 || age==100 || age==114)
                 capture="launch-"+age+".png";

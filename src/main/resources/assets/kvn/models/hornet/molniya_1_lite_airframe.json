@@ -1,0 +1,13 @@
+{
+  "loader": "neoforge:obj",
+  "model": "kvn:models/hornet/molniya_1_lite.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "kvn:block/molniya_1_lite"
+  },
+  "visibility": {
+    "propeller": false
+  }
+}

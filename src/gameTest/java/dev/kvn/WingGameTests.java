@@ -66,6 +66,31 @@ public class WingGameTests {
     }
 
     @GameTest(template = "flight")
+    public static void placeBothLaunchers(GameTestHelper test) {
+        var player = pilot(test);
+        var level = test.getLevel();
+        BlockPos center = test.absolutePos(new BlockPos(7, 2, 7));
+        for (int z = -3; z <= 3; z++)
+            for (int x = -3; x <= 3; x++)
+                level.setBlockAndUpdate(center.offset(x,0,z), Blocks.STONE.defaultBlockState());
+        for (var family : new WingVariant[]{WingVariant.HORNET, WingVariant.GERAN_4}) {
+            for (int yaw = 0; yaw < 360; yaw += 90) {
+                player.setYRot(yaw);
+                var hit = new BlockHitResult(Vec3.atBottomCenterOf(center.above()),Direction.UP,center,false);
+                var item = family.launcherItem();
+                player.setItemInHand(MAIN_HAND,new ItemStack(item));
+                test.assertTrue(item.useOn(new UseOnContext(player,MAIN_HAND,hit)).consumesAction(),
+                        "Cannot place " + family + " at " + yaw);
+                var frame = level.getEntitiesOfClass(Launcher.class, new AABB(center.above()).inflate(1)).getFirst();
+                test.assertTrue(frame.getType() == family.launcherType(), "Wrong platform");
+                frame.interact(player, MAIN_HAND);
+                test.assertTrue(frame.isRemoved() && player.getMainHandItem().is(item), "Wrong item on pickup");
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "flight")
     public static void wingTipsAndGaps(GameTestHelper test) {
         for (var variant : WingVariant.values()) {
             var wing = test.spawn(variant.aircraftType(), 7, 6, 7);
@@ -78,6 +103,12 @@ public class WingGameTests {
                 case HORNET -> new Vec3(23.8, 1.32, .47);
                 case LANCET -> new Vec3(13.45, 9., 2.65);
                 case BULAVA -> new Vec3(18.32, 10.63, -.5);
+                case DARTS_WHITE, DARTS_BLACK, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK -> new Vec3(15.2, 1.1, 5.6);
+                case MOLNIYA_1_LITE -> new Vec3(13.9, .03, 2.4);
+                // Probe just inboard of the upright end plates. A vertical sweep
+                // through the fins would already start inside the banked model.
+                case GERAN_2_WHITE, GERAN_2_BLACK -> new Vec3(21.75, .04, -13.6);
+                case GERAN_4 -> new Vec3(21.75, -.03, -13.7);
             };
             for (int side : new int[]{-1, 1}) {
                 Vec3 local = tip.multiply(side, 1, 1);
@@ -103,8 +134,15 @@ public class WingGameTests {
     @GameTest(template = "flight")
     public static void universalRailAndCancelledLaunch(GameTestHelper test) {
         var player = pilot(test);
-        var frame = test.spawn(KvnMod.LAUNCHER_ENTITY.get(), 7, 3, 7);
         for (var variant : WingVariant.values()) {
+            var wrong = variant.geran() ? WingVariant.HORNET : WingVariant.GERAN_4;
+            var otherRail = test.spawn(wrong.launcherType(), 7, 3, 7);
+            player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
+            otherRail.interact(player, MAIN_HAND);
+            test.assertTrue(!otherRail.loaded() && player.getMainHandItem().is(variant.aircraftItem()),
+                    variant + " went on the wrong frame");
+            otherRail.discard();
+            var frame = test.spawn(variant.rail().launcherType(), 7, 3, 7);
             player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
             frame.interact(player, MAIN_HAND);
             test.assertTrue(frame.readyFor(player) && player.getMainHandItem().isEmpty(), variant + " failed to load");
@@ -135,11 +173,14 @@ public class WingGameTests {
                         && Math.abs(part.rotation.dot(box.rotation)) > .99999f), variant + " moved " + part.part);
             }
             test.assertTrue(mounted.awaitingStart() && craft.power()==0, "Engine running before Y");
+            test.assertTrue(mounted.boostPower(1)==0 && mounted.hasBooster()==variant.geran(),
+                    variant + " invalid booster before Y");
             new FlightControl.StartWing(craft.getId()+1).handle(player);
             test.assertTrue(mounted.awaitingStart(), "Wrong aircraft accepted Y");
             new FlightControl.StartWing(craft.getId()).handle(player);
             test.assertTrue(!mounted.awaitingStart() && mounted.flightTicks()==-Hornet.START_TICKS
                     && craft.power()>0, variant + " did not accept Y");
+            test.assertTrue(mounted.boostPower(1)==0, variant + " booster ignited before spool-up");
             FlightControl.stop(laptop, test.getLevel());
             craft.tick();
             test.assertTrue(craft.isRemoved() && frame.readyFor(player), variant + " lost on cancellation");
@@ -147,6 +188,10 @@ public class WingGameTests {
             frame.interact(player, MAIN_HAND);
             test.assertTrue(!frame.loaded() && player.getMainHandItem().is(variant.aircraftItem()),
                     variant + " unloaded the wrong item");
+            player.setItemInHand(MAIN_HAND, ItemStack.EMPTY);
+            frame.interact(player, MAIN_HAND);
+            test.assertTrue(frame.isRemoved() && player.getMainHandItem().is(variant.rail().launcherItem()),
+                    variant + " returned the wrong rail");
         }
         test.succeed();
     }
@@ -156,13 +201,14 @@ public class WingGameTests {
         var player = pilot(test);
         var old = new CompoundTag();
         old.putBoolean("Loaded", true);
-        for (var variant : WingVariant.values()) {
+        for (var variant : new WingVariant[]{WingVariant.HORNET, WingVariant.LANCET, WingVariant.BULAVA}) {
             var frame = test.spawn(variant.launcherType(), 7, 3, 7);
             frame.readAdditionalSaveData(old);
             player.setItemInHand(MAIN_HAND, ItemStack.EMPTY);
             frame.interact(player, MAIN_HAND);
             test.assertTrue(player.getMainHandItem().is(variant.aircraftItem()), "Lost legacy " + variant);
             for (var other : WingVariant.values()) {
+                if (other.geran()) continue;
                 player.setItemInHand(MAIN_HAND, new ItemStack(other.aircraftItem()));
                 frame.interact(player, MAIN_HAND);
                 test.assertTrue(frame.aircraft().is(other.aircraftItem()), "Legacy rail rejected " + other);

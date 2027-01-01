@@ -36,6 +36,7 @@ public final class HornetModels {
         return model(variant == WingVariant.HORNET ? part : variant.id() + "_" + part);
     }
 
+    private static final ModelResourceLocation PLATFORM = model("geran_4_launcher_airframe");
     private static final ModelResourceLocation BASE = model("keyboard"), LID = model("lid");
     private static final ModelResourceLocation RAIL = model("rail"), CARRIAGE = model("carriage");
     private static final ModelResourceLocation SOCKET = model("usb_socket"), USB = model("usb_plug"), HDMI = model("hdmi_plug");
@@ -44,8 +45,15 @@ public final class HornetModels {
         Minecraft.getInstance().execute(HornetSkin::clear);
         for (var variant : WingVariant.values()) {
             event.register(model(variant, "airframe"));
-            event.register(model(variant, "propeller"));
+            if (variant.propellers() > 0) event.register(model(variant, "propeller"));
+            if (variant.propellers() == 2) event.register(model(variant, "propeller2"));
+            if (variant.geran()) {
+                event.register(model(variant, "mounted"));
+                event.register(model(variant, "booster"));
+                event.register(model(variant, "saddle"));
+            }
         }
+        event.register(PLATFORM);
         event.register(BASE);
         event.register(RAIL);
         event.register(CARRIAGE);
@@ -58,7 +66,7 @@ public final class HornetModels {
     @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
         for (var variant : WingVariant.values()) {
             event.registerEntityRenderer(variant.aircraftType(), context -> new Aircraft(context, variant));
-            event.registerEntityRenderer(variant.launcherType(), Frame::new);
+            if (variant.registersRail()) event.registerEntityRenderer(variant.launcherType(), Frame::new);
         }
         event.registerEntityRenderer(KvnMod.DESK_LAPTOP.get(), Desk::new);
         event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
@@ -72,13 +80,17 @@ public final class HornetModels {
 
     private static class Aircraft extends EntityRenderer<Hornet> {
         private final ItemStack plane;
-        private final ModelResourceLocation body, propeller;
+        private final ModelResourceLocation body, mounted, booster;
+        private final ModelResourceLocation[] props;
 
         Aircraft(EntityRendererProvider.Context context, WingVariant variant) {
             super(context);
             plane = new ItemStack(variant.aircraftItem());
             body = model(variant, "airframe");
-            propeller = model(variant, "propeller");
+            mounted = variant.geran() ? model(variant, "mounted") : body;
+            booster = variant.geran() ? model(variant, "booster") : null;
+            props = new ModelResourceLocation[variant.propellers()];
+            for (int i = 0; i < props.length; i++) props[i] = model(variant, i == 0 ? "propeller" : "propeller2");
             shadowRadius = 0;
         }
 
@@ -87,24 +99,38 @@ public final class HornetModels {
             if (entity.awaitingStart() && !entity.level().getEntitiesOfClass(Launcher.class,
                     new net.minecraft.world.phys.AABB(entity.position(), entity.position()).inflate(3),
                     frame -> frame.displays(entity)).isEmpty()) return;
-            var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),1.86f);
+            var shadow=AircraftShadow.begin(entity,partial,pose,entity.variant().pivot(),entity.variant().geran() ? 2.6f : 1.86f);
             pose.pushPose();
             var modelPose = entity.modelPose(partial);
             var offset = modelPose.offset();
             pose.translate(offset.x, entity.variant().pivot() + offset.y, offset.z);
             pose.mulPose(modelPose.rotation());
+            var shell = entity.flightTicks() < 0 ? mounted : body;
             if (entity.damagePoints() == 0 || entity.distanceToSqr(entityRenderDispatcher.camera.getPosition()) > 96*96
-                    && !SkyRangerClient.observing(entity.getId())) part(plane, body, pose, buffers, light);
-            else HornetSkin.render(entity, body, pose, buffers, light);
-            if (shadow!=null) shadow.model(pose,body);
+                    && !SkyRangerClient.observing(entity.getId())) part(plane, shell, pose, buffers, light);
+            else HornetSkin.render(entity, shell, pose, buffers, light);
+            if (shadow!=null) shadow.model(pose,shell);
+            if (booster != null && shell == body && entity.hasBooster()) {
+                part(plane, booster, pose, buffers, light);
+                if (shadow != null) shadow.model(pose, booster);
+            }
             if (entity.netted()) {
                 var size = entity.variant().extents();
                 ChipaModel.wrap(pose, buffers, light, (float)size.x, (float)size.y, (float)size.z);
             }
             if (!entity.brokenRotor(0)) {
-                pose.mulPose(Axis.ZP.rotation(entity.rotorAngle(0, partial)));
-                if (shadow!=null) shadow.model(pose,propeller);
-                part(plane, propeller, pose, buffers, light);
+                float spin = entity.rotorAngle(0, partial);
+                for (int i = 0; i < props.length; i++) {
+                    pose.pushPose();
+                    double x = props.length == 2 ? (i == 0 ? 5.2 : -5.2) / 16 : 0;
+                    double y = props.length == 2 ? 1.216 / 16 : 0;
+                    pose.translate(x, y, 0);
+                    pose.mulPose(Axis.ZP.rotation(i == 0 ? spin : -spin));
+                    pose.translate(-x, -y, 0);
+                    if (shadow != null) shadow.model(pose, props[i]);
+                    part(plane, props[i], pose, buffers, light);
+                    pose.popPose();
+                }
             }
             pose.popPose();
             if (shadow!=null) shadow.draw(entity,pose,buffers);
@@ -117,6 +143,7 @@ public final class HornetModels {
     private static class Frame extends EntityRenderer<Launcher> {
         private static final double CENTER = 18. / 16;
         private final ItemStack frame = new ItemStack(KvnMod.LAUNCHER.get());
+        private final ItemStack platform = new ItemStack(WingVariant.GERAN_4.launcherItem());
 
         Frame(EntityRendererProvider.Context context) {
             super(context);
@@ -131,26 +158,50 @@ public final class HornetModels {
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-entity.getYRot()));
             pose.translate(0,CENTER,0);
-            part(frame,RAIL,pose,buffers,light);
-            if (shadow!=null) shadow.model(pose,RAIL);
-            pose.pushPose();
-            double slide = entity.slide(partial);
-            double slope = Math.toRadians(-Launcher.PITCH);
-            pose.translate(0,slide*Math.sin(slope),slide*Math.cos(slope));
-            part(frame,CARRIAGE,pose,buffers,light);
-            if (shadow!=null) shadow.model(pose,CARRIAGE);
-            pose.popPose();
+            if (entity.geran()) {
+                part(platform, PLATFORM, pose, buffers, light);
+                if (shadow != null) shadow.model(pose, PLATFORM);
+                // Retract the telescoping support into the rails as the pod passes over it.
+                var launched = entity.departingAircraft();
+                if (launched != null) {
+                    var type = launched.variant();
+                    var mount = type.mount();
+                    float u = Math.clamp((launched.flightTicks() + partial) / 4f, 0f, 1f);
+                    float drop = u*u*(3-2*u);
+                    pose.pushPose();
+                    pose.translate(mount.x, mount.y - CENTER, mount.z);
+                    pose.mulPose(Axis.XP.rotationDegrees(type.pitch()));
+                    pose.translate(0, (type == WingVariant.GERAN_4 ? -4.55 : -9.65) / 16 * drop, 0);
+                    pose.scale(1, Math.max(.001f,1-drop), 1);
+                    var saddle = model(type, "saddle");
+                    if (shadow != null) shadow.model(pose, saddle);
+                    part(launched.getPickResult(), saddle, pose, buffers, light);
+                    pose.popPose();
+                }
+            } else {
+                part(frame,RAIL,pose,buffers,light);
+                if (shadow!=null) shadow.model(pose,RAIL);
+                pose.pushPose();
+                double slide = entity.slide(partial);
+                double slope = Math.toRadians(-Launcher.PITCH);
+                pose.translate(0,slide*Math.sin(slope),slide*Math.cos(slope));
+                part(frame,CARRIAGE,pose,buffers,light);
+                if (shadow!=null) shadow.model(pose,CARRIAGE);
+                pose.popPose();
+            }
             if (variant != null && (waiting==null || Display.renderCamera().getEntity()!=waiting
                     || DroneInput.perspective()!=0)) {
                 var mount = variant.mount();
                 pose.translate(mount.x, mount.y - CENTER, mount.z);
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
-                if (shadow!=null) {
-                    shadow.model(pose,model(variant,"airframe"));
-                    shadow.model(pose,model(variant,"propeller"));
+                var body = model(variant, variant.geran() ? "mounted" : "airframe");
+                if (shadow != null) shadow.model(pose, body);
+                part(plane, body, pose, buffers, light);
+                for (int i = 0; i < variant.propellers(); i++) {
+                    var prop = model(variant, i == 0 ? "propeller" : "propeller2");
+                    if (shadow != null) shadow.model(pose, prop);
+                    part(plane, prop, pose, buffers, light);
                 }
-                part(plane,model(variant,"airframe"),pose,buffers,light);
-                part(plane,model(variant,"propeller"),pose,buffers,light);
             }
             pose.popPose();
             if (shadow!=null) shadow.draw(entity,pose,buffers);

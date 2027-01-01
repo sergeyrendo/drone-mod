@@ -25,7 +25,10 @@ import java.util.UUID;
 /** A reusable frame. The loaded item becomes a flight entity only when the pilot starts it. */
 public final class Launcher extends Entity {
     public static final float PITCH = -14.84f;
+    static final float GERAN_PITCH = -17.55f;
     private final WingVariant legacyVariant;
+    public boolean geran() { return legacyVariant == WingVariant.GERAN_4; }
+    private boolean accepts(WingVariant wing) { return wing != null && geran() == wing.geran(); }
     private static final EntityDataAccessor<ItemStack> AIRCRAFT =
             SynchedEntityData.defineId(Launcher.class, EntityDataSerializers.ITEM_STACK);
     private UUID owner;
@@ -38,6 +41,7 @@ public final class Launcher extends Entity {
     Launcher(EntityType<? extends Launcher> type, Level level, WingVariant variant) {
         super(type, level);
         this.legacyVariant = variant;
+        setBoundingBox(makeBoundingBox());
     }
 
     public ItemStack aircraft() { return entityData.get(AIRCRAFT); }
@@ -54,7 +58,8 @@ public final class Launcher extends Entity {
             if (player == null || context.getClickedFace() != Direction.UP || !level.mayInteract(player, pos)
                     || !player.mayUseItemAt(pos, Direction.UP, context.getItemInHand())) return InteractionResult.FAIL;
             if (level.isClientSide) return InteractionResult.SUCCESS;
-            Launcher frame = KvnMod.LAUNCHER_ENTITY.get().create(level);
+            var family = this == WingVariant.GERAN_4.launcherItem() ? WingVariant.GERAN_4 : WingVariant.HORNET;
+            Launcher frame = family.launcherType().create(level);
             if (frame == null) return InteractionResult.FAIL;
             frame.owner = player.getUUID();
             frame.setYRot(player.getDirection().toYRot());
@@ -108,7 +113,7 @@ public final class Launcher extends Entity {
     }
 
     @Override public boolean isPickable() { return true; }
-    @Override public ItemStack getPickResult() { return new ItemStack(KvnMod.LAUNCHER.get()); }
+    @Override public ItemStack getPickResult() { return new ItemStack(legacyVariant.rail().launcherItem()); }
     public boolean loaded() { return !aircraft().isEmpty(); }
 
     // The controller creates a live entity for the video feed before Y.
@@ -116,6 +121,14 @@ public final class Launcher extends Entity {
     public Hornet waitingAircraft() {
         int id=entityData.get(RIDER);
         return id>=0 && level().getEntity(id) instanceof Hornet wing && wing.awaitingStart() ? wing : null;
+    }
+
+    public Hornet departingAircraft() {
+        long release = entityData.get(RELEASE);
+        if (!geran() || loaded() || release == Long.MIN_VALUE) return null;
+        long elapsed = level().getGameTime() - release;
+        if (elapsed < 0 || elapsed >= 4) return null;
+        return level().getEntity(entityData.get(RIDER)) instanceof Hornet wing && wing.hasBooster() ? wing : null;
     }
 
     public boolean displays(Hornet wing) {
@@ -145,6 +158,10 @@ public final class Launcher extends Entity {
             player.setItemInHand(hand, loaded() ? aircraft().copy() : getPickResult());
             if (loaded()) entityData.set(AIRCRAFT, ItemStack.EMPTY);
             else discard();
+        } else if (!accepts(WingVariant.aircraft(held))) {
+            player.displayClientMessage(Component.translatable("kvn.wing.frame_required",
+                    WingVariant.aircraft(held).rail().launcherItem().getDescription()), true);
+            return InteractionResult.FAIL;
         } else if (!loaded()) {
             entityData.set(RELEASE, Long.MIN_VALUE);
             entityData.set(RIDER, -1);
@@ -186,7 +203,7 @@ public final class Launcher extends Entity {
 
     void launch(ServerPlayer player, ItemStack laptop) {
         var variant = WingVariant.aircraft(aircraft());
-        if (!accessible(player) || variant == null) {
+        if (!accessible(player) || !accepts(variant)) {
             player.displayClientMessage(Component.translatable("kvn.hornet.unavailable"), true);
             return;
         }
@@ -229,6 +246,7 @@ public final class Launcher extends Entity {
 
     /** Travel along the inclined beam in model space, before rotating into the world. */
     public double slide(float partial) {
+        if (geran()) return 0;
         long releaseTick = entityData.get(RELEASE);
         if (releaseTick == Long.MIN_VALUE || loaded()) return 0;
         double age = level().getGameTime()-releaseTick+partial;
@@ -263,7 +281,7 @@ public final class Launcher extends Entity {
         // Before protocol 30, the entity type identified the aircraft.
         var stack = ItemStack.parseOptional(registryAccess(), tag.getCompound("Aircraft"));
         if (!tag.contains("Aircraft") && tag.getBoolean("Loaded")) stack = new ItemStack(legacyVariant.aircraftItem());
-        entityData.set(AIRCRAFT, WingVariant.aircraft(stack) == null ? ItemStack.EMPTY : stack.copyWithCount(1));
+        entityData.set(AIRCRAFT, accepts(WingVariant.aircraft(stack)) ? stack.copyWithCount(1) : ItemStack.EMPTY);
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
         busyUntil = tag.getLong("BusyUntil");
         setBoundingBox(makeBoundingBox());

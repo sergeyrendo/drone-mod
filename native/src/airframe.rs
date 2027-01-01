@@ -21,6 +21,13 @@ const HORNET: i32 = 2;
 const SWIFT: i32 = 3;
 const LANCET: i32 = 4;
 const BULAVA: i32 = 5;
+// Geometry IDs only. The flight model IDs are independent.
+const DARTS: i32 = 6;
+const DARTS_TWIN: i32 = 7;
+const MOLNIYA: i32 = 8;
+const GERAN_2: i32 = 9;
+const GERAN_4: i32 = 10;
+include!("wing_parts.rs");
 pub(crate) const STRIDE: usize = 24;
 pub(crate) const MAX_PARTS: usize = 45; // Fully loaded Mavic: 22 body parts + 23 rack parts.
 pub(crate) const SOCKET: f64 = Part::Socket as u8 as f64;
@@ -136,7 +143,7 @@ impl<'a> Frame<'a> {
         let (origin, unit) = match model {
             MAVIC => (4.9, 1. / 40.),
             HORNET => (6.02, 1. / 16.),
-            LANCET | BULAVA => (6., 1. / 16.),
+            LANCET..=GERAN_4 => (6., 1. / 16.),
             SWIFT => (0., 1. / 24.),
             _ => (16., scale as f64 / 32.),
         };
@@ -177,6 +184,44 @@ impl<'a> Frame<'a> {
             dst[21 + i] = axes[0][i].abs() * half[0]
                 + axes[1][i].abs() * half[1]
                 + axes[2][i].abs() * half[2];
+        }
+    }
+
+    fn imported_wing(&mut self, model: i32, layout: i32) {
+        let parts = match model {
+            DARTS => DARTS_PARTS,
+            DARTS_TWIN => DARTS_TWIN_PARTS,
+            MOLNIYA => MOLNIYA_1_LITE_PARTS,
+            GERAN_2 => GERAN_2_PARTS,
+            GERAN_4 => GERAN_4_PARTS,
+            _ => unreachable!(),
+        };
+        let fittings = match model {
+            GERAN_2 => GERAN_2_MOUNT_PARTS,
+            GERAN_4 => GERAN_4_MOUNT_PARTS,
+            _ => &[],
+        };
+        let mount = match layout {
+            1 => fittings, // on the launcher, including the rest
+            2 if !fittings.is_empty() => &fittings[..1], // only the pod travels with the aircraft
+            _ => &[],
+        };
+        for &(part, index, mut center, size) in parts.iter().chain(mount) {
+            center[1] += self.origin;
+            if let Blade = part {
+                // The existing flight preset has one shared motor channel.
+                // Each blade pair rotates about its own mesh centre.
+                if self.broken & 1 == 0 {
+                    let angle = if index == 0 {
+                        self.spin[0]
+                    } else {
+                        -self.spin[0]
+                    };
+                    self.oriented(Blade, 0, center, size, Rotation::Z(angle));
+                }
+            } else {
+                self.add(part, index, center, size);
+            }
         }
     }
 
@@ -564,6 +609,7 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_airframe(
         HORNET => frame.hornet(),
         LANCET => frame.lancet(),
         BULAVA => frame.bulava(),
+        DARTS..=GERAN_4 => frame.imported_wing(model, layout),
         SWIFT => {
             let Some(mount) = read_float(env, mounts) else {
                 return 0;
@@ -655,13 +701,22 @@ mod tests {
             (HORNET, mesh!("propeller")),
             (LANCET, mesh!("lancet")),
             (BULAVA, mesh!("bulava")),
+            (DARTS, mesh!("darts_white")),
+            (DARTS, mesh!("darts_black")),
+            (DARTS_TWIN, mesh!("darts_twin_white")),
+            (DARTS_TWIN, mesh!("darts_twin_black")),
+            (MOLNIYA, mesh!("molniya_1_lite")),
+            (GERAN_2, mesh!("geran_2_white")),
+            (GERAN_2, mesh!("geran_2_black")),
+            (GERAN_4, mesh!("geran_4")),
         ] {
             let mut data = [0.; MAX_PARTS * STRIDE];
             let mut frame = Frame::new(&mut data, model, IDENTITY, 1., [0.; 4], 0);
             match model {
                 HORNET => frame.hornet(),
                 LANCET => frame.lancet(),
-                _ => frame.bulava(),
+                BULAVA => frame.bulava(),
+                _ => frame.imported_wing(model, 1),
             }
             let (count, origin) = (frame.count, frame.origin);
             let mut vertices = 0;

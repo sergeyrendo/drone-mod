@@ -90,6 +90,8 @@ final class NativeFlight implements AutoCloseable {
         in[41] = d.level().getRainLevel(1) + d.level().getThunderLevel(1);
         System.arraycopy(out, 12, in, 42, 4);
         in[46] = d.netted() ? 1 : 0;
+        // Identical launch envelope for server simulation and client prediction.
+        in[47] = d instanceof Hornet h && h.flightTicks() >= 0 ? h.boostPower(.5f) : 0;
     }
 
     private void course(Drone d, Vec3 position) {

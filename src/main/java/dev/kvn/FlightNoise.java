@@ -18,8 +18,8 @@ public final class FlightNoise {
         public static Source of(Drone drone) {
             if (drone instanceof Hornet wing) return switch (wing.variant()) {
                 case HORNET -> HORNET;
-                case LANCET -> LANCET;
-                case BULAVA -> BULAVA;
+                case LANCET, DARTS_WHITE, DARTS_BLACK, MOLNIYA_1_LITE -> LANCET;
+                case BULAVA, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, GERAN_2_WHITE, GERAN_2_BLACK, GERAN_4 -> BULAVA;
             };
             return drone instanceof Mavic ? MAVIC : drone instanceof Swift ? SWIFT : KVN;
         }
@@ -60,8 +60,8 @@ public final class FlightNoise {
         public static Blast wing(WingVariant variant) {
             return switch (variant) {
                 case HORNET -> WING;
-                case LANCET -> LANCET;
-                case BULAVA -> BULAVA;
+                case LANCET, DARTS_WHITE, DARTS_BLACK, MOLNIYA_1_LITE -> LANCET;
+                case BULAVA, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, GERAN_2_WHITE, GERAN_2_BLACK, GERAN_4 -> BULAVA;
             };
         }
 

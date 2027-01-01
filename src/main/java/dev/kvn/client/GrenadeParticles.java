@@ -24,8 +24,11 @@ public final class GrenadeParticles {
     @SubscribeEvent
     public static void register(RegisterParticleProvidersEvent event) {
         for (var entry : java.util.List.of(KvnMod.FLASH, KvnMod.FLAME, KvnMod.SMOKE, KvnMod.DEBRIS, KvnMod.SPARK)) {
-            event.registerSpriteSet(entry.get(), sprites -> (type, level, x, y, z, dx, dy, dz) ->
-                    new Sprite(level, x, y, z, dx, dy, dz, sprites, type));
+            event.registerSpriteSet(entry.get(), sprites -> {
+                if (entry == KvnMod.FLAME) GeranBoost.flare = sprites;
+                return (type, level, x, y, z, dx, dy, dz) ->
+                        new Sprite(level, x, y, z, dx, dy, dz, sprites, type);
+            });
         }
     }
 
