@@ -95,7 +95,7 @@ public final class FpvHud {
                         .withStyle(ChatFormatting.YELLOW));
                 event.getToolTip().add(Component.translatable("hint.kvn.wing.speed").withStyle(ChatFormatting.AQUA));
                 if (variant != null && variant.geran()) {
-                    event.getToolTip().add(Component.translatable("hint.kvn.wing.jet",
+                    event.getToolTip().add(Component.translatable(variant == WingVariant.GERAN_4 ? "hint.kvn.wing.direct" : "hint.kvn.wing.jet",
                             DroneInput.OBSERVE.getTranslatedKeyMessage(), DroneInput.IR.getTranslatedKeyMessage())
                             .withStyle(ChatFormatting.AQUA));
                     return;

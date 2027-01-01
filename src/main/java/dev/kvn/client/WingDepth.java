@@ -23,7 +23,7 @@ final class WingDepth {
 
     static void capture(Hornet wing, Matrix4f matrix) {
         var controls = DroneInput.wingControls(wing);
-        if (controls == null || !controls.cursor() || !VoxyView.active()) return;
+        if (controls == null || !controls.canSelect() || !VoxyView.active()) return;
         // Keep one pixel on the GPU even between presses. A tap can start and
         // finish before the next render. Read it back only for a distant click.
         var scene = Minecraft.getInstance().getMainRenderTarget();

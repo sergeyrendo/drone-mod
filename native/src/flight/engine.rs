@@ -142,6 +142,11 @@ impl Aircraft {
             0.
         };
         let geran = matches!(mesh, crate::airframe::GERAN_2 | crate::airframe::GERAN_4);
+        let handling = match mesh {
+            crate::airframe::GERAN_4 => wing::Handling::Jet,
+            crate::airframe::GERAN_2 => wing::Handling::Heavy,
+            _ => wing::Handling::Light,
+        };
         let booster_launch = boost > 0. && geran;
         let travel_scale = if fixed && !rail && !net && c.armed && c.broken == 0 && charge > 0. {
             if speeds.is_some() {
@@ -334,8 +339,9 @@ impl Aircraft {
                     1.
                 } else if geran && self.last_marker.is_some() {
                     // Keep the screen pan independent of the model's speed multiplier.
-                    self.turn_age = (self.turn_age + dt).min(1.3);
-                    let t = self.turn_age / 1.3;
+                    let ease = if handling == wing::Handling::Jet { 0.6 } else { 1.3 };
+                    self.turn_age = (self.turn_age + dt).min(ease);
+                    let t = self.turn_age / ease;
                     t * t * (3. - 2. * t)
                 } else {
                     self.turn_age = (self.turn_age + dt).min(0.35);
@@ -351,7 +357,7 @@ impl Aircraft {
                         * (3. - 2. * t)
                         * travel_scale.max(1. + 2.5 * near * near * (3. - 2. * near))
                 };
-                wing::follow(b, offset, dt, response, geran);
+                wing::follow(b, offset, dt, response, handling);
             }
             spin += b.omega * dt;
             impact.merge(world.solve(

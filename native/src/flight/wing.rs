@@ -80,12 +80,20 @@ pub fn elevons(axes: DVec3, servo: f64) -> (f64, f64) {
     (roll / scale, common / scale)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Handling {
+    Light,
+    Heavy,
+    Jet,
+}
+
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
 /// then level out as the marker approaches the reticle. The normal motor,
 /// drag, gravity and collision steps still determine speed and displacement.
 /// A heavy airframe turns and banks slowly, and pulls harder only when the
-/// point would otherwise end up inside its turning circle.
-pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, heavy: bool) {
+/// point would otherwise end up inside its turning circle. The jet is twice as
+/// fast, so it turns more than twice as quickly to keep a similar circle.
+pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, handling: Handling) {
     let angles = b.angles();
     let horizontal = point.x.hypot(point.z);
     let turn = if horizontal < 0.5 {
@@ -94,12 +102,13 @@ pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, heavy: bool) {
         wrap((-point.x).atan2(point.z) - angles.y)
     };
     let pitch = (-point.y).atan2(horizontal);
-    let bank = (turn * 2.5).clamp(-0.49, 0.49);
-    let (gain, limit, tilt, tilt_limit, settle) = if heavy {
-        let needed = 2.5 * b.velocity.length() * turn.sin().abs() / point.length().max(1.);
-        (1.7, needed.clamp(0.48, 0.85), 2., needed.clamp(0.55, 1.1), 1.9)
-    } else {
-        (2.8, 0.85, 3.2, 1.1, 3.6)
+    let lean = if handling == Handling::Jet { 0.85 } else { 0.49 };
+    let bank = (turn * 2.5).clamp(-lean, lean);
+    let needed = 2.5 * b.velocity.length() * turn.sin().abs() / point.length().max(1.);
+    let (gain, limit, tilt, tilt_limit, settle) = match handling {
+        Handling::Light => (2.8, 0.85, 3.2, 1.1, 3.6),
+        Handling::Heavy => (1.7, needed.clamp(0.48, 0.85), 2., needed.clamp(0.55, 1.1), 1.9),
+        Handling::Jet => (2.8, needed.clamp(1.3, 2.), 3., needed.clamp(0.9, 1.5), 3.2),
     };
     let yaw = angles.y + (turn * gain).clamp(-limit, limit) * dt * response;
     let nose =

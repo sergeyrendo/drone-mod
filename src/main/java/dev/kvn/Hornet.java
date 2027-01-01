@@ -538,6 +538,10 @@ public final class Hornet extends Drone {
 
     @Override protected void command(double[] input, boolean connected, FlightControl.Keys keys) {
         if (burning() || downed()) connected = false;
+        // With the laptop closed, keep the heading towards the mark. Once it is passed
+        // or lost, fly on from there instead of turning back to the heading at closing.
+        if (cruiseDirection != null && hasCourse() && getDeltaMovement().lengthSqr() > .0001)
+            cruiseDirection = getDeltaMovement().normalize();
         if (damaged() || !connected && !ownerAvailable()
                 || entityData.get(TARGET) != -1 && !canLock(lockedTarget())) clearCourse();
         if (!connected || tickCount - lastInput > 5) {

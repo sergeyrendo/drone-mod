@@ -42,9 +42,16 @@ public final class DroneView {
             java.util.Comparator.comparingLong(ChunkPos::toLong), 200);
     private static final TicketType<Integer> CAMERA = TicketType.create("kvn_camera", Integer::compare, 80);
     private static final TicketType<Integer> FLIGHT = TicketType.create("kvn_flight", Integer::compare, 35);
-    // Keep requests alive until the aircraft reaches them, even without a viewer.
+    // Keep requests alive until the aircraft reaches them.
     private static final int LOOKAHEAD = 56;
     private static final TicketType<Integer> ROUTE = TicketType.create("kvn_hornet_route", Integer::compare, LOOKAHEAD + 10);
+    // A narrow strip along the course of every aircraft. New terrain is slow to generate,
+    // so look far ahead but only ask for the columns the airframe can actually reach.
+    private static final int PATH_TICKS = 100, PATH_CHUNKS = 48;
+    // Do not queue more than this many missing columns. A long backlog in new terrain delays
+    // the nearest ones and can keep the world from closing.
+    private static final int PATH_WAITING = 16;
+    private static final TicketType<Integer> PATH = TicketType.create("kvn_path", Integer::compare, 40);
     private static final Map<ServerPlayer, DroneView> LINKS = new HashMap<>();
     private static final Set<UUID> DISTANT = new HashSet<>();
 
@@ -125,13 +132,51 @@ public final class DroneView {
         return true;
     }
 
+    // Columns under a straight line, nearest first, without the one it starts in.
+    static java.util.List<ChunkPos> corridor(Vec3 from, Vec3 course, double length) {
+        double horizontal = course.horizontalDistance();
+        if (horizontal < .05 || length <= 0) return java.util.List.of();
+        var columns = new java.util.LinkedHashSet<ChunkPos>();
+        for (double d = 8; d <= length + 8; d += 8)
+            columns.add(new ChunkPos(Mth.floor(from.x + course.x / horizontal * d) >> 4,
+                    Mth.floor(from.z + course.z / horizontal * d) >> 4));
+        columns.remove(new ChunkPos(Mth.floor(from.x) >> 4, Mth.floor(from.z) >> 4));
+        return java.util.List.copyOf(columns);
+    }
+
+    // An entity is only ticked well inside the loaded area. An aircraft that leaves it on a turn
+    // stops asking for terrain, hangs in place and is unloaded with the chunk. Distance 4 keeps
+    // two chunks around it ticking, more than it can cross before the next call.
+    static void holdPosition(Drone drone) {
+        ((ServerLevel) drone.level()).getChunkSource().addRegionTicket(FLIGHT, drone.chunkPosition(), 4, drone.getId());
+    }
+
+    private static void loadCorridor(Drone drone, Vec3 course, double length) {
+        var chunks = ((ServerLevel) drone.level()).getChunkSource();
+        int index = 0, missing = 0;
+        // A wider and more urgent ticket close by leaves room to turn.
+        for (ChunkPos column : corridor(drone.position(), course, length)) {
+            chunks.addRegionTicket(PATH, column, index++ < 8 ? 2 : 1, drone.getId());
+            if (chunks.getChunkNow(column.x, column.z) == null && ++missing == PATH_WAITING) return;
+        }
+    }
+
     // Independent of the radio. Keep the KVN ticking during a fall or signal loss.
     // Distance 5 ticks entities within three chunks and prepares terrain farther ahead.
     static void loadFlightPath(Drone drone, Vec3 velocity) {
         ChunkPos here = drone.chunkPosition();
         var chunks = ((ServerLevel) drone.level()).getChunkSource();
         boolean hornet = drone instanceof Hornet;
-        if (hornet) chunks.addRegionTicket(FLIGHT, here, 3, drone.getId());
+        if (hornet) holdPosition(drone);
+        double reach = Math.min(velocity.horizontalDistance() * PATH_TICKS, PATH_CHUNKS * 16);
+        loadCorridor(drone, velocity, reach);
+        if (drone instanceof Hornet wing && wing.flightPoint() instanceof Vec3 point) {
+            // The course still has to come round to the mark.
+            Vec3 way = point.subtract(drone.position());
+            loadCorridor(drone, way, Math.min(reach, way.horizontalDistance()));
+        }
+        // The wide strip is for the pilot's picture. Without one it only delays the path itself.
+        if (hornet && !drone.piloted()) return;
         int[] columns = new int[10];
         int count = FlightPhysics.route(columns, drone.getX(), drone.getZ(), velocity.x, velocity.z,
                 hornet ? LOOKAHEAD : 0);
