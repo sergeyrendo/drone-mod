@@ -475,6 +475,10 @@ public class SkyRanger extends Entity {
         return worldPoint(turretPoint(24,47,10,partial),partial);
     }
 
+    public int radarRange() { return SkyRadar.RANGE; }
+    /** Whether the antenna cannot see in this direction at any distance. */
+    boolean radarBlind(Vec3 direction) { return false; }
+
     public Vec3 radarOrigin(float partial) {
         var p = SkyArmor.SCANNER;
         return worldPoint(turretPoint(p.x,p.y+10,p.z,partial),partial);

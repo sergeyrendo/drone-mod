@@ -153,8 +153,9 @@ public final class SkyRadarScreen extends Screen {
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double delta) {
         if (x/scale>=right) scroll=Mth.clamp(scroll-(int)Math.signum(delta),0,Math.max(0,rows.size()-capacity()));
         else if (Math.hypot(x/scale-cx,y/scale-cy)<r) {
-            int index=SkyRadar.SCALES.indexOf(range)+(delta>0 ? -1 : 1);
-            range=SkyRadar.SCALES.get(Mth.clamp(index,0,SkyRadar.SCALES.size()-1));
+            var scales=SkyRadar.scales(sky);
+            int index=scales.indexOf(range)+(delta>0 ? -1 : 1);
+            range=scales.get(Mth.clamp(index,0,scales.size()-1));
         }
         else return false;
         return true;
@@ -369,8 +370,9 @@ public final class SkyRadarScreen extends Screen {
         int size=(split-13)/2;
         button(g,key(RADAR)+"  "+tr("search"),x+3,y+20,size,true,sky.radarOn(),()->power=true);
         button(g,tr("scale")+" "+range,x+size+6,y+20,size,true,false,()->{
-            int index=SkyRadar.SCALES.indexOf(range);
-            range=index==0 ? SkyRadar.RANGE : SkyRadar.SCALES.get(index-1);
+            var scales=SkyRadar.scales(sky);
+            int index=scales.indexOf(range);
+            range=index==0 ? scales.getLast() : scales.get(index-1);
         });
         boolean locked=sky.lockId()>0;
         boolean release=locked && (selected==0 || selected==sky.lockId());

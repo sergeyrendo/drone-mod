@@ -45,7 +45,9 @@ final class SkySight {
     static Hit trace(SkyRanger sky, Vec3 start, Vec3 direction) {
         var level = sky.level();
         int range = 0;
-        while (range < SkyBallistics.RANGE && level.hasChunkAt(BlockPos.containing(start.add(direction.scale(range + 8))))) range += 8;
+        // A requested chunk may still be generating. Reading it would stop the server until it is done.
+        while (range < SkyBallistics.RANGE && SkyRoute.ready(level,start.add(direction.scale(range)),
+                start.add(direction.scale(range + 8)))) range += 8;
         Vec3 end = start.add(direction.scale(range));
         Hit hit = segment(sky,start,end,false);
         return hit == null ? new Hit(end,null,null) : hit;

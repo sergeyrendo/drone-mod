@@ -23,6 +23,8 @@ public final class PantsirMissile extends Projectile {
     private static final int SLOWDOWN=3;
     public static final double MAX_STEP=1300.0/20/SLOWDOWN;
     private static final int MAX_DISTANCE=18_000;
+    // A pole or a tree trunk crossing the beam does not save the target. Cover does.
+    private static final int BLIND_TICKS=10;
     private static final EntityDataAccessor<Long> RAIL=
             SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> LAUNCH_TICK=
@@ -32,7 +34,7 @@ public final class PantsirMissile extends Projectile {
     private Entity target;
     private int releaseAtLaunch;
     private Vec3 course, destination, previousContact;
-    private int age;
+    private int age, unseen;
     private double distance;
 
     public PantsirMissile(EntityType<? extends PantsirMissile> type,Level level) { super(type,level); }
@@ -58,6 +60,16 @@ public final class PantsirMissile extends Projectile {
         yRotO=getYRot();
         setDeltaMovement(course.scale(extension(1)-extension(0)));
         syncRail();
+    }
+
+    /** Called by the launcher every tick. The world does not tick an entity in a chunk that
+     * is not ready, and without this the missile would hang in the air there for good. */
+    void sustain(ServerLevel level) {
+        if (level.isPositionEntityTicking(blockPosition())) return;
+        // Skip Entity.tick, which looks for fluid here and would generate the chunk on the spot.
+        setOldPosAndRot();
+        tickCount++;
+        advance(level);
     }
 
     private void syncRail() {
@@ -127,6 +139,10 @@ public final class PantsirMissile extends Projectile {
             }
             return;
         }
+        advance(server);
+    }
+
+    private void advance(ServerLevel server) {
         if (launcher==null || launcher.level()!=server || tickCount>800*SLOWDOWN || distance>=MAX_DISTANCE) {
             discard();
             return;
@@ -141,10 +157,14 @@ public final class PantsirMissile extends Projectile {
             if (target!=null) previousContact=SkyRadar.center(target,1);
         } else {
             double speed=step(age);
-            // Only an explicit release should cancel a live launch contact.
-            // A missing radar echo can just mean a momentary loss of sight.
+            // The radar guides the missile, so a target that stays in the blind
+            // cone or behind cover is lost for good. A momentary gap is not enough.
             if (target!=null && (releaseAtLaunch!=launcher.radarRelease() || !target.isAlive()
                     || target.level()!=server || target.isSpectator())) target=null;
+            if (target!=null) {
+                unseen=launcher.illuminates(target) ? 0 : unseen+1;
+                if (unseen>=BLIND_TICKS) target=null;
+            }
             Vec3 goal=target!=null ? intercept(start,speed) : manualAim();
             if (goal!=null) {
                 Vec3 toward=goal.subtract(start);
@@ -171,17 +191,22 @@ public final class PantsirMissile extends Projectile {
             return;
         }
         double travelled=distance+start.distanceTo(next);
+        // The launcher carries a guided missile over terrain that isn't loaded, just as
+        // the radar sees through it. Generating the way there would take far longer than
+        // the flight. Around the contact the world is loaded and cover works as usual.
+        boolean guided=target!=null && !launcher.isRemoved();
+        boolean ready=SkyRoute.ready(server,start,next);
         if (travelled<=SkyRadar.RANGE) {
             var ahead=start.add(course.scale(Math.min(4*MAX_STEP,SkyRadar.RANGE-distance)));
             launcher.cannon.route.request(server,launcher,start,ahead);
             if (travelled>24) SkyRoute.follow(server,this,next);
-            if (!SkyRoute.ready(server,start,next)) return;
-        } else if (!SkyRoute.ready(server,start,next) || !server.isPositionEntityTicking(BlockPos.containing(next))) {
+            if (!ready && !guided) return;
+        } else if (!guided && (!ready || !server.isPositionEntityTicking(BlockPos.containing(next)))) {
             // Long shots are allowed only where players already keep the world ticking.
             discard();
             return;
         }
-        var hit=SkySight.segment(launcher,start,next,true);
+        var hit=ready ? SkySight.segment(launcher,start,next,true) : null;
         if (hit==null && !attached && target!=null && SkyRadar.center(target,1).distanceToSqr(next)<0.04)
             hit=new SkySight.Hit(next,target,null);
         if (hit!=null) {

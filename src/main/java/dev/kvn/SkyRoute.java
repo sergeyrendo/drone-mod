@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /** Short-lived chunk requests shared by all rounds of one SkyRanger. */
@@ -14,6 +15,9 @@ final class SkyRoute {
     private static final TicketType<Integer> PATH = TicketType.create("kvn_sky_path",Integer::compare,48);
     private static final TicketType<Integer> CONTACT = TicketType.create("kvn_sky_contact",Integer::compare,20);
     private static final TicketType<Integer> MISSILE = TicketType.create("kvn_pantsir_flight",Integer::compare,12);
+
+    /** Terrain loaded in front of a distant contact, so that it can hide behind a building there. */
+    private static final double COVER = 256;
 
     static void follow(ServerLevel level,PantsirMissile missile,Vec3 next) {
         // A terrain-only ticket is insufficient for a ticking entity.
@@ -42,7 +46,17 @@ final class SkyRoute {
                 request(level,sky,pivot,SkyBallistics.limit(pivot,pivot,ahead));
             }
         }
-        request(level,sky,sky.radarOrigin(1),center);
+        // Up to the gun range the whole beam is kept loaded. Beyond it only both ends
+        // are: a crossing target would otherwise make the server generate every chunk
+        // of a sector several kilometres wide.
+        var radar=sky.radarOrigin(1);
+        var beam=center.subtract(radar);
+        double distance=beam.length();
+        if (distance<=SkyRadar.RANGE) request(level,sky,radar,center);
+        else {
+            request(level,sky,radar,radar.add(beam.scale((SkyRadar.RANGE-COVER)/distance)));
+            request(level,sky,center,center.subtract(beam.scale(COVER/distance)));
+        }
     }
 
     // Terrain requests need FULL only. Crossing the chunk grid instead of sampling
@@ -75,7 +89,7 @@ final class SkyRoute {
 
     private static Vec3 column(Vec3 p) { return new Vec3(p.x/16,0,p.z/16); }
 
-    static boolean ready(ServerLevel level,Vec3 from,Vec3 to) {
+    static boolean ready(Level level,Vec3 from,Vec3 to) {
         var chunks=level.getChunkSource();
         int x=SectionPos.blockToSectionCoord(from.x), z=SectionPos.blockToSectionCoord(from.z);
         if (x==SectionPos.blockToSectionCoord(to.x) && z==SectionPos.blockToSectionCoord(to.z))
