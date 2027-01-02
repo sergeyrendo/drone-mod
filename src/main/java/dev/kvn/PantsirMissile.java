@@ -241,8 +241,7 @@ public final class PantsirMissile extends Projectile {
                 : SoundEvents.GENERIC_EXPLODE);
         blast.getHitPlayers().keySet().forEach(player -> player.hurtMarked=true);
         if (hit.entity() instanceof Hornet hornet && !hornet.isInvulnerable()) {
-            if (hornet.variant().geran()) hornet.intercept(hit.modelPoint(), hit.part(), 4);
-            else hornet.shatter();
+            hornet.missile(hit.modelPoint(), hit.part(), course);
         } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable() && drone.isAlive()) {
             FlightControl.crashed(level,drone);
             drone.discard();

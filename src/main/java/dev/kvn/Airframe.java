@@ -131,11 +131,24 @@ public final class Airframe {
                 attitude.x, attitude.y, attitude.z, attitude.w, mounts, parts);
         boxes = new ArrayList<>(count);
         AABB total = null;
-        for (int i = 0; i < count * STRIDE; i += STRIDE) {
-            var box = part(base, parts, i);
+        int torn = drone instanceof Hornet wing ? wing.torn() : 0;
+        for (int i = 0, n = 0; n < count; n++) {
+            var box = part(base, parts, n * STRIDE);
+            if (torn != 0) {
+                var wing = ((Hornet)drone).variant();
+                double root = wing.wingRoot();
+                box = trim(box, base.add(0, wing.pivot(), 0), attitude, (torn & 2) != 0 ? root : 99, (torn & 1) != 0 ? root : 99,
+                        wing.wingBack(), 99);
+                if (box == null) continue;
+                // Close the gap in the batch that the native rays and sweeps read.
+                System.arraycopy(parts, n * STRIDE, parts, i, STRIDE);
+                System.arraycopy(box.geometry, 0, parts, i + 9, box.geometry.length);
+                if (box.planes() != null) System.arraycopy(box.planes(), 0, parts, i + 24, Taper.PLANES);
+            }
             parts[i + 2] = box.center.x;
             parts[i + 3] = box.center.y;
             parts[i + 4] = box.center.z;
+            i += STRIDE;
             boxes.add(box);
             total = total == null ? box.bounds : total.minmax(box.bounds);
         }
@@ -149,12 +162,58 @@ public final class Airframe {
                 : new OrientedBox(part, index, base, data, i + 2);
     }
 
+    /**
+     * What is left of a part after the airframe broke across a wing or the nose, or null.
+     * Right and left are distances from the centreline. Parts behind the back plane keep their full width.
+     */
+    static OrientedBox trim(OrientedBox box, Vec3 pivot, Quaternionf q, double right, double left, double back, double nose) {
+        var inverse = new Quaternionf(q).conjugate();
+        Vec3 local = OrientedBox.rotate(inverse, box.center.subtract(pivot));
+        if (local.z < back) right = left = 99;
+        // A part that stands across the model's axes stays or goes as a whole. So does a taper
+        // across its length, because the rest would no longer be a wedge.
+        var x = OrientedBox.rotate(inverse, OrientedBox.rotate(box.rotation, new Vec3(1, 0, 0)));
+        var z = OrientedBox.rotate(inverse, OrientedBox.rotate(box.rotation, new Vec3(0, 0, 1)));
+        boolean alongX = Math.abs(x.x) > .999 && !(box instanceof Taper taper && taper.axis() != 0);
+        boolean alongZ = Math.abs(z.z) > .999 && !(box instanceof Taper taper && taper.axis() != 2);
+        double spanX = alongX ? box.half.x : 0, spanZ = alongZ ? box.half.z : 0;
+        double minX = Math.max(local.x - spanX, -right), maxX = Math.min(local.x + spanX, left);
+        double minZ = local.z - spanZ, maxZ = Math.min(local.z + spanZ, nose);
+        double width = maxX - minX, length = maxZ - minZ;
+        if (width < Math.min(.02, 2*spanX) - 1e-9 || length < Math.min(.02, 2*spanZ) - 1e-9) return null;
+        if (width > 2*spanX - 1e-6 && length > 2*spanZ - 1e-6) return box;
+        var center = pivot.add(OrientedBox.rotate(q, new Vec3((minX + maxX) / 2, local.y, (minZ + maxZ) / 2)));
+        return box.cut(center, new Vec3(alongX ? width / 2 : box.half.x, box.half.y, alongZ ? length / 2 : box.half.z), box.part);
+    }
+
     public List<OrientedBox> boxes() { return boxes; }
     public AABB bounds() { return bounds; }
 
     static void mounted(List<OrientedBox> result,WingVariant wing,Vec3 pivot,Quaternionf q) {
+        parked(result,wing,pivot,q,1,0);
+    }
+
+    /** An aircraft without its launcher, booster or control deflection. */
+    static List<OrientedBox> hull(WingVariant wing,Vec3 pivot,Quaternionf q,boolean propeller) {
+        var result=new ArrayList<OrientedBox>();
+        parked(result,wing,pivot,q,-1,propeller ? 0 : 1);
+        return result;
+    }
+
+    // A round passes the camera, the skin of the nose or the wing root before it stops in the charge.
+    private static final double PENETRATION=.65;
+
+    static boolean reachesWarhead(List<OrientedBox> parts,OrientedBox.Part part,Vec3 contact,Vec3 direction) {
+        if (part==POD || part==CAMERA) return true;
+        if (direction.lengthSqr()<1e-12) return false;
+        Vec3 end=contact.add(direction.normalize().scale(PENETRATION));
+        for (var box:parts) if (box.part==POD && (box.contains(contact) || box.pick(contact,end)!=null)) return true;
+        return false;
+    }
+
+    private static void parked(List<OrientedBox> result,WingVariant wing,Vec3 pivot,Quaternionf q,int layout,int broken) {
         double[] data=new double[STRIDE*MAX_PARTS];
-        int n=NativeCore.airframe(wing.geometry(),1,0,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
+        int n=NativeCore.airframe(wing.geometry(),layout,broken,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
         Vec3 base=pivot.subtract(0,wing.pivot(),0);
         for (int i=0;i<n*STRIDE;i+=STRIDE)
             result.add(part(base,data,i));

@@ -2,6 +2,7 @@
 mod contacts;
 mod controller;
 mod engine;
+mod fall;
 mod ffi;
 mod motors;
 mod profile;

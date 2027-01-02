@@ -26,16 +26,16 @@ public class HornetGameTests {
         test.assertTrue(cuts.length==4 && cuts[0]==3072 && cuts[2]==0, "Cut must stay in wing coordinates");
         var saved=craft.saveWithoutId(new CompoundTag());
         craft.puncture(center,2);
+        craft.puncture(center,2);
         test.assertTrue(craft.burning() && craft.damaged() && !craft.isRemoved(),"Expected burning stage");
         craft.readAdditionalSaveData(saved);
-        test.assertTrue(!craft.burning() && craft.damagePoints()==2 && java.util.Arrays.equals(craft.holes(),cuts),
+        test.assertTrue(!craft.burning() && craft.damagePoints()==0 && craft.wingDamage(1)==2 && java.util.Arrays.equals(craft.holes(),cuts),
                 "Reload lost the original hole");
         craft.setInvulnerable(true);
         craft.puncture(wing,2);
-        test.assertTrue(craft.damagePoints()==2,"Invulnerability did not protect skin");
+        test.assertTrue(craft.wingDamage(1)==2,"Invulnerability did not protect skin");
         craft.setInvulnerable(false);
-        craft.puncture(center,2);
-        craft.puncture(wing,2);
+        for (int i=0;i<3;i++) craft.puncture(center,2);
         test.assertTrue(craft.isRemoved(),"Fatal hit should remove the aircraft");
         test.succeed();
     }

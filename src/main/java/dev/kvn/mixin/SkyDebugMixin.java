@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.kvn.Airframe;
 import dev.kvn.Drone;
+import dev.kvn.GeranWreck;
 import dev.kvn.Launcher;
 import dev.kvn.OrientedBox;
 import dev.kvn.client.Display;
@@ -40,12 +41,12 @@ abstract class SkyDebugMixin {
     @Inject(method = "renderHitbox", at = @At("HEAD"), cancellable = true)
     private static void kvn$drawArmor(PoseStack pose, VertexConsumer lines, Entity e, float partial,
                                       float red, float green, float blue, CallbackInfo ci) {
-        if (e instanceof Drone || e instanceof Launcher) {
+        if (e instanceof Drone || e instanceof Launcher || e instanceof GeranWreck) {
             ci.cancel();
             if (Display.onboard(e)) return;
             var origin = e.getPosition(partial);
             var boxes = e instanceof Drone drone ? new Airframe(drone, partial).boxes()
-                    : ((Launcher)e).debugBoxes(partial);
+                    : e instanceof GeranWreck wreck ? wreck.parts() : ((Launcher)e).debugBoxes(partial);
             for (var box : boxes) {
                 if (box.part == OrientedBox.Part.SOCKET) continue; // DroneHitboxes marks the drum slots.
                 int color = switch (box.part) {

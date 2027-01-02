@@ -1,6 +1,7 @@
 use super::{
     contacts::{Impact, World},
     controller::{Command, Controller},
+    fall::{Course, Fall},
     motors::Motors,
     profile::{Frame, HORNET, MAVIC, PROFILES},
     rigid_body::{Body, G, RHO},
@@ -23,6 +24,7 @@ pub struct Aircraft {
     pilot_axes: DVec3,
     turn_age: f64,
     last_marker: Option<DVec3>,
+    course: Course,
     initialized: bool,
 }
 
@@ -32,7 +34,8 @@ pub struct Aircraft {
 /// xyzw attitude, 15..20 collective or normalized speed selection, pitch/yaw/roll
 /// sticks and climb request. Mode 1 on Lancet/Bulava is camera observation.
 /// Fixed wings use the otherwise unused rack layout slot 22 for the geometry ID.
-/// 20..30 damage mask, payload kg, rack layout, heading, launch age, waypoint
+/// 20..30 damage mask (rotors, then the bits of fall.rs), payload kg, rack layout,
+/// heading, launch age, waypoint
 /// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
 /// 30..37 wind speed, deadzone, expo, rates,
 /// charge. 37..46 restored body rates, restore flag, weather and four RPM.
@@ -217,6 +220,10 @@ impl Aircraft {
         } else {
             self.last_marker = None;
         }
+        let fall = Fall::from_mask(c.broken).filter(|_| fixed && !net && !rail);
+        if fall.is_none() {
+            self.course = Course::default();
+        }
         for step in 0..hz / 20 {
             let t = v[4] + dt * step as f64;
             let old_pos = b.position;
@@ -271,8 +278,16 @@ impl Aircraft {
                 let point = (v[25] != 0. && !observing && (!tracking || moving_panels && c.armed)
                     && !release).then_some(p);
                 let mut surface = wing::aerodynamic(b, &f, wing, air, &c, point);
+                if let Some(fall) = fall {
+                    surface.torque = fall.torque(&mut self.course, b, &f, air, dt);
+                }
                 if moving_panels {
-                    self.ailerons.step(&mut surface, wing, air, c.armed, dt);
+                    self.ailerons
+                        .step(&mut surface, wing, air, c.armed || fall.is_some(), dt);
+                }
+                if let Some(fall) = fall {
+                    // The panels flap along, but a broken wing outweighs them.
+                    surface.torque = fall.torque(&mut self.course, b, &f, air, 0.);
                 }
                 load.force += surface.force;
                 // Trim out propeller reaction and its yaw coupling during

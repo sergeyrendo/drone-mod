@@ -3,6 +3,7 @@ package dev.kvn.client;
 import dev.kvn.Airframe;
 import dev.kvn.Drone;
 import dev.kvn.Drum;
+import dev.kvn.GeranWreck;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
 import dev.kvn.KvnMod;
@@ -40,6 +41,31 @@ public final class DroneHitboxes {
         int x=g.guiWidth()/2, y=g.guiHeight()/2+19, half=mc.font.width(name)/2+5;
         g.fill(x-half,y-3,x+half,y+11,0xc4121720);
         g.drawCenteredString(mc.font,name,x,y,type == 0 ? 0xff70ffc8 : 0xffffce72);
+    }
+
+    /** What to do with a downed Geran under the crosshair, and how far the work has come. */
+    @SubscribeEvent
+    public static void wreckHint(RenderGuiEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || mc.screen != null || mc.options.hideGui || !mc.options.getCameraType().isFirstPerson()
+                || mc.player.isSpectator() || !Display.receiver(mc).isEmpty()
+                || !(mc.hitResult instanceof EntityHitResult hit) || !(hit.getEntity() instanceof GeranWreck wreck)
+                || !wreck.resting() || wreck.state() == GeranWreck.State.EMPTY) return;
+        boolean live = wreck.state() == GeranWreck.State.LIVE;
+        boolean tool = GeranWreck.cutters(mc.player.getMainHandItem()) || GeranWreck.cutters(mc.player.getOffhandItem());
+        var use = mc.options.keyUse.getTranslatedKeyMessage();
+        var text = !live ? Component.translatable("kvn.wreck.pull",use)
+                : tool ? Component.translatable("kvn.wreck.cut",use) : Component.translatable("kvn.wreck.live");
+        var g = event.getGuiGraphics();
+        int x=g.guiWidth()/2, y=g.guiHeight()/2+19, half=mc.font.width(text)/2+5;
+        int color = live ? tool ? 0xffffce72 : 0xffff7a5c : 0xff70ffc8;
+        g.fill(x-half,y-3,x+half,y+11,0xc4121720);
+        g.drawCenteredString(mc.font,text,x,y,color);
+        int done = wreck.progress();
+        if (done > 0) {
+            g.fill(x-50,y+14,x+50,y+18,0xc4121720);
+            g.fill(x-49,y+15,x-49+98*done/100,y+17,color);
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)

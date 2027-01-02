@@ -289,7 +289,9 @@ final class SkySight {
         // Drone.hurt ignores explosion damage. Keep the direct intercept,
         // including the Geran's separate payload zone.
         if (hit.entity() instanceof Hornet hornet) {
-            hornet.intercept(hit.modelPoint(), hit.part(), 2);
+            hornet.intercept(hit.modelPoint(), hit.part(), 2, flight);
+        } else if (hit.entity() instanceof GeranWreck wreck && wreck.isAlive()) {
+            wreck.strike(level, hit.modelPoint(), hit.part(), flight);
         } else if (hit.entity() instanceof Drone drone && !drone.isInvulnerable()) {
             FlightControl.crashed(level, drone);
             drone.discard();

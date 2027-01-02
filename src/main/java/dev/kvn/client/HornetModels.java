@@ -70,6 +70,7 @@ public final class HornetModels {
             event.registerEntityRenderer(variant.aircraftType(), context -> new Aircraft(context, variant));
             if (variant.registersRail()) event.registerEntityRenderer(variant.launcherType(), Frame::new);
         }
+        event.registerEntityRenderer(KvnMod.GERAN_WRECK.get(), WreckModel::new);
         event.registerEntityRenderer(KvnMod.DESK_LAPTOP.get(), Desk::new);
         event.registerEntityRenderer(KvnMod.DESK_MONITOR.get(), Desk::new);
     }
@@ -108,7 +109,7 @@ public final class HornetModels {
             pose.translate(offset.x, entity.variant().pivot() + offset.y, offset.z);
             pose.mulPose(modelPose.rotation());
             var shell = entity.flightTicks() < 0 ? mounted : body;
-            boolean damaged = entity.damagePoints() != 0;
+            boolean damaged = entity.scarred();
             float angle = entity.aileronAngle(partial);
             float pitch = entity.elevonAngle(partial);
             if (!damaged && angle == 0 && pitch == 0 && !entity.variant().geran()) part(plane, shell, pose, buffers, light);
@@ -206,8 +207,8 @@ public final class HornetModels {
                 pose.mulPose(Axis.XP.rotationDegrees(variant.pitch()));
                 var body = model(variant, variant.geran() ? "mounted" : "airframe");
                 if (shadow != null) shadow.model(pose, body);
-                if (waiting!=null && (variant.geran() || waiting.damagePoints()!=0))
-                    HornetSkin.render(waiting,body,pose,buffers,light,waiting.damagePoints()!=0,0,0,partial);
+                if (waiting!=null && (variant.geran() || waiting.scarred()))
+                    HornetSkin.render(waiting,body,pose,buffers,light,waiting.scarred(),0,0,partial);
                 else part(plane, body, pose, buffers, light);
                 for (int i = 0; i < variant.propellers(); i++) {
                     var prop = model(variant, i == 0 ? "propeller" : "propeller2");

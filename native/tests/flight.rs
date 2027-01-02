@@ -747,3 +747,51 @@ fn gerans_follow_the_mouse_without_swinging_past_it() {
         }
     }
 }
+
+// Keep the order of fall.rs and FallPattern.java.
+const PATTERNS: [&str; 8] = ["dive", "spiral", "spin", "flat", "roll", "tumble", "leaf", "zoom"];
+
+#[test]
+fn every_wing_comes_down_in_every_fall_pattern() {
+    // Cruise of every mesh, and a target that hung still until it was hit.
+    for (model, mesh, speed) in [
+        (2, 2., 30.),
+        (4, 4., 30.),
+        (5, 5., 28.),
+        (4, 6., 17.),
+        (5, 9., 42.),
+        (5, 10., 90.),
+        (5, 10., 0.),
+    ] {
+        for (i, name) in PATTERNS.iter().enumerate() {
+            let fall = |side: i32| {
+                let mut r = Run::new(model, 200);
+                r.v[3] = 0.;
+                r.v[6] = 1000.;
+                r.v[10] = speed;
+                r.v[15] = 0.;
+                r.v[20] = (16 | (i as i32) << 5 | side << 8 | 1 << 9) as f64;
+                r.v[22] = mesh;
+                r.v[30] = 0.;
+                let (mut spin, mut roll, mut high) = (DVec3::ZERO, 0_f64, 0_f64);
+                for _ in 0..200 {
+                    r.steps(1);
+                    spin = spin.max(DVec3::from_slice(&r.out[6..9]).abs());
+                    roll += r.out[8] * 0.05;
+                    high = high.max(r.v[6] - 1000.);
+                }
+                println!("{name:7} mesh {mesh} from {speed} m/s: up {high:.0} down {:.0} v={:.0?} nose {:.0} turns {:.1} spin {spin:.1?}",
+                    1000. - r.v[6], &r.out[..3], r.out[9], roll / std::f64::consts::TAU);
+                (r, spin, roll)
+            };
+            let (right, spin, roll) = fall(0);
+            let (left, _, back) = fall(1);
+            assert!(right.v[6] < 960., "{name} mesh {mesh} stayed at {}", right.v[6]);
+            assert!(right.v[9] < -8. && left.v[6] < 960.);
+            assert!((roll + back).abs() < 0.2, "{name} is not mirrored: {roll} {back}");
+            if *name == "roll" {
+                assert!(roll > 6. && spin.z > 1.5 + 0.06 * speed, "{name} mesh {mesh} rolled {roll}");
+            }
+        }
+    }
+}

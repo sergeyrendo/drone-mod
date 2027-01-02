@@ -136,6 +136,8 @@ public final class SkyParticles {
         }
     }
 
+    static SpriteSet clusters() { return blastTextures; }
+
     public static void ground(dev.kvn.GroundBurst burst) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || blastTextures==null) return;
@@ -151,6 +153,7 @@ public final class SkyParticles {
         powder.clear();
         SkyBlast.clear();
         DronePlume.clear();
+        AirframeFire.clear();
         SkyDust.clear();
         SmokeLoad.clear();
         lastTick=0;

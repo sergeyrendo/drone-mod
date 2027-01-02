@@ -109,6 +109,27 @@ public enum WingVariant {
             default -> null;
         };
     }
+    /** Distance from the centreline at which a shot-off wing parts from the hull. */
+    public double wingRoot() {
+        return switch (this) {
+            case HORNET -> .42;
+            case LANCET -> .3;
+            case BULAVA -> .36;
+            case DARTS_TWIN_WHITE, DARTS_TWIN_BLACK -> 1.0; // Outboard of the two motors.
+            case GERAN_2_WHITE, GERAN_2_BLACK, GERAN_4 -> .62;
+            default -> .55;
+        };
+    }
+    /** The tail surfaces behind this plane stay when a wing goes. */
+    public double wingBack() {
+        return switch (this) {
+            case HORNET -> -.6;
+            case DARTS_WHITE, DARTS_BLACK, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, MOLNIYA_1_LITE -> -.45;
+            default -> -99;
+        };
+    }
+    /** Severity of hits that one wing takes before it breaks off. A rifle round counts 1 to 3. */
+    public int wingStrength() { return geran() ? 12 : 8; }
     public boolean geran() { return geometry == 9 || geometry == 10; }
     public boolean fpvWing() {
         return switch (this) {

@@ -24,6 +24,7 @@ final class NativeFlight implements AutoCloseable {
         } catch (NumberFormatException ignored) {}
         return 2.2;
     }
+    // controller.rs: bit above the four rotors. The wing dives instead of gliding.
     private long id;
     private Cleaner.Cleanable cleanup;
     final FlightContacts contacts = new FlightContacts();
@@ -71,7 +72,8 @@ final class NativeFlight implements AutoCloseable {
         in[17] = keys == null ? 0 : keys.yawStick();
         in[18] = keys == null ? 0 : keys.rollStick();
         in[19] = 0;
-        in[20] = d.brokenRotors() | (d.tangled() ? 1 << d.cableRotor() : 0);
+        in[20] = d.brokenRotors() | (d.tangled() ? 1 << d.cableRotor() : 0)
+                | (d instanceof Hornet h ? h.fallMask() : 0);
         in[21] = d instanceof Swift s && s.payload().getItem() instanceof Swift.Pod pod ? pod.mass : 0;
         // Fixed wings share flight presets but use distinct in-game speed ranges.
         in[22] = d instanceof Mavic m ? m.layout() : d instanceof Hornet h ? h.variant().geometry() : -1;

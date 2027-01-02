@@ -16,6 +16,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -49,7 +50,8 @@ public final class Hornet extends Drone {
     private double meanWind;
     private static final EntityDataAccessor<CompoundTag> DAMAGE =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.COMPOUND_TAG);
-    private static final int FAILURE = 6;
+    private static final int BURN = 4, FAILURE = 6, TEAR = 4;
+    static final int MAX_HOLES = 24;
     private static final EntityDataAccessor<Integer> TARGET =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.INT);
     // Head azimuth and elevation in model space. Independent from the flight commands.
@@ -92,9 +94,20 @@ public final class Hornet extends Drone {
     // A short, immutable history of cuts in model space. Use one entity update
     // per hit so newly tracking clients also see every previous hole.
     public int[] holes() { return entityData.get(DAMAGE).getIntArray("Cuts"); }
+    /** Hits on the hull and the tail. Each wing keeps its own count. */
     public int damagePoints() { return entityData.get(DAMAGE).getInt("Points"); }
-    public boolean burning() { return damagePoints() >= 4; }
+    public int wingDamage(int side) { return entityData.get(DAMAGE).getInt(side > 0 ? "Left" : "Right"); }
+    /** Bit 1: the left wing (+X in the model) is gone. Bit 2: the right wing. */
+    public int torn() {
+        int limit = variant.wingStrength();
+        return (wingDamage(1) >= limit ? 1 : 0) | (wingDamage(-1) >= limit ? 2 : 0);
+    }
+    public boolean scarred() { return holes().length != 0 || torn() != 0; }
+    public boolean burning() { return damagePoints() >= BURN || torn() != 0; }
     @Override public boolean damaged() { return burning() || super.damaged(); }
+
+    /** Hit hard enough to lose control. Netted aircraft fall as a bundle, and an empty battery only ends the thrust. */
+    boolean shotDown() { return !netted() && (burning() || brokenRotor(0)); }
 
     boolean downed() { return variant.geran() && (burning() || brokenRotor(0)); }
 
@@ -110,6 +123,12 @@ public final class Hornet extends Drone {
     }
 
     boolean impact(Airframe.Hit hit, DamageSource source, float amount) {
+        // Fists and blades knock on the skin. Only rounds and blasts go through it.
+        if (!(source.getDirectEntity() instanceof Projectile) && !source.is(DamageTypeTags.IS_PROJECTILE)) {
+            level().playSound(null,hit.point().x,hit.point().y,hit.point().z,KvnMod.AIRFRAME_HIT.near().get(),
+                    SoundSource.NEUTRAL,.18f,1.5f);
+            return true;
+        }
         if (hit.box().part == OrientedBox.Part.POD) {
             recordCut(hit.point(), 3);
             return false;
@@ -118,22 +137,43 @@ public final class Hornet extends Drone {
             if (variant.geran()) puncture(hit.point(), 4);
             return false;
         }
-        puncture(hit.point(), source.is(DamageTypeTags.IS_PROJECTILE) ? Mth.clamp(Mth.ceil(amount / 5),1,3) : 1);
+        if (source.getDirectEntity() instanceof Projectile shot
+                && hitsWarhead(hit.box().part, hit.point(), shot.getDeltaMovement())) {
+            recordCut(hit.point(), 3);
+            detonate((ServerLevel)level(), 0, hit.point(), source.getEntity());
+            return true;
+        }
+        puncture(hit.point(), Mth.clamp(Mth.ceil(amount / 5),1,3));
         return true;
     }
 
     // Splash and proximity fuses have no direct part contact.
     void intercept(Vec3 point, OrientedBox.Part part, int severity) {
+        intercept(point, part, severity, Vec3.ZERO);
+    }
+
+    void intercept(Vec3 point, OrientedBox.Part part, int severity, Vec3 direction) {
         if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable()) return;
-        if (variant.geran() && part == OrientedBox.Part.POD) {
+        if (hitsWarhead(part, point, direction)) {
             recordCut(point, severity);
             detonate(server, 0, point, null);
         } else puncture(point, severity);
     }
 
+    /** A missile leaves nothing to fall. It sets off the warhead or rips the aircraft into scraps. */
+    void missile(Vec3 point, OrientedBox.Part part, Vec3 direction) {
+        if (!(level() instanceof ServerLevel server) || !isAlive() || isInvulnerable()) return;
+        if (part != null && hitsWarhead(part, point, direction) || random.nextBoolean()) detonate(server, 0, point, null);
+        else breakApart(server, HornetBurst.Damage.SCRAPS);
+    }
+
+    private boolean hitsWarhead(OrientedBox.Part part, Vec3 point, Vec3 direction) {
+        return variant.geran() && Airframe.reachesWarhead(new Airframe(this, 1).boxes(), part, point, direction);
+    }
+
     private void recordCut(Vec3 point,int severity) {
+        var old = entityData.get(DAMAGE);
         int[] previous = holes();
-        if (previous.length >= FAILURE*4) return;
         var pose = modelPose(1);
         Vec3 local = OrientedBox.rotate(pose.rotation().conjugate(),
                 point.subtract(position()).subtract(pose.offset()).subtract(0,variant.pivot(),0));
@@ -148,17 +188,83 @@ public final class Hornet extends Drone {
             if (Math.abs(neutral.y)<=hinge.halfHeight()+.012 && neutral.z<0)
                 local=neutral.add(pivot);
         }
-        int[] cuts = java.util.Arrays.copyOf(previous,previous.length+4);
-        int n = previous.length;
-        cuts[n] = (int)Math.round(local.x*4096);
-        cuts[n+1] = (int)Math.round(local.y*4096);
-        cuts[n+2] = (int)Math.round(local.z*4096);
-        cuts[n+3] = Mth.clamp(severity,1,3);
-        int total = Math.min(damagePoints()+severity,variant.geran() ? 4 : FAILURE);
-        var tag = new CompoundTag();
-        tag.putIntArray("Cuts",cuts);
-        tag.putInt("Points",total);
+        var tag = old.copy();
+        // Later rounds still count once the skin holds as many holes as the mesh can afford.
+        if (previous.length < MAX_HOLES*4) {
+            int[] cuts = java.util.Arrays.copyOf(previous,previous.length+4);
+            int n = previous.length;
+            cuts[n] = (int)Math.round(local.x*4096);
+            cuts[n+1] = (int)Math.round(local.y*4096);
+            cuts[n+2] = (int)Math.round(local.z*4096);
+            cuts[n+3] = Mth.clamp(severity,1,3);
+            tag.putIntArray("Cuts",cuts);
+        }
+        if (Math.abs(local.x) > variant.wingRoot() && local.z > variant.wingBack()) {
+            String side = local.x > 0 ? "Left" : "Right";
+            int limit = variant.wingStrength();
+            tag.putInt(side, severity >= TEAR ? limit : Math.min(tag.getInt(side)+severity,limit));
+        } else {
+            tag.putInt("Points",Math.min(damagePoints()+severity,variant.geran() ? BURN : FAILURE));
+        }
+        // The fall follows the hit that brought the aircraft down.
+        if (!shotDown()) tag.putLong("Hit",BlockPos.asLong((int)Math.round(local.x*256),
+                (int)Math.round(local.y*256),(int)Math.round(local.z*256)));
+        int torn = torn();
         entityData.set(DAMAGE,tag);
+        if (torn != torn()) {
+            refreshHull();
+            level().playSound(null,point.x,point.y,point.z,KvnMod.HORNET_PANEL.near().get(),
+                    SoundSource.NEUTRAL,1.3f,.7f);
+        }
+    }
+
+    /** Flight bits of fall.rs. Both sides read the pattern that the server chose. */
+    int fallMask() {
+        if (!shotDown()) return 0;
+        var old = entityData.get(DAMAGE);
+        int fall = old.getInt("Fall");
+        if (fall != 0 || level().isClientSide) return fall;
+        Vec3 hit = new Vec3(0, 0, -1);
+        if (old.contains("Hit")) {
+            long at = old.getLong("Hit");
+            hit = new Vec3(BlockPos.getX(at), BlockPos.getY(at), BlockPos.getZ(at)).scale(1./256);
+        }
+        int torn = torn();
+        int lost = torn == 1 ? 1 : torn == 2 ? -1 : 0;
+        boolean wing = Math.abs(hit.x) > variant.wingRoot() && hit.z > variant.wingBack();
+        fall = FallPattern.choose(hit, lost, wing, -.4*variant.extents().z, getDeltaMovement().length()*20, random);
+        setFall(fall);
+        return fall;
+    }
+
+    private void setFall(int fall) {
+        var tag = entityData.get(DAMAGE).copy();
+        tag.putInt("Fall", fall);
+        entityData.set(DAMAGE, tag);
+    }
+
+    /** Takes a practice target down at its cruising speed. Without a pattern, half of them lose a wing. */
+    void shootDown(FallPattern pattern) {
+        if (!(level() instanceof ServerLevel) || !isAlive() || shotDown()) return;
+        var tag = entityData.get(DAMAGE).copy();
+        int fall = pattern == null ? FallPattern.random(random) : pattern.mask(random.nextBoolean(), random.nextInt(4));
+        if (pattern == null && random.nextBoolean()) {
+            boolean left = random.nextBoolean();
+            tag.putInt(left ? "Left" : "Right", variant.wingStrength());
+            fall = 0;
+            tag.putLong("Hit", BlockPos.asLong(left ? 256 : -256, 0, 0));
+        } else tag.putInt("Points", BURN);
+        if (fall != 0) tag.putInt("Fall", fall);
+        entityData.set(DAMAGE, tag);
+        setDeltaMovement(getLookAngle().scale(variant == WingVariant.GERAN_4 ? 4 : variant.geran() ? 2.1 : 1.5));
+        refreshHull();
+        fail();
+    }
+
+    private void fail() {
+        entityData.set(POWER,0);
+        clearCourse();
+        cruiseDirection = null;
     }
 
     void puncture(Vec3 point, int severity) {
@@ -169,10 +275,8 @@ public final class Hornet extends Drone {
             return;
         }
         if (burning()) {
-            entityData.set(POWER,0);
-            clearCourse();
-            cruiseDirection = null;
-            if (downed() && flightTicks() < 0) breakApart(server, true);
+            fail();
+            if (downed() && flightTicks() < 0) breakApart(server, HornetBurst.Damage.WRECK);
         }
         server.playSound(null,point.x,point.y,point.z,KvnMod.AIRFRAME_HIT.near().get(),
                 SoundSource.NEUTRAL,.72f,1.09f-.06f*severity);
@@ -184,18 +288,20 @@ public final class Hornet extends Drone {
             puncture(position().add(0, variant.pivot(), 0), 4);
             return;
         }
-        breakApart(server, false);
+        breakApart(server, HornetBurst.Damage.BLAST);
     }
 
-    private void breakApart(ServerLevel server, boolean wreck) {
-        HornetBurst.send(server, this, wreck);
+    void breakApart(ServerLevel server, HornetBurst.Damage damage) {
+        var burst = HornetBurst.of(this, damage);
+        burst.send(server, this);
         FlightControl.crashed(server,this);
         discard();
+        if (burst.wreck()) GeranWreck.leave(server, this, burst);
     }
 
     @Override protected void detonate(ServerLevel server,int slot,Vec3 point,Entity attacker) {
         if (!isAlive()) return;
-        breakApart(server, false);
+        breakApart(server, HornetBurst.Damage.BLAST);
         crashExplosion(server);
     }
 
@@ -574,7 +680,7 @@ public final class Hornet extends Drone {
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
         if (downed()) {
             if (horizontalCollision || verticalCollision || onGround() || hull.hitsEntity(this, travel))
-                breakApart((ServerLevel) level(), true);
+                breakApart((ServerLevel) level(), HornetBurst.Damage.WRECK);
         } else if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {
             detonate((ServerLevel) level(), 0, position().add(0,variant.pivot(),0), null);
         }
@@ -606,8 +712,8 @@ public final class Hornet extends Drone {
         var damage=tag.getCompound("HornetDamage");
         int length=damage.getIntArray("Cuts").length;
         int points=damage.getInt("Points");
-        entityData.set(DAMAGE,length%4==0 && length/4<=points && points<FAILURE
-                ? damage.copy() : new CompoundTag());
+        entityData.set(DAMAGE,length%4==0 && length<=MAX_HOLES*4 && points>=0 && points<FAILURE
+                && FallPattern.valid(damage.getInt("Fall")) ? damage.copy() : new CompoundTag());
         clearCourse();
         entityData.set(START, tag.getLong("Start"));
         if (tag.hasUUID("Launcher")) launcher = tag.getUUID("Launcher");

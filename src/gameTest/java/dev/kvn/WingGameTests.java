@@ -125,7 +125,7 @@ public class WingGameTests {
             var pods = hull.boxes().stream().filter(b -> b.part == OrientedBox.Part.POD).toList();
             test.assertTrue(pods.size()==2,variant+" payload count");
             craft.intercept(wingHit.point(),wingHit.part(),2);
-            test.assertTrue(!craft.downed() && craft.damagePoints()==2,variant+" first impact");
+            test.assertTrue(!craft.downed() && craft.damagePoints()==0 && craft.wingDamage(1)==2,variant+" first impact");
             craft.intercept(wingHit.point(),wingHit.part(),2);
             craft.shatter();
             test.assertTrue(craft.isAlive() && craft.downed() && craft.power()==0,variant+" should fall");

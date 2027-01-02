@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import dev.kvn.GeranWreck;
 import dev.kvn.Hornet;
 import dev.kvn.HornetBurst;
 import dev.kvn.KvnMod;
@@ -65,7 +66,7 @@ public final class HornetDebris {
                 mc.options.particles().get()==ParticleStatus.DECREASED || distance>40 ? 2 : 1;
         if (distance>128) return;
         // All viewers of a breakup use the same shuffle, without sending per-piece data.
-        long seed=burst.id()*0x9e3779b97f4a7c15L ^ BlockPos.containing(p).asLong();
+        long seed=burst.seed();
         var rng=RandomSource.create(seed);
         var scatter=new Scatter(seed);
         var models=mc.getModelManager();
@@ -75,7 +76,7 @@ public final class HornetDebris {
         boolean separateMotor = burst.variant().geran() && !burst.wreck();
         var model=models.getModel(HornetModels.model(burst.variant(), separateMotor ? "shell" : "airframe"));
         var section=new HornetSection(model.getParticleIcon());
-        var surface=HornetSkin.surface(model,plane,burst.cuts());
+        var surface=HornetSkin.surface(model,plane,burst.variant(),burst.cuts(),burst.torn());
         if (burst.variant().geran()) {
             // Preserve each livery and its own tail assembly. The propeller is
             // a separate OBJ, stowed across the shaft when the engine stops.
@@ -86,6 +87,7 @@ public final class HornetDebris {
                 engine.addAll(HornetSkin.original(models.getModel(HornetModels.model(burst.variant(), "engine"))));
             engine.addAll(prop);
             geran(section, surface, engine, burst, scatter, rng);
+            ignite(burst, burst.wreck() ? 2 : burst.damage()==HornetBurst.Damage.SCRAPS ? 7 : 4);
             return;
         }
         // Separate the tail before cutting across the span. Otherwise a wing root
@@ -125,73 +127,136 @@ public final class HornetDebris {
                         orientation,scatter,rng,size,4);
             }
         }
+        ignite(burst,burst.damage()==HornetBurst.Damage.SCRAPS ? 5 : 2);
     }
 
-    // A crash keeps the centre section and most of the span. A detonation
+    // The largest pieces of a breakup trail fire and soot until they land.
+    private static void ignite(HornetBurst burst,int count) {
+        pieces.stream().filter(p->p.age==0 && p.source==burst.id())
+                .sorted(java.util.Comparator.comparingDouble(p->-p.diameter)).limit(count)
+                .forEach(p->p.fire=30+p.faces.size()%5*9);
+    }
+
+    /** The wing falls away from an aircraft that is still in the air. */
+    static void loseWing(Hornet plane,int side) {
+        var mc=Minecraft.getInstance();
+        var pose=plane.modelPose(1);
+        Vec3 center=plane.position().add(0,plane.variant().pivot(),0).add(pose.offset());
+        if (mc.level==null || SkyEffectView.range(mc,center)>128) return;
+        var model=mc.getModelManager().getModel(HornetModels.model(plane.variant(),"airframe"));
+        var section=new HornetSection(model.getParticleIcon());
+        var skin=HornetSkin.surface(model,null,plane.variant(),plane.holes(),0);
+        var wing=new ArrayList<Face>();
+        HornetSkin.tear(skin,plane.variant(),side,section,wing);
+        if (wing.isEmpty()) return;
+        var burst=new HornetBurst(plane.getId(),plane.variant(),center,plane.getDeltaMovement(),pose.rotation(),0,
+                false,HornetBurst.Damage.BLAST,0,plane.holes());
+        var piece=new Piece(wing,burst,pose.rotation(),new Scatter(burst.seed()),Bounds.of(wing));
+        // The freed panel keeps its speed for a moment, lifts off and lags behind the hull.
+        piece.velocity=plane.getDeltaMovement().scale(.8)
+                .add(new Vec3(pose.rotation().transform(new Vector3f(side*.16f,.17f,0))));
+        piece.fire=70;
+        enqueue(piece);
+        int chips=plane.variant().geran() ? 6 : 3;
+        for (int i=0;i<chips;i++) PantsirSmoke.emit(piece.pos.offsetRandom(mc.level.random,.8f),
+                plane.getDeltaMovement().scale(.3),.5f,46,0x3a3734,.7f);
+    }
+
+    /** What stays on the ground of a Geran. Its seed leaves the same stumps that lost the flying tips. */
+    static List<Face> hull(GeranWreck wreck,boolean empty) {
+        var models=Minecraft.getInstance().getModelManager();
+        var model=models.getModel(HornetModels.model(wreck.variant(),"airframe"));
+        var section=new HornetSection(model.getParticleIcon());
+        var skin=HornetSkin.surface(model,null,wreck.variant(),wreck.cuts(),wreck.torn());
+        skin=crash(section,skin,wreck.variant(),wreck.torn(),wreck.seed(),null);
+        skin=new ArrayList<>(skin);
+        if (wreck.propeller() && wreck.variant().propellers()>0)
+            skin.addAll(HornetSkin.original(models.getModel(HornetModels.model(wreck.variant(),"propeller"))));
+        var burnt=Scorch.apply(skin,Bounds.of(skin).extent,(int)wreck.seed()&255,true);
+        if (!empty) return burnt;
+        // The nose section went with the warhead. Close the bay behind it.
+        var body=new ArrayList<Face>();
+        split(section,burnt,new Vec3(0,0,1),GeranWreck.BAY,body,new ArrayList<>());
+        return body;
+    }
+
+    // Breaks the span of a crashed hull. The entity and the packet of the same crash share the seed.
+    private static List<Face> crash(HornetSection section,List<Face> skin,dev.kvn.WingVariant variant,int torn,long seed,
+                                    List<List<Face>> tips) {
+        var rng=RandomSource.create(seed);
+        int side=rng.nextBoolean() ? 1 : -1;
+        // Ragged breaches, scorched rims and closed edges on the broken skin.
+        skin=HornetSkin.cut(skin,new Vec3(.065*side,.16,-.62+jitter(rng,.26)),.165,rng.nextLong(),section);
+        long tear=rng.nextLong();
+        if ((torn & (side>0 ? 1 : 2))==0) skin=HornetSkin.cut(skin,new Vec3(1.12*side,.02,-.94),.18,tear,section);
+        // A loose lead is visible across the broken upper skin.
+        section.lead(skin,new Vec3(.01,.135,-.98),new Vec3(-.13*side,.26,-.66),new Vec3(.06,.12,-.35));
+        for (int sign:new int[]{side,-side}) {
+            var axis=new Vec3(sign,jitter(rng,.18),jitter(rng,.15));
+            if ((torn & (sign>0 ? 1 : 2))!=0) continue;
+            var inner=new ArrayList<Face>();
+            var tip=new ArrayList<Face>();
+            split(section,skin,axis,GeranWreck.wingEnd(variant,torn,seed,sign),inner,tip);
+            skin=inner;
+            if (tips!=null) tips.add(tip);
+        }
+        return skin;
+    }
+
+    // A crash drops the wing tips, and the hull stays as an entity. A detonation
     // separates both wings, nose, fuselage and motor at the imported seams.
-    // Use the same seed on every client and never sample away the large parts.
+    // A missile rips those into scraps. Never sample away the large parts.
     private static void geran(HornetSection section, List<Face> skin, List<Face> engine, HornetBurst burst,
                               Scatter scatter, RandomSource rng) {
-        boolean crash = burst.wreck();
-        int side = rng.nextBoolean() ? 1 : -1;
         var rotation = burst.rotation();
-        if (crash) {
-            var forward = rotation.transform(new Vector3f(0,0,1));
-            rotation = new Quaternionf().rotationY((float)Math.atan2(forward.x, forward.z));
+        if (burst.wreck()) {
+            var tips = new ArrayList<List<Face>>();
+            crash(section,skin,burst.variant(),burst.torn(),burst.seed(),tips);
+            for (var tip : tips) fragment(tip,burst,rotation,scatter);
+            return;
         }
-        // Ragged breaches, scorched rims and closed edges on the broken skin.
+        boolean scraps = burst.damage() == HornetBurst.Damage.SCRAPS;
+        int side = rng.nextBoolean() ? 1 : -1;
         skin = HornetSkin.cut(skin, new Vec3(.065*side,.16,-.62+jitter(rng,.26)), .165, rng.nextLong(), section);
         skin = HornetSkin.cut(skin, new Vec3(1.12*side,.02,-.94), .18, rng.nextLong(), section);
-        if (crash) {
-            // A loose lead is visible across the broken upper skin.
-            section.lead(skin,new Vec3(.01,.135,-.98),new Vec3(-.13*side,.26,-.66),new Vec3(.06,.12,-.35));
-        }
         for (int sign : new int[]{side,-side}) {
             var inner = new ArrayList<Face>();
             var wing = new ArrayList<Face>();
-            double root = crash ? (side == sign ? 1.16 : 2.04) : .39;
-            split(section, skin, new Vec3(sign,jitter(rng,.18),jitter(rng,.15)),root,inner,wing);
+            split(section, skin, new Vec3(sign,jitter(rng,.18),jitter(rng,.15)),.39,inner,wing);
             skin = inner;
-            if (!crash) {
-                var panel = new ArrayList<Face>();
-                var tip = new ArrayList<Face>();
-                split(section,wing,new Vec3(sign,.06,jitter(rng,.24)),1.39+jitter(rng,.21),panel,tip);
-                fragment(panel,burst,rotation,scatter,false);
-                wing = tip;
+            if (scraps) {
+                shatter(section,wing,burst,rotation,scatter,rng,.82,5);
+                continue;
             }
-            fragment(wing,burst,rotation,scatter,false);
+            var panel = new ArrayList<Face>();
+            var tip = new ArrayList<Face>();
+            split(section,wing,new Vec3(sign,.06,jitter(rng,.24)),1.39+jitter(rng,.21),panel,tip);
+            fragment(panel,burst,rotation,scatter);
+            fragment(tip,burst,rotation,scatter);
         }
-        if (crash) {
-            skin.addAll(engine);
-        } else {
-            // The motor is a separate Blockbench group, including only
-            // the piston variant's own propeller. Leads stay on the hull.
-            fragment(engine,burst,rotation,scatter,false);
-            var mid = new ArrayList<Face>();
-            var nose = new ArrayList<Face>();
-            split(section,skin,new Vec3(.31,jitter(rng,.32),1),1.2+jitter(rng,.29),mid,nose);
-            double seam = burst.variant().propellers() > 0 ? -2.08 : -1.71;
-            for (int i=-1;i<=1;i++) {
-                section.lead(mid,new Vec3(i*.057,.02,seam+.02),new Vec3(i*.12,.09,seam-.18),
-                        new Vec3(i*.14-.08,-.078,seam-.37+.06*i));
-            }
-            fragment(nose,burst,rotation,scatter,false);
-            skin = mid;
+        // The motor is a separate Blockbench group, including only
+        // the piston variant's own propeller. Leads stay on the hull.
+        fragment(engine,burst,rotation,scatter);
+        double seam = burst.variant().propellers() > 0 ? -2.08 : -1.71;
+        for (int i=-1;i<=1;i++) {
+            section.lead(skin,new Vec3(i*.057,.02,seam+.02),new Vec3(i*.12,.09,seam-.18),
+                    new Vec3(i*.14-.08,-.078,seam-.37+.06*i));
         }
-        fragment(skin,burst,rotation,scatter,crash);
+        if (scraps) {
+            shatter(section,skin,burst,rotation,scatter,rng,.58,6);
+            return;
+        }
+        var mid = new ArrayList<Face>();
+        var nose = new ArrayList<Face>();
+        split(section,skin,new Vec3(.31,jitter(rng,.32),1),1.2+jitter(rng,.29),mid,nose);
+        fragment(nose,burst,rotation,scatter);
+        fragment(mid,burst,rotation,scatter);
     }
 
-    private static void fragment(List<Face> faces, HornetBurst burst, Quaternionf rotation, Scatter scatter,
-                                 boolean hull) {
+    private static void fragment(List<Face> faces, HornetBurst burst, Quaternionf rotation, Scatter scatter) {
         if (faces.isEmpty()) return;
         var piece = new Piece(faces,burst,rotation,scatter,Bounds.of(faces));
-        if (burst.wreck()) {
-            piece.velocity = hull ? Vec3.ZERO : piece.velocity.scale(.23).add(0,.07,0);
-            if (hull) {
-                piece.spin = piece.tilt = piece.yaw = 0;
-                piece.thinAxis.set(0,1,0);
-            }
-        }
+        if (burst.wreck()) piece.velocity = piece.velocity.scale(.23).add(0,.07,0);
         enqueue(piece);
     }
 
@@ -272,7 +337,8 @@ public final class HornetDebris {
     }
 
     private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
-        if (!keepFragment(scatter.fragments++)) return;
+        // A missile leaves every scrap. Other breakups are sampled.
+        if (!keepFragment(scatter.fragments++) && burst.damage()!=HornetBurst.Damage.SCRAPS) return;
         enqueue(new Piece(faces,burst,rotation,scatter,bounds));
     }
 
@@ -300,6 +366,7 @@ public final class HornetDebris {
         final float diameter;
         final boolean panel;
         boolean hitGround,passed;
+        int source=-1,fire;
         Quaternionf groundRotation;
         float spin,tilt,yaw;
         final float flutter;
@@ -332,6 +399,7 @@ public final class HornetDebris {
             this.faces=faces;
             displayFaces=Scorch.apply(faces, bounds.extent, burst.id(), burst.wreck());
             this.rotation=rotation;
+            source=burst.id();
             pivot=bounds.center;
             var extent=bounds.extent;
             diameter=extent.length();
@@ -437,6 +505,10 @@ public final class HornetDebris {
             }
             passSound(eye,next);
             pos=next;
+            if (fire>0) {
+                fire--;
+                AirframeFire.burn(previous,pos,velocity,Math.min(.8f,.24f+.17f*diameter),Math.min(1,fire/24f),age);
+            }
             return false;
         }
     }

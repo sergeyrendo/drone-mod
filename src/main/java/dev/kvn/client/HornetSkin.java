@@ -32,9 +32,15 @@ final class HornetSkin {
     private final Panels damagedPanels;
     private final BakedModel model;
     private final int[] cuts;
+    private final int torn;
     final List<Face> faces;
 
-    static void clear() { cache.clear(); originals.clear(); panels.clear(); }
+    static void clear() {
+        cache.clear();
+        originals.clear();
+        panels.clear();
+        WreckModel.clear();
+    }
 
     static void render(Hornet plane, ModelResourceLocation body, PoseStack pose, MultiBufferSource buffers,
                        int light, boolean damaged, float angle, float pitch, float partial) {
@@ -42,12 +48,12 @@ final class HornetSkin {
         var output = buffers.getBuffer(TYPE);
         var hinge = plane.variant().aileron();
         if (hinge == null || !plane.variant().geran() && angle == 0 && pitch == 0) {
-            draw(damaged ? surface(model, plane, plane.holes()) : original(model), pose, output, light);
+            draw(damaged ? surface(model, plane, plane.holes(), plane.torn()) : original(model), pose, output, light);
             return;
         }
         Panels parts;
         if (damaged) {
-            surface(model, plane, plane.holes());
+            surface(model, plane, plane.holes(), plane.torn());
             parts = cache.get(plane).damagedPanels;
         } else {
             parts = panels.computeIfAbsent(model, m -> splitPanels(m, original(m), plane.variant()));
@@ -158,15 +164,19 @@ final class HornetSkin {
 
     // Reuse completed cuts both for the next impact and for the final breakup.
     // A client out of tracking range can still reconstruct the model from the packet.
-    static List<Face> surface(BakedModel model, Hornet plane, int[] holes) {
+    static List<Face> surface(BakedModel model, Hornet plane, int[] holes, int torn) {
+        return surface(model, plane, plane == null ? null : plane.variant(), holes, torn);
+    }
+
+    static List<Face> surface(BakedModel model, Hornet plane, WingVariant variant, int[] holes, int torn) {
         var old = plane == null ? null : cache.get(plane);
-        if (old != null && old.model == model && old.cuts.length <= holes.length
+        if (old != null && old.model == model && old.cuts.length <= holes.length && (old.torn & ~torn) == 0
                 && Arrays.equals(old.cuts, 0, old.cuts.length, holes, 0, old.cuts.length)) {
-            if (old.cuts.length == holes.length) return old.faces;
+            if (old.cuts.length == holes.length && old.torn == torn) return old.faces;
         } else {
             old = null;
         }
-        var skin = new HornetSkin(model, holes, old, plane == null ? null : plane.variant());
+        var skin = new HornetSkin(model, holes, torn, old, variant);
         if (plane != null) cache.put(plane, skin);
         return skin.faces;
     }
@@ -215,9 +225,10 @@ final class HornetSkin {
         return originals.computeIfAbsent(model,HornetSkin::decode);
     }
 
-    private HornetSkin(BakedModel model, int[] cuts, HornetSkin old, WingVariant variant) {
+    private HornetSkin(BakedModel model, int[] cuts, int torn, HornetSkin old, WingVariant variant) {
         this.model=model;
         this.cuts=cuts;
+        this.torn=torn;
         var surface=old == null ? original(model) : old.faces;
         var section=new HornetSection(model.getParticleIcon());
         // Resolve the seam before clipping. A new hole introduces vertices inside
@@ -231,14 +242,44 @@ final class HornetSkin {
             else moving=new Panels(cut(moving.fixed,aperture,section),cut(moving.negative,aperture,section),
                     cut(moving.positive,aperture,section),cut(moving.optics,aperture,section));
         }
+        int lost=torn & ~(old == null ? 0 : old.torn);
+        for (int side=1;side>=-1;side-=2) {
+            if (variant == null || (lost & (side>0 ? 1 : 2)) == 0) continue;
+            if (moving == null) surface=tear(surface,variant,side,section,null);
+            else moving=new Panels(tear(moving.fixed,variant,side,section,null),
+                    side<0 ? tear(moving.negative,variant,side,section,null) : moving.negative,
+                    side>0 ? tear(moving.positive,variant,side,section,null) : moving.positive, moving.optics);
+        }
         damagedPanels=moving;
-        if (moving!=null && cuts.length!=0) {
+        if (moving!=null && (cuts.length!=0 || torn!=0)) {
             surface=new ArrayList<>(moving.fixed);
             surface.addAll(moving.negative);
             surface.addAll(moving.positive);
             surface.addAll(moving.optics);
         }
         faces=surface;
+    }
+
+    // The fracture runs at a slant across the root, with two bites out of its edge.
+    static List<Face> tear(List<Face> faces,WingVariant variant,int side,HornetSection section,List<Face> wing) {
+        var axis=new Vec3(side,.14,.11);
+        double root=variant.wingRoot();
+        List<Face> hull=new ArrayList<>(), whole=new ArrayList<>(), lost=wing == null ? new ArrayList<>() : wing;
+        for (var face:faces) {
+            boolean tail=true;
+            for (var v:face.points) if (v.pos.z>=variant.wingBack()) { tail=false; break; }
+            (tail ? hull : whole).add(face);
+        }
+        List<Face> stub=new ArrayList<>();
+        for (var face:whole) face.split(axis,root,stub,lost);
+        if (lost.isEmpty()) return faces;
+        section.seal(stub,axis,root,new Vec3(0,1,0),stub,lost,120);
+        for (int i=0;i<2;i++) {
+            double z=variant.geran() ? i==0 ? .35 : -1.05 : i==0 ? .16 : -.14;
+            stub=cut(stub,new Vec3(side*(root-.03),.03,z),(variant.geran() ? .19 : .1)-.04*i,side*31L+i,section);
+        }
+        hull.addAll(stub);
+        return hull;
     }
 
     private static List<Face> decode(BakedModel model) {

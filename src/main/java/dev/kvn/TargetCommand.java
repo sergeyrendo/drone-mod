@@ -16,10 +16,11 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
-/** /kvn spawn hangs an aircraft in the air for target practice, /kvn clear removes them all. */
+/** /kvn spawn hangs an aircraft in the air for target practice, /kvn fall shoots them down, /kvn clear removes them. */
 @EventBusSubscriber(modid = KvnMod.ID)
 public final class TargetCommand {
     private TargetCommand() {}
@@ -53,8 +54,11 @@ public final class TargetCommand {
                         .then(Commands.argument("yaw", FloatArgumentType.floatArg(-360, 360))
                                 .executes(c -> spawn(c.getSource(), model, Vec3Argument.getVec3(c, "pos"),
                                         FloatArgumentType.getFloat(c, "yaw")))))));
+        var fall = Commands.literal("fall").executes(c -> fall(c.getSource(), null));
+        for (var pattern : FallPattern.values())
+            fall.then(Commands.literal(pattern.name().toLowerCase(Locale.ROOT)).executes(c -> fall(c.getSource(), pattern)));
         event.getDispatcher().register(Commands.literal("kvn").requires(source -> source.hasPermission(2))
-                .then(spawn).then(Commands.literal("clear").executes(c -> clear(c.getSource()))));
+                .then(spawn).then(fall).then(Commands.literal("clear").executes(c -> clear(c.getSource()))));
     }
 
     private static int spawn(CommandSourceStack source, Function<Level, Drone> model, Vec3 pos, float yaw) {
@@ -77,10 +81,19 @@ public final class TargetCommand {
         return 1;
     }
 
+    private static int fall(CommandSourceStack source, FallPattern pattern) {
+        var targets = new ArrayList<Hornet>();
+        for (var entity : source.getLevel().getAllEntities())
+            if (entity instanceof Hornet wing && wing.hanging() && !wing.shotDown()) targets.add(wing);
+        targets.forEach(wing -> wing.shootDown(pattern));
+        source.sendSuccess(() -> Component.translatable("kvn.target.falling", targets.size()), true);
+        return targets.size();
+    }
+
     private static int clear(CommandSourceStack source) {
         var targets = new ArrayList<Entity>();
         for (var entity : source.getLevel().getAllEntities())
-            if (entity instanceof Drone && entity.getTags().contains(Drone.TARGET_TAG)) targets.add(entity);
+            if ((entity instanceof Drone || entity instanceof GeranWreck) && entity.getTags().contains(Drone.TARGET_TAG)) targets.add(entity);
         targets.forEach(Entity::discard);
         source.sendSuccess(() -> Component.translatable("kvn.target.cleared", targets.size()), true);
         return targets.size();

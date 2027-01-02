@@ -1,6 +1,7 @@
 package dev.kvn.mixin;
 
 import dev.kvn.Drone;
+import dev.kvn.GeranWreck;
 import dev.kvn.Grenade;
 import dev.kvn.NativeFire;
 import dev.kvn.TerrainUpdate;
@@ -24,7 +25,7 @@ abstract class DroneFireMixin {
         var blast=(Explosion)(Object)this;
         if (!(level instanceof ServerLevel server)) return;
         var source=blast.getDirectSourceEntity();
-        if (source instanceof Drone || source instanceof Grenade)
+        if (source instanceof Drone || source instanceof Grenade || source instanceof GeranWreck)
             NativeFire.igniteImpact(server,source,blast.center());
         TerrainUpdate.afterBlast(server,blast);
     }

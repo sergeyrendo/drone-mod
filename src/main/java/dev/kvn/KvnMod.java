@@ -219,6 +219,11 @@ public final class KvnMod {
     static {
         for (var variant : WingVariant.values()) variant.register(ITEMS, ENTITIES);
     }
+    public static final Supplier<EntityType<GeranWreck>> GERAN_WRECK = ENTITIES.register("geran_wreck",
+            () -> EntityType.Builder.<GeranWreck>of(GeranWreck::new, MobCategory.MISC)
+                    .sized(1.5f, .5f).fireImmune().clientTrackingRange(10).updateInterval(1).noSummon().build("kvn:geran_wreck"));
+    public static final Supplier<Item> GERAN_WARHEAD = ITEMS.register("geran_warhead",
+            () -> new Item(new Item.Properties().stacksTo(1)));
     public static final Supplier<Item> HORNET = WingVariant.HORNET::aircraftItem;
     public static final Supplier<Item> LAUNCHER = WingVariant.HORNET::launcherItem;
     public static final Supplier<Item> LAPTOP = ITEMS.register("laptop", Handheld.Radio::new);
@@ -301,6 +306,7 @@ public final class KvnMod {
                     output.accept(SKYRANGER.get());
                     output.accept(PANTSIR.get());
                     output.accept(WRENCH.get());
+                    output.accept(GERAN_WARHEAD.get());
                 }).build());
         TABS.register(bus);
         bus.addListener(FlightControl::register);

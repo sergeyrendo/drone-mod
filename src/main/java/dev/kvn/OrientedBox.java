@@ -49,6 +49,9 @@ public class OrientedBox {
 
     double[] planes() { return null; }
 
+    /** The same part with its ends moved inwards. */
+    OrientedBox cut(Vec3 center, Vec3 half, Part part) { return new OrientedBox(part, index, center, half, rotation); }
+
     public Vec3 pick(Vec3 start, Vec3 end) {
         Vec3 a = start.subtract(center), b = end.subtract(center);
         double t = NativeCore.pick(geometry, planes(), a.x, a.y, a.z, b.x, b.y, b.z);
