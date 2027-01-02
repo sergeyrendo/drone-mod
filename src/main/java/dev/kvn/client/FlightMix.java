@@ -21,8 +21,8 @@ final class FlightMix {
         update(load,velocity,range,.235f);
     }
 
-    // Continuous sweep. The three loops have different fundamental
-    // frequencies, so DroneAudio tunes each one to the same rotating shaft.
+    // Continuous sweep. The three loops are recorded at the same blade tone,
+    // so one rate keeps them on the same rotating shaft.
     float rotorPitch() { return .76f+drive*(.46f+.24f*drive); }
 
     void update(float rpm, float velocity, double range, float response) {
@@ -105,8 +105,8 @@ final class FlightMix {
                 (.2/(1+near*near)+.8/Math.pow(1+far*far,.315)));
     }
 
-    // A carburettor engine never holds its revs exactly. Periods share no
-    // common multiple, so the seven-second loops do not repeat audibly.
+    // No motor holds its revs exactly. Periods share no common multiple, so
+    // the seven-second loops do not repeat audibly.
     static float hunting(int tick,int id) {
         double t=tick*Math.PI/10+id*2.399;
         return (float)(.45*Math.sin(t*.57)+.33*Math.sin(t*.223+1.3)+.22*Math.sin(t*.091+4.1));
