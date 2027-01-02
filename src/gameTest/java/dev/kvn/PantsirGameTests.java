@@ -448,6 +448,84 @@ public final class PantsirGameTests {
         return contact;
     }
 
+    private static void seen(GameTestHelper test,Pantsir truck,net.minecraft.world.entity.Entity contact) {
+        test.assertTrue(SkyRadar.visible(truck,truck.radarOrigin(1),contact),"Radar does not see the contact");
+    }
+
+    /** A building or a hill hides an aircraft even where nobody keeps the chunks loaded. */
+    @GameTest(template="steps",timeoutTicks=3000,skyAccess=true)
+    public static void radarHorizon(GameTestHelper test) {
+        var level=test.getLevel();
+        var truck=crewed(test,KvnGameTests.crewMember(test),60);
+        var contact=parrot(test);
+        var origin=truck.radarOrigin(1);
+        var low=origin.add(0,20,2400);
+        var high=origin.add(0,90,2400);
+        // The line to the low position passes ten blocks above the radar here.
+        var middle=BlockPos.containing(origin.add(0,10,1200));
+        hold(level,low,true);
+        for (int x=-12;x<=12;x++) for (int y=-4;y<=6;y++)
+            level.setBlock(middle.offset(x,y,0),Blocks.STONE.defaultBlockState(),2);
+        test.startSequence().thenWaitUntil(()->test.assertTrue(level.isPositionEntityTicking(BlockPos.containing(low))
+                && level.getChunkSource().getChunkNow(middle.getX()>>4,middle.getZ()>>4)==null,"The wall is still loaded"))
+        .thenExecute(()->contact.setPos(high)).thenWaitUntil(()->seen(test,truck,contact)).thenExecute(()->contact.setPos(low))
+        .thenWaitUntil(()->test.assertTrue(SkyRadar.sight(truck,origin,SkyRadar.center(contact,1))!=SkyRadar.Sight.UNKNOWN,
+                "No heights along the beam")).thenExecute(()->{
+            test.assertTrue(!SkyRadar.visible(truck,origin,contact) && SkyRadar.contacts(truck).isEmpty(),"Seen through an unloaded wall");
+            test.assertTrue(level.getChunkSource().getChunkNow(middle.getX()>>4,middle.getZ()>>4)==null,"The radar loaded the wall");
+            // Terrain nobody has visited hides what is below it too.
+            test.assertTrue(SkyRadar.sight(truck,origin,new Vec3(low.x,level.getMinBuildHeight()-900,low.z))==SkyRadar.Sight.BLOCKED,
+                    "Seen through the ground");
+            contact.setPos(high);
+            seen(test,truck,contact);
+            contact.discard();
+            truck.ejectPassengers();
+            hold(level,low,false);
+        }).thenSucceed();
+    }
+
+    /** Steer a missile by hand while it is in view or behind a wall. */
+    private static void steer(GameTestHelper test,boolean wall) {
+        var level=test.getLevel();
+        var gunner=KvnGameTests.crewMember(test);
+        var truck=crewed(test,gunner,0);
+        gunner.setYRot(0);
+        gunner.setXRot(-35);
+        var fired=new java.util.concurrent.atomic.AtomicReference<PantsirMissile>();
+        var course=new java.util.concurrent.atomic.AtomicReference<Vec3>();
+        var sky=new FlightControl.Crew(0,0,0,false,false,false,false,false,0,false,false);
+        for (int i=1;i<70;i++) test.runAtTickTime(i,()->truck.controls(gunner,sky));
+        test.runAtTickTime(40,()->{
+            truck.controls(gunner,LAUNCH);
+            fired.set(level.getEntitiesOfClass(PantsirMissile.class,truck.getBoundingBox().inflate(6)).getFirst());
+        });
+        test.runAtTickTime(54,()->{
+            var shot=fired.get();
+            course.set(shot.getDeltaMovement().normalize());
+            test.assertTrue(shot.isAlive() && shot.distanceTo(truck)>40,"Missile is too close "+shot.distanceTo(truck));
+            if (wall) {
+                var middle=BlockPos.containing(truck.radarOrigin(1).lerp(shot.position(),0.5));
+                for (int x=-8;x<=8;x++) for (int y=-8;y<=12;y++)
+                    level.setBlock(middle.offset(x,y,0),Blocks.STONE.defaultBlockState(),2);
+            }
+        });
+        test.runAtTickTime(58,()->gunner.setYRot(50));
+        test.runAtTickTime(68,()->{
+            var shot=fired.get();
+            double turned=shot.getDeltaMovement().normalize().dot(course.get());
+            test.assertTrue(shot.isAlive() && (wall ? turned>0.9999 : turned<0.999),"Missile course after the wall="+wall+": "+turned);
+            shot.discard();
+            gunner.stopRiding();
+            test.succeed();
+        });
+    }
+
+    @GameTest(template="steps",timeoutTicks=100,skyAccess=true)
+    public static void pantsirManualInView(GameTestHelper test) { steer(test,false); }
+
+    @GameTest(template="steps",timeoutTicks=100,skyAccess=true)
+    public static void pantsirManualBehindWall(GameTestHelper test) { steer(test,true); }
+
     @GameTest(template="steps",timeoutTicks=400,skyAccess=true)
     public static void pantsirLongRange(GameTestHelper test) {
         var level=test.getLevel();
@@ -459,8 +537,7 @@ public final class PantsirGameTests {
         hold(level,far,true);
         test.startSequence().thenWaitUntil(()->test.assertTrue(level.isPositionEntityTicking(BlockPos.containing(far))
                 && SkyRoute.ready(level,far.subtract(24,0,0),far),"Distant terrain is not loaded"))
-        .thenExecute(()->{
-            contact.setPos(far);
+        .thenExecute(()->contact.setPos(far)).thenWaitUntil(()->seen(test,truck,contact)).thenExecute(()->{
             truck.controls(gunner,acquire(contact,true));
             test.assertTrue(truck.lockId()==contact.getId(),"No lock at 6000 blocks");
         }).thenExecuteAfter(40,()->{
@@ -496,8 +573,8 @@ public final class PantsirGameTests {
         var far=truck.radarOrigin(1).add(-5900,60,0);
         hold(level,far,true);
         test.startSequence().thenWaitUntil(()->test.assertTrue(level.isPositionEntityTicking(BlockPos.containing(far)),
-                "Distant terrain is not loaded")).thenExecute(()->{
-            contact.setPos(far);
+                "Distant terrain is not loaded")).thenExecute(()->contact.setPos(far))
+        .thenWaitUntil(()->seen(test,truck,contact)).thenExecute(()->{
             truck.controls(gunner,acquire(contact,true));
             truck.controls(gunner,LAUNCH);
             test.assertTrue(truck.missiles()==11,"No launch at 5900 blocks");
@@ -534,7 +611,7 @@ public final class PantsirGameTests {
             boolean clear=level.clip(new ClipContext(from,to,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,observer))
                     .getType()==HitResult.Type.MISS;
             if (!clear) blocked++;
-            test.assertTrue(SkyRadar.clearSight(observer,from,to,false)==clear,"Ray "+from+" -> "+to+" clear="+clear);
+            test.assertTrue(SkyRadar.clearSight(observer,from,to)==clear,"Ray "+from+" -> "+to+" clear="+clear);
         }
         placed.forEach(pos->level.setBlock(pos,Blocks.AIR.defaultBlockState(),2));
         observer.discard();

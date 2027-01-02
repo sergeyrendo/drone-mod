@@ -44,6 +44,12 @@ public final class SkyRadar {
                 || e instanceof Player p && (p.isFallFlying() || p.getAbilities().flying);
     }
 
+    /** Ticks ahead. A multiple of the sweep interval, so that the later beam is exactly this one. */
+    private static final int LEAD = 20;
+
+    /** Unknown while the heights of an unloaded chunk on the way are being looked up. */
+    enum Sight { CLEAR, BLOCKED, UNKNOWN }
+
     static boolean visible(SkyRanger sky, Vec3 origin, Entity e) {
         if (e == null || !aircraft(e) || !e.isAlive() || e.isSpectator() || e.isInvisible()
                 || e.isPassengerOfSameVehicle(sky)) return false;
@@ -51,23 +57,45 @@ public final class SkyRadar {
         var delta = point.subtract(origin);
         double range = sky.radarRange();
         if (delta.lengthSqr() > range*range || sky.radarBlind(delta)) return false;
-        return clearSight(sky, origin, point, true);
+        // The beam follows a crossing target over new chunks all the time.
+        // Ask for the ones it is about to reach, or the contact would drop out.
+        var lead = e.position().subtract(e.xOld, e.yOld, e.zOld).scale(LEAD);
+        if (lead.lengthSqr() > 1e-6 && lead.lengthSqr() < 400*400) sight(sky, origin, point.add(lead));
+        return sky.echo(e, sight(sky, origin, point));
     }
 
-    static boolean clearSight(Entity observer, Vec3 origin, Vec3 point, boolean allowMissingChunks) {
+    /** A line of sight through loaded chunks only. */
+    static boolean clearSight(Entity observer, Vec3 origin, Vec3 point) {
+        return trace(observer, origin, point, (x,z) -> Sight.BLOCKED) == Sight.CLEAR;
+    }
+
+    /** The radar's view. Between it and a distant drone most chunks aren't loaded.
+     * Their surface is enough to find a hill in the way, without generating the corridor. */
+    static Sight sight(Entity observer, Vec3 origin, Vec3 point) {
+        var horizon = SkyHorizon.of(observer.level());
+        return trace(observer, origin, point, (x,z) -> horizon == null ? Sight.CLEAR : horizon.across(x,z,origin,point));
+    }
+
+    private interface Missing { Sight chunk(int x, int z); }
+
+    private static Sight trace(Entity observer, Vec3 origin, Vec3 point, Missing missing) {
         var level = observer.level();
-        // A distant drone can be loaded by a second player. Check terrain in
-        // loaded chunks only, without generating the intervening corridor.
+        boolean[] unknown = {false};
         var ray = new ClipContext(origin,point,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,observer);
         // Walk 16-block sections first. A ray of several kilometres crosses mostly
         // empty or missing ones, and only the rest need a block-by-block check.
         return BlockGetter.traverseBlocks(origin.scale(1/16.0),point.scale(1/16.0),ray,(context,section)->{
             var chunk=level.getChunkSource().getChunkNow(section.getX(),section.getZ());
-            if (chunk==null) return allowMissingChunks ? null : Boolean.FALSE;
+            if (chunk==null) return switch (missing.chunk(section.getX(),section.getZ())) {
+                case CLEAR -> null;
+                case BLOCKED -> Sight.BLOCKED;
+                // Go on. Something farther away may hide the target for certain.
+                case UNKNOWN -> { unknown[0]=true; yield null; }
+            };
             int index=chunk.getSectionIndexFromSectionY(section.getY());
             if (index<0 || index>=chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir()) return null;
-            return clearSection(context,chunk,section.immutable(),origin,point) ? null : Boolean.FALSE;
-        },context->Boolean.TRUE);
+            return clearSection(context,chunk,section.immutable(),origin,point) ? null : Sight.BLOCKED;
+        },context->unknown[0] ? Sight.UNKNOWN : Sight.CLEAR);
     }
 
     private static boolean clearSection(ClipContext context,LevelChunk chunk,BlockPos section,Vec3 origin,Vec3 point) {

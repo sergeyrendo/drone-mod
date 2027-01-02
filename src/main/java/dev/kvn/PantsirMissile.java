@@ -23,8 +23,9 @@ public final class PantsirMissile extends Projectile {
     private static final int SLOWDOWN=3;
     public static final double MAX_STEP=1300.0/20/SLOWDOWN;
     private static final int MAX_DISTANCE=18_000;
-    // A pole or a tree trunk crossing the beam does not save the target. Cover does.
-    private static final int BLIND_TICKS=10;
+    // A pole or a tree trunk crossing the beam breaks neither guidance nor the command link. Cover does.
+    private static final int HIDDEN_TICKS=3;
+    private static final int BOOST=24;
     private static final EntityDataAccessor<Long> RAIL=
             SynchedEntityData.defineId(PantsirMissile.class,EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> LAUNCH_TICK=
@@ -34,7 +35,7 @@ public final class PantsirMissile extends Projectile {
     private Entity target;
     private int releaseAtLaunch;
     private Vec3 course, destination, previousContact;
-    private int age, unseen;
+    private int age, unseen, shadowed;
     private double distance;
 
     public PantsirMissile(EntityType<? extends PantsirMissile> type,Level level) { super(type,level); }
@@ -163,9 +164,17 @@ public final class PantsirMissile extends Projectile {
                     || target.level()!=server || target.isSpectator())) target=null;
             if (target!=null) {
                 unseen=launcher.illuminates(target) ? 0 : unseen+1;
-                if (unseen>=BLIND_TICKS) target=null;
+                if (unseen>=HIDDEN_TICKS) target=null;
             }
-            Vec3 goal=target!=null ? intercept(start,speed) : manualAim();
+            // Commands reach the missile in a straight line as well. Behind a house or a hill
+            // it flies on as it was. After a few ticks the link is gone for good.
+            if (shadowed<HIDDEN_TICKS && distance>BOOST) switch (SkyRadar.sight(launcher,launcher.radarOrigin(1),start)) {
+                case CLEAR -> shadowed=0;
+                case BLOCKED -> shadowed++;
+                case UNKNOWN -> {}
+            }
+            if (shadowed>=HIDDEN_TICKS) target=null;
+            Vec3 goal=shadowed>0 ? null : target!=null ? intercept(start,speed) : manualAim();
             if (goal!=null) {
                 Vec3 toward=goal.subtract(start);
                 double range=toward.length();
@@ -199,7 +208,7 @@ public final class PantsirMissile extends Projectile {
         if (travelled<=SkyRadar.RANGE) {
             var ahead=start.add(course.scale(Math.min(4*MAX_STEP,SkyRadar.RANGE-distance)));
             launcher.cannon.route.request(server,launcher,start,ahead);
-            if (travelled>24) SkyRoute.follow(server,this,next);
+            if (travelled>BOOST) SkyRoute.follow(server,this,next);
             if (!ready && !guided) return;
         } else if (!guided && (!ready || !server.isPositionEntityTicking(BlockPos.containing(next)))) {
             // Long shots are allowed only where players already keep the world ticking.

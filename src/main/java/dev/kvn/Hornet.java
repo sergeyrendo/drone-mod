@@ -538,7 +538,7 @@ public final class Hornet extends Drone {
         Vec3 eye = lens(1), point = targetCenter(sky);
         Vec3 delta = point.subtract(eye);
         return delta.lengthSqr() <= LOCK_RANGE * LOCK_RANGE
-                && SkyRadar.clearSight(this, eye, point, false);
+                && SkyRadar.clearSight(this, eye, point);
     }
 
     void lock(ServerPlayer player, SkyRanger sky) {

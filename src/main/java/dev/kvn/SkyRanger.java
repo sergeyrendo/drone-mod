@@ -1,5 +1,6 @@
 package dev.kvn;
 
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -63,6 +64,8 @@ public class SkyRanger extends Entity {
     private final double[] contactHistory = new double[6]; // XYZ, filtered velocity
     private Vector3f correction = new Vector3f(), oldCorrection = correction;
     private int nextRadarInput;
+    private static final int ECHO_TICKS=40;
+    private final Int2IntOpenHashMap echoes=new Int2IntOpenHashMap();
     private float scanRate;
     private final SkyWhip[] whips = {new SkyWhip(),new SkyWhip()};
     int currentLids, lastLids;
@@ -484,7 +487,17 @@ public class SkyRanger extends Entity {
         return worldPoint(turretPoint(p.x,p.y+10,p.z,partial),partial);
     }
 
+    /** Keeps a contact for a moment while new chunks under the beam are looked up.
+     * One that has not been seen yet has to wait for a clear line. */
+    boolean echo(Entity e,SkyRadar.Sight sight) {
+        if (sight==SkyRadar.Sight.UNKNOWN) return echoes.containsKey(e.getId()) && tickCount-echoes.get(e.getId())<ECHO_TICKS;
+        if (sight==SkyRadar.Sight.CLEAR) echoes.put(e.getId(),tickCount);
+        else echoes.remove(e.getId());
+        return sight==SkyRadar.Sight.CLEAR;
+    }
+
     private Entity scan() {
+        if (tickCount%200==0) echoes.values().removeIf((int tick)->tickCount-tick>=ECHO_TICKS);
         if (!isVehicle() && radarOn()) entityData.set(RADAR,0);
         scanRate = Mth.approach(scanRate,radarOn() ? 6 : 0,0.45f);
         if (scanRate > 0) {
