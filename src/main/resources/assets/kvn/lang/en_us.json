@@ -264,6 +264,7 @@
   "kvn.wing.start": "[%s] START MOTOR",
   "kvn.wing.ignition": "PREPARING LAUNCH",
   "hint.kvn.wing.jet": "Mouse turns and pitches, W/S throttle, %s cursor, left click to mark, %s thermal",
+  "hint.kvn.wing.direct": "Mouse turns and pitches, W/S throttle, hold left mouse to box the zone to fly to, %s clears it, %s thermal",
   "kvn.wing.starting": "SPINNING UP",
   "key.kvn.mode": "Cycle drone flight mode",
   "key.kvn.telemetry": "Toggle flight telemetry",

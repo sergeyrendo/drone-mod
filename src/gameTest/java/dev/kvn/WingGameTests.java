@@ -426,4 +426,110 @@ public class WingGameTests {
         }
         test.succeed();
     }
+
+    // A box drawn on the laptop must still be reached after it is closed, and the
+    // aircraft must fly on from there, not back to its heading at the time of closing.
+    // Runs alone: it crosses the other arenas, where anti-aircraft guns are live.
+    @GameTest(template = "flight", timeoutTicks = 3000, batch = "longFlight")
+    public static void closedLaptopFliesThroughTheMark(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = KvnGameTests.crewMember(test);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 3, 5))));
+        level.addNewPlayer(player);
+        var craft = test.spawn(WingVariant.GERAN_4.aircraftType(), 6, 90, 6);
+        var saved = craft.saveWithoutId(new CompoundTag());
+        saved.putLong("Start", level.getGameTime() - 90);
+        saved.putUUID("Launcher", UUID.randomUUID());
+        craft.readAdditionalSaveData(saved);
+        craft.connect(player);
+        craft.setDeltaMovement(0, 0, 4);
+        var mark = craft.position().add(450, 0, 60);
+        craft.designate(player, mark);
+        test.assertTrue(craft.waypoint() != null, "Mark refused");
+        double[] best = {Double.POSITIVE_INFINITY};
+        int[] passed = {0}, waited = {0};
+        Vec3[] heading = {Vec3.ZERO};
+        test.onEachTick(() -> {
+            if (passed[0] < 0) return;
+            best[0] = Math.min(best[0], craft.position().distanceTo(mark));
+            test.assertTrue(!craft.isRemoved() && (!craft.piloted() || ++waited[0] < 5) && craft.power() > 0, "Flight ended without the laptop: removed=" + craft.getRemovalReason() + " piloted="
+                    + craft.piloted() + " power=" + craft.power() + " at " + craft.position().subtract(mark) + " speed " + craft.getDeltaMovement());
+            if (craft.waypoint() == null) passed[0]++;
+            else heading[0] = craft.getDeltaMovement();
+            if (passed[0] < 50) return;
+            passed[0] = -1;
+            var course = craft.getDeltaMovement();
+            craft.discard();
+            level.removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+            test.assertTrue(best[0] < 12, "Missed the mark by " + best[0]);
+            test.assertTrue(course.length() > 2 && course.normalize().dot(heading[0].normalize()) > .95,
+                    "Turned away after the mark " + heading[0] + " -> " + course);
+            test.succeed();
+        });
+    }
+
+    // A hard turn takes the aircraft off its loaded route. It must keep ticking there,
+    // otherwise it hangs in the air and is unloaded together with the chunk.
+    @GameTest(template = "flight", timeoutTicks = 700, batch = "longTurns")
+    public static void turningWithoutPilotStaysLoaded(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = KvnGameTests.crewMember(test);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 3, 5))));
+        level.addNewPlayer(player);
+        var fleet = new Hornet[8];
+        for (int i = 0; i < fleet.length; i++) {
+            var craft = fleet[i] = WingVariant.GERAN_4.aircraftType().create(level);
+            craft.setPos(player.position().add(1500 + 1200 * i, 120, 1500));
+            var saved = craft.saveWithoutId(new CompoundTag());
+            saved.putLong("Start", level.getGameTime() - 90);
+            saved.putUUID("Launcher", UUID.randomUUID());
+            craft.readAdditionalSaveData(saved);
+            craft.setDeltaMovement(0, 0, 4);
+            DroneView.loadFlightPath(craft, craft.getDeltaMovement());
+            level.addFreshEntity(craft);
+            craft.connect(player);
+            craft.designate(player, craft.position().add((i % 2 == 0 ? 1 : -1) * (300 + 30 * i), 0, 20 * i));
+        }
+        int[] age = {0};
+        test.onEachTick(() -> {
+            if (++age[0] > 500) return;
+            for (var craft : fleet) test.assertTrue(!craft.isRemoved(),
+                    "Lost in flight: " + craft.getRemovalReason() + " at tick " + age[0] + " " + craft.position());
+            if (age[0] < 500) return;
+            for (var craft : fleet) craft.discard();
+            level.removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+            test.succeed();
+        });
+    }
+
+    // The game test server ticks faster than real time and generation does not, hence the timeout.
+    // Aircraft standing far out in untouched terrain, so nothing else can load the columns.
+    @GameTest(template = "flight", timeoutTicks = 3000)
+    public static void everyAircraftLoadsTheRouteAhead(GameTestHelper test) {
+        var level = test.getLevel();
+        var fleet = new Drone[]{KvnMod.FLYING_DRONE.get().create(level), KvnMod.SWIFT_ENTITY.get().create(level),
+                KvnMod.MAVIC_ENTITY.get().create(level), WingVariant.HORNET.aircraftType().create(level),
+                WingVariant.GERAN_2_WHITE.aircraftType().create(level), WingVariant.GERAN_4.aircraftType().create(level)};
+        var speed = new double[]{1.5, 1.9, .75, 2.7, 2.1, 6.9};
+        var ahead = new net.minecraft.world.level.ChunkPos[fleet.length];
+        var course = new Vec3[fleet.length];
+        for (int i = 0; i < fleet.length; i++) {
+            fleet[i].setPos(40_000 + 4000 * i, 120, -40_000);
+            course[i] = new Vec3(.6, 0, -.8).scale(speed[i]);
+            var point = fleet[i].position().add(course[i].scale(95));
+            ahead[i] = new net.minecraft.world.level.ChunkPos(BlockPos.containing(point));
+            test.assertTrue(level.getChunkSource().getChunkNow(ahead[i].x, ahead[i].z) == null, "Route already loaded");
+        }
+        var still = fleet[2];
+        test.assertTrue(DroneView.corridor(still.position(), Vec3.ZERO, 800).isEmpty(), "Hovering loads a route");
+        test.onEachTick(() -> {
+            if (level.getGameTime() % 5 == 0)
+                for (int i = 0; i < fleet.length; i++) DroneView.loadFlightPath(fleet[i], course[i]);
+        });
+        test.succeedWhen(() -> {
+            for (int i = 0; i < fleet.length; i++)
+                test.assertTrue(level.getChunkSource().getChunkNow(ahead[i].x, ahead[i].z) != null,
+                        fleet[i].getType() + " did not load " + ahead[i]);
+        });
+    }
 }

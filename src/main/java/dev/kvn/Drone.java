@@ -466,6 +466,8 @@ public class Drone extends Entity {
 
     void controls(FlightControl.Keys packet) { sticks = packet; }
 
+    boolean piloted() { return pilot != null; }
+
     void receive(float[] frame) {
         for (int i = 0; i < frame.length; i++) flight.out[i] = frame[i];
         lastFrame = tickCount;
@@ -552,8 +554,13 @@ public class Drone extends Entity {
             velocity = Vec3.ZERO;
         }
         int refresh = this instanceof Hornet ? 5 : 10;
-        if (!(this instanceof Mavic) && (!onGround() || velocity.y > 0) && tickCount % refresh == 1) {
+        // A hovering Mavic needs no terrain ahead and must not keep the world loaded for good.
+        boolean travelling = this instanceof Mavic ? velocity.horizontalDistanceSqr() > .0025
+                : !onGround() || velocity.y > 0;
+        if (travelling && tickCount % refresh == 1) {
             DroneView.loadFlightPath(this, velocity);
+        } else if (this instanceof Hornet && travelling) {
+            DroneView.holdPosition(this);
         }
         // Pause the simulation with its momentum intact at unloaded chunk boundaries.
         if (!DroneView.ready(this, velocity)) {

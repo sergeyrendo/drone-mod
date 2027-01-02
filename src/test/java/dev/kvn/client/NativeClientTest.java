@@ -22,6 +22,7 @@ public final class NativeClientTest {
     public static void main(String[] args) throws IOException {
         camera();
         wingCamera();
+        directMarking();
         dartsControls();
         wingIcons();
         swiftHorizon();
@@ -779,6 +780,28 @@ public final class NativeClientTest {
         assert one.cursor() && !one.manualFpv();
         one.toggleLook();
         assert one.manualFpv() && one.elevator() == 0 && one.bank() == 0;
+    }
+
+    private static void directMarking() {
+        // The M3T draws a box straight from manual flight. The Geran-2 still needs X.
+        assert !new WingControls(false,true).canSelect();
+        var jet = new WingControls(false,true,true);
+        var look = new float[4];
+        assert jet.canSelect() && !jet.cursor() && jet.mode()==WingControls.Mode.SEARCH;
+        jet.mouse(look,0,6,1);
+        assert jet.elevator()==.25f;
+        jet.beginBox(0,0);
+        jet.mouse(look,29,7,1);
+        assert jet.cursor() && Math.abs(look[2]-.5f)<.0001f && Math.abs(look[3]-.2f)<.0001f;
+        assert jet.elevator()==.25f && !jet.holdHeading() : "box steered the aircraft";
+        jet.cancelBox();
+        assert !jet.cursor() && jet.mode()==WingControls.Mode.SEARCH;
+        jet.mouse(look,0,0,1);
+        assert look[2]==0 && look[3]==0 : "next box does not start at the reticle";
+        jet.clearMark(false);
+        assert !jet.holdHeading() && !jet.freeLook() : "X opened the look mode";
+        jet.clearMark(true);
+        assert jet.holdHeading() && !jet.holdHeading() && !jet.cursor();
     }
 
     private static void wingCamera() {

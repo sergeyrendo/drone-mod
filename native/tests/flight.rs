@@ -664,10 +664,52 @@ fn gerans_hold_straight_and_ease_each_new_click() {
                 let before = r.out[10];
                 r.steps(1);
                 let delta = (r.out[10]-before).abs();
-                assert!(delta < if tick==0 { 0.15 } else { 1.6 }, "step {tick} delta {delta}");
+                // The jet eases in over 0.6 s and turns harder than the propeller aircraft.
+                let (first, most) = if mesh == 10. { (0.3, 4.) } else { (0.15, 1.6) };
+                assert!(delta < if tick==0 { first } else { most }, "step {tick} delta {delta}");
                 if tick==18 { assert!(delta>0.6, "sluggish {delta}"); }
             }
         }
+    }
+}
+
+#[test]
+fn jet_turns_briskly_onto_a_marked_zone() {
+    // Ticks until the nose is within 5 degrees of a mark 90 degrees off and 400 blocks away.
+    let turn = |mesh: f64, setting: f64| {
+        let mut r = Run::new(5, 200);
+        r.v[22] = mesh;
+        r.v[15] = setting;
+        r.steps(140);
+        r.v[25] = 1.;
+        let target = DVec3::from_slice(&r.v[5..]) + DVec3::new(400., 0., 0.);
+        let mut reached = 0;
+        let mut closest = f64::INFINITY;
+        for tick in 1..400 {
+            let offset = target - DVec3::from_slice(&r.v[5..]);
+            closest = closest.min(offset.length());
+            if r.out[46] != 0. {
+                break;
+            }
+            let bearing = (-offset.x).atan2(offset.z).to_degrees();
+            let error = (bearing - r.out[10] + 540.).rem_euclid(360.) - 180.;
+            if reached == 0 && error.abs() < 5. {
+                reached = tick;
+            }
+            r.v[26..29].copy_from_slice(&offset.to_array());
+            r.steps(1);
+        }
+        println!("mesh {mesh} setting {setting} reached {reached} closest {closest:.1}");
+        (reached, closest)
+    };
+    let (heavy, _) = turn(9., 0.65);
+    for setting in [0.65, 1.] {
+        let (jet, closest) = turn(10., setting);
+        assert!(
+            jet > 20 && jet < 55 && jet < heavy,
+            "jet took {jet}, propeller {heavy}"
+        );
+        assert!(closest < 8., "circled the mark at {closest}");
     }
 }
 

@@ -1,6 +1,7 @@
 package dev.kvn.client;
 
 import dev.kvn.Hornet;
+import dev.kvn.WingVariant;
 import dev.kvn.FlightControl.LensPose;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -20,6 +21,8 @@ final class WingControls {
     private final WingCamera camera = new WingCamera();
     private final DartsStick stick;
     final boolean geran;
+    /** The left button marks straight from manual flight, without a separate look mode. */
+    private final boolean direct;
     private boolean dragging;
     private float originX, originY;
     private int boxWidth=24, boxHeight=18;
@@ -30,14 +33,17 @@ final class WingControls {
 
     WingControls() { this(false); }
     WingControls(boolean fpvWing) { this(fpvWing,false); }
-    WingControls(boolean fpvWing, boolean geran) {
+    WingControls(boolean fpvWing, boolean geran) { this(fpvWing,geran,false); }
+    WingControls(WingVariant variant) { this(variant.fpvWing(),variant.geran(),variant == WingVariant.GERAN_4); }
+    WingControls(boolean fpvWing, boolean geran, boolean direct) {
         stick = fpvWing ? new DartsStick() : null;
         this.geran = geran;
+        this.direct = direct;
     }
 
     void beginBox(float x,float y) {
         // Stop the slew on the displayed ray before starting a selection.
-        if (geran && freeLook()) camera.beginLook();
+        if (geran && (freeLook() || !cursor())) camera.beginLook();
         originX=x;
         originY=y;
         dragging=true;
@@ -55,7 +61,7 @@ final class WingControls {
     void releaseBox(Hornet craft,float x,float y,boolean live) {
         if (!dragging) return;
         dragging=false;
-        if (!live || !cursor()) return;
+        if (!live || !canSelect()) return;
         var aim=HornetHud.aimAt(craft,selectionX(x),selectionY(y));
         if (aim == null || !aim.valid(craft)) return;
         Vec3 point = aim.focus(craft, 1);
@@ -76,9 +82,18 @@ final class WingControls {
     Mode mode() { return mode; }
     HornetHud.Aim marked() { return mark; }
     boolean observing() { return mode == Mode.ACQUIRE || mode == Mode.LOCKED; }
-    boolean cursor() { return observing() || mode == Mode.ATTACK; }
+    boolean cursor() { return observing() || mode == Mode.ATTACK || direct && dragging; }
+    boolean canSelect() { return direct || cursor(); }
+    boolean direct() { return direct; }
     boolean freeLook() { return mode == Mode.ACQUIRE && !bodyView; }
     void changeCamera() { bodyView = !bodyView; }
+
+    // X on a direct-marking aircraft only returns it to manual flight.
+    // A course kept from an earlier link has no local mark, so ask the server to drop it.
+    void clearMark(boolean course) {
+        if (mode != Mode.SEARCH || dragging) observe(false);
+        cancel |= course;
+    }
 
     void toggleLook() {
         if (geran) {
@@ -158,7 +173,8 @@ final class WingControls {
         float offset = lead(now);
         // Ease off in time for the momentum of the turn.
         float demand = Math.clamp((turnRate * 7 - offset) / 11, -1f, 1f);
-        if (Double.isNaN(course)) demand = 0;
+        // Fly straight while a box is being drawn, then resume the turn if it marked nothing.
+        if (Double.isNaN(course) || dragging) demand = 0;
         else if (Math.abs(offset) < .3f && Math.abs(turnRate) < .08f) course = Double.NaN;
         bank = flying ? bank + (demand - bank) * .4f : 0;
         if (Math.abs(bank) < .004f) bank = 0;
@@ -226,6 +242,8 @@ final class WingControls {
             dy -= (look[DroneInput.CURSOR_Y] - y) * 35f;
             if (Math.abs(dx) < .00001f && Math.abs(dy) < .00001f) return;
         }
+        // The next box starts at the reticle again.
+        if (direct) look[DroneInput.CURSOR_X] = look[DroneInput.CURSOR_Y] = 0;
         move(dx, dy, zoom);
     }
 
@@ -260,7 +278,9 @@ final class WingControls {
         Vec3 point = mark == null ? null : mark.focus(craft, partial);
         double now = (craft.tickCount + (double)partial) / 20.;
         if (geran) camera.lead(mode == Mode.SEARCH ? lead(headingOf(attitude)) : 0);
-        float result = camera.mount(attitude, eye, point, mode, bodyView, zoom, now);
+        // Hold the picture still under a box drawn in manual flight.
+        var view = mode == Mode.SEARCH && dragging ? Mode.ACQUIRE : mode;
+        float result = camera.mount(attitude, eye, point, view, bodyView, zoom, now);
         // Use the filtered view (including tracking) and undo the bank of the rendered body.
         if (geran) optics = Hornet.packOptics(craft.modelPose(partial).rotation().conjugate().mul(attitude));
         return result;

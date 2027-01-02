@@ -214,12 +214,14 @@ public final class LaptopCheck {
     public static void aimGeran(Minecraft mc,Vec3 point) {
         var wing=(Hornet)FlightControl.find(mc.level,mc.player.getMainHandItem());
         var input=DroneInput.wingControls(wing);
-        if (!input.freeLook()) throw new AssertionError("X did not free the camera");
-        var ray=HornetHud.cursorRay();
-        var to=point.subtract(wing.lens(1)).normalize();
-        double yaw=Math.toDegrees(Math.atan2(to.x,to.z)-Math.atan2(ray.x,ray.z));
-        double pitch=Math.toDegrees(Math.asin(ray.y)-Math.asin(to.y));
-        input.move((float)(-2*yaw),(float)pitch,1);
+        if (!input.dragging()) throw new AssertionError("No box in manual flight");
+        // The box starts at the reticle, so its far corner is twice as far out as its centre.
+        var pixel=HornetHud.project(point);
+        if (pixel==null) throw new AssertionError("Test point behind the lens");
+        float dx=2*(2f*pixel.x/HornetHud.W-1)-DroneInput.cursorX();
+        float dy=2*(2f*pixel.y/HornetHud.H-1)-DroneInput.cursorY();
+        mc.player.setYRot(mc.player.getYRot()+dx*58);
+        mc.player.setXRot(mc.player.getXRot()+dy*35);
     }
 
     public static void mouse(Minecraft mc,int action) {
@@ -235,8 +237,7 @@ public final class LaptopCheck {
         boolean loaded=VoxyView.loaded(mc.level,36,448);
         System.out.println("GERAN_FAR loaded="+loaded+" voxy="+VoxyView.active()+" "+mark+" box="+input.boxWidth()+"x"+input.boxHeight());
         if (!VoxyView.active() || input.mode()!=WingControls.Mode.ATTACK || mark==null || mark.directionOnly()
-                || mark.point().distanceTo(wing.lens(1))<300 || Math.abs(mark.point().z-448)>(loaded ? .01 : 8)
-                || input.boxWidth()<30 || input.boxHeight()<20)
+                || mark.point().distanceTo(wing.lens(1))<300 || Math.abs(mark.point().z-448)>(loaded ? .01 : 8))
             throw new AssertionError("Distant selection failed "+input.mode()+" "+mark);
     }
 

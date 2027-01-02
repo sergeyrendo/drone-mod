@@ -419,13 +419,8 @@ public final class FlightClientBenchmark {
         }
         if (GERAN_FAR) {
             switch (step) {
-                case 401 -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_X));
-                case 402 -> dev.kvn.client.LaptopCheck.aimGeran(mc,new Vec3(36,205,448));
                 case 403 -> dev.kvn.client.LaptopCheck.mouse(mc,GLFW.GLFW_PRESS);
-                case 404 -> {
-                    mc.player.setYRot(mc.player.getYRot()+5);
-                    mc.player.setXRot(mc.player.getXRot()+3);
-                }
+                case 404 -> dev.kvn.client.LaptopCheck.aimGeran(mc,new Vec3(36,205,448));
                 case 405 -> dev.kvn.client.LaptopCheck.mouse(mc,GLFW.GLFW_RELEASE);
                 case 406 -> dev.kvn.client.LaptopCheck.farBox(mc);
             }
@@ -679,10 +674,12 @@ public final class FlightClientBenchmark {
             if (BOOST && variant == WingVariant.GERAN_4 && age == 73) capture = "ignition-geran_4.png";
             if (age == 49) capture = "camera-" + variant.id() + ".png";
             if (age == 77) capture = "spool-" + variant.id() + ".png";
-            if (BOOST && age==50) wingInput=308;
+            // The M3T has no look mode on X. It marks from manual flight.
+            boolean look = BOOST && variant != WingVariant.GERAN_4;
+            if (look && age==50) wingInput=308;
             if (BOOST && age==52) wingInput=309;
-            if (BOOST && age==54) wingInput=301;
-            if (BOOST && age==60) {
+            if (look && age==54) wingInput=301;
+            if (look && age==60) {
                 if (!(fpv instanceof Hornet h) || h.optics(1).angle() < .005f)
                     throw new AssertionError("Missing replicated camera pose "+variant);
                 wingInput=317;
@@ -748,7 +745,6 @@ public final class FlightClientBenchmark {
                     case 118 -> wingInput=311;
                     case 135 -> wingInput=307;
                     case 147 -> wingInput=309;
-                    case 148 -> wingInput=308;
                     case 150 -> wingInput=301;
                     case 153 -> wingInput=302;
                     case 155 -> wingInput=303;
@@ -1098,8 +1094,6 @@ public final class FlightClientBenchmark {
                 fpv=FlightControl.find(level,laptop);
                 if (fpv==null) throw new AssertionError("Geran did not mount");
             }
-            case 190 -> wingInput=401;
-            case 196,206 -> wingInput=402;
             case 222 -> wingInput=403;
             case 225 -> wingInput=404;
             case 228 -> capture="geran-far-drag.png";

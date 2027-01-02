@@ -189,7 +189,7 @@ public final class DroneInput {
             return;
         }
         if (event.getAction() != GLFW.GLFW_PRESS || !mc.options.keyAttack.matchesMouse(button)
-                || !wingPilot() || input.perspective != 0 || !input.wing.cursor()) return;
+                || !wingPilot() || input.perspective != 0 || !input.wing.canSelect()) return;
         input.selectionButton = button;
         input.wing.beginBox(HornetHud.pointerX(), HornetHud.pointerY());
         event.setCanceled(true);
@@ -202,7 +202,7 @@ public final class DroneInput {
             if (aim != null) aim.send(craft);
             return;
         }
-        if (wing == null || !wing.cursor()) return;
+        if (wing == null || !wing.canSelect()) return;
         if (wing.geran) wing.beginBox(HornetHud.pointerX(),HornetHud.pointerY());
         else if (WingHud.attackButton(wing)) wing.confirm(craft);
         else wing.select(HornetHud.aim(craft));
@@ -235,7 +235,7 @@ public final class DroneInput {
         var radio = VideoDevice.controls(player);
         mavic = drone instanceof Mavic || drone == null && radio.is(KvnMod.RC_PRO.get());
         hornet = drone instanceof Hornet || drone == null && radio.is(KvnMod.LAPTOP.get());
-        if (drone instanceof Hornet h && h.hasObservationCamera()) wing = new WingControls(h.variant().fpvWing(), h.variant().geran());
+        if (drone instanceof Hornet h && h.hasObservationCamera()) wing = new WingControls(h.variant());
         mode = drone == null ? -1 : drone.defaultFlightMode();
         pilotYaw = player.getYRot();
         pilotPitch = Mth.clamp(player.getXRot(), -75, 75);
@@ -321,7 +321,7 @@ public final class DroneInput {
         } else {
             active.drone = drone;
             if (active.wing == null && drone instanceof Hornet h && h.hasObservationCamera())
-                active.wing = new WingControls(h.variant().fpvWing(), h.variant().geran());
+                active.wing = new WingControls(h.variant());
             if (active.mode < 0 && drone != null) active.mode = drone.defaultFlightMode();
             if (active.live(mc)) {
                 float dx = player.getYRot() - active.pilotYaw, dy = player.getXRot() - active.pilotPitch;
@@ -394,7 +394,8 @@ public final class DroneInput {
         if (start && canStart()) new FlightControl.StartWing(active.droneId).send();
         while (OBSERVE.consumeClick()) {
             if (wingPilot()) {
-                active.wing.toggleLook();
+                if (active.wing.direct()) active.wing.clearMark(((Hornet)active.drone).waypoint() != null);
+                else active.wing.toggleLook();
                 if (active.wing.geran && active.wing.freeLook()) {
                     active.perspective = 0;
                     active.look[CURSOR_X] = active.look[CURSOR_Y] = 0;
@@ -438,7 +439,7 @@ public final class DroneInput {
         boolean live = live(mc);
         if (!keys.keyAttack.isDown()) attackHeld = false;
         if (wing != null && wing.geran) {
-            boolean selecting = live && pilot && perspective == 0 && wing.cursor() && drone instanceof Hornet;
+            boolean selecting = live && pilot && perspective == 0 && wing.canSelect() && drone instanceof Hornet;
             if (!selecting) {
                 selectionButton = -1;
                 wing.cancelBox();
