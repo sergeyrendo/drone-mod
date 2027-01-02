@@ -96,6 +96,8 @@ pub struct Command {
     pub target_yaw: f64,
     pub broken: i32,
     pub armed: bool,
+    /// Turn and pitch rate of a fixed wing relative to the normal handling.
+    pub agility: f64,
 }
 impl Command {
     pub fn from(v: &[f64; 48], frame: &Frame) -> Self {
@@ -120,6 +122,7 @@ impl Command {
             target_yaw: v[23].to_radians(),
             broken: v[20] as i32,
             armed: v[3] != 0.,
+            agility: 1.,
         }
     }
 }

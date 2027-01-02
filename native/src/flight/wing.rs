@@ -87,12 +87,18 @@ pub enum Handling {
     Jet,
 }
 
+/// How much quicker the Geran-4 comes round above its cruise speed.
+pub fn jet_pace(speed: f64) -> f64 {
+    (speed / 90.).clamp(1., 1.6).sqrt()
+}
+
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
 /// then level out as the marker approaches the reticle. The normal motor,
 /// drag, gravity and collision steps still determine speed and displacement.
 /// A heavy airframe turns and banks slowly, and pulls harder only when the
 /// point would otherwise end up inside its turning circle. The jet is twice as
-/// fast, so it turns more than twice as quickly to keep a similar circle.
+/// fast, so it turns more than twice as quickly to keep the same circle, and
+/// quicker still at full thrust.
 pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, handling: Handling) {
     let angles = b.angles();
     let horizontal = point.x.hypot(point.z);
@@ -108,7 +114,11 @@ pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, handling: Hand
     let (gain, limit, tilt, tilt_limit, settle) = match handling {
         Handling::Light => (2.8, 0.85, 3.2, 1.1, 3.6),
         Handling::Heavy => (1.7, needed.clamp(0.48, 0.85), 2., needed.clamp(0.55, 1.1), 1.9),
-        Handling::Jet => (2.8, needed.clamp(1.3, 2.), 3., needed.clamp(0.9, 1.5), 3.2),
+        Handling::Jet => {
+            let pace = jet_pace(b.velocity.length());
+            let limit = needed.clamp(1.3 * pace, 2. * pace);
+            (2.8 * pace, limit, 3. * pace, needed.clamp(0.9 * pace, 1.5 * pace), 3.2 * pace)
+        }
     };
     let yaw = angles.y + (turn * gain).clamp(-limit, limit) * dt * response;
     let nose =
@@ -169,7 +179,7 @@ pub fn aerodynamic(
         wrap(pitch - angles.x) * 2.8,
         yaw_rate,
         wrap(bank - angles.z) * 3.2,
-    );
+    ) * c.agility;
     let rate = c.rate;
     let error = demand.clamp(-rate, rate) - b.omega;
     // Control surface forces scale with dynamic pressure. Finite deflection

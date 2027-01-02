@@ -171,8 +171,8 @@ final class WingControls {
         heading = now;
         if (!flying || mode != Mode.SEARCH) course = Double.NaN;
         float offset = lead(now);
-        // Ease off in time for the momentum of the turn.
-        float demand = Math.clamp((turnRate * 7 - offset) / 11, -1f, 1f);
+        // Ease off in time for the momentum of the turn. The Geran-4 comes round twice as fast, so it starts earlier.
+        float demand = Math.clamp((turnRate * 7 - offset) / (direct ? 20 : 11), -1f, 1f);
         // Fly straight while a box is being drawn, then resume the turn if it marked nothing.
         if (Double.isNaN(course) || dragging) demand = 0;
         else if (Math.abs(offset) < .3f && Math.abs(turnRate) < .08f) course = Double.NaN;

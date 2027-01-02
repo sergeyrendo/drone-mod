@@ -173,6 +173,14 @@ impl Aircraft {
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = (camera_wing && (observing || v[25] != 0.) || fixed && v[25] == 3.)
             && !rail && !net;
+        // The jet covers twice the ground in the same time. Turn and pull up faster
+        // by the same factor, so its path is as tight as the propeller Geran's.
+        if handling == wing::Handling::Jet && !rail && !net && !tracking && c.armed
+            && c.broken == 0 && charge > 0. {
+            if let Some(propeller) = wing::Speeds::for_mesh(crate::airframe::GERAN_2) {
+                c.agility = (b.velocity.length() / propeller.target(selection)).clamp(1., 2.7);
+            }
+        }
         // One input sample per 50 ms, independent of the physics substep rate.
         // Camera movement and automatic control never accumulate manual input.
         if rail || tracking || net || !c.armed {
@@ -181,7 +189,7 @@ impl Aircraft {
             // KVN and Swift already filter their axes at the physics rate.
             // The Gerans are heavy: a command builds up and dies away over about a second.
             let ease = if geran {
-                0.17
+                1. - 0.83_f64.powf(c.agility)
             } else if fixed {
                 0.43
             } else {
@@ -190,8 +198,8 @@ impl Aircraft {
             self.pilot_axes = self.pilot_axes.lerp(c.axes, ease);
             c.axes = self.pilot_axes;
             if geran {
-                c.axes.y *= 0.7;
-                c.rate = c.rate.min(DVec3::new(0.7, 0.6, 0.75));
+                c.axes.y *= 0.7 * c.agility.powf(-0.35);
+                c.rate = c.rate.min(DVec3::new(0.7, 0.6, 0.75)) * c.agility;
             }
         }
         if boost > 0. && !rail && !tracking {
@@ -341,6 +349,11 @@ impl Aircraft {
             if boost > 0. && !rail && !tracking {
                 acceleration.y += 7. * boost;
             }
+            if c.agility > 1. {
+                // Carry the path round with the nose. What is left for the wings is an
+                // ordinary turn, so the faster one does not skid sideways.
+                acceleration += (b.q * b.omega).cross(b.velocity) * (1. - c.agility.recip());
+            }
             alpha = b.step(acceleration, load.torque, f.inertia, dt);
             if let Some(range) = speeds.filter(|_| !rail && c.armed && c.broken == 0) {
                 b.velocity = b.velocity.clamp_length_max(range.max);
@@ -353,7 +366,11 @@ impl Aircraft {
                     1.
                 } else if geran && self.last_marker.is_some() {
                     // Keep the screen pan independent of the model's speed multiplier.
-                    let ease = if handling == wing::Handling::Jet { 0.6 } else { 1.3 };
+                    let ease = if handling == wing::Handling::Jet {
+                        0.6 / wing::jet_pace(b.velocity.length())
+                    } else {
+                        1.3
+                    };
                     self.turn_age = (self.turn_age + dt).min(ease);
                     let t = self.turn_age / ease;
                     t * t * (3. - 2. * t)

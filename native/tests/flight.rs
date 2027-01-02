@@ -682,8 +682,8 @@ fn gerans_hold_straight_and_ease_each_new_click() {
                 let before = r.out[10];
                 r.steps(1);
                 let delta = (r.out[10]-before).abs();
-                // The jet eases in over 0.6 s and turns harder than the propeller aircraft.
-                let (first, most) = if mesh == 10. { (0.3, 4.) } else { (0.15, 1.6) };
+                // The jet eases in within 0.6 s and turns harder than the propeller aircraft.
+                let (first, most) = if mesh == 10. { (0.3, 4.8) } else { (0.15, 1.6) };
                 assert!(delta < if tick==0 { first } else { most }, "step {tick} delta {delta}");
                 if tick==18 { assert!(delta>0.6, "sluggish {delta}"); }
             }
@@ -724,7 +724,7 @@ fn jet_turns_briskly_onto_a_marked_zone() {
     for setting in [0.65, 1.] {
         let (jet, closest) = turn(10., setting);
         assert!(
-            jet > 20 && jet < 55 && jet < heavy,
+            jet > 20 && jet < 50 && jet < heavy,
             "jet took {jet}, propeller {heavy}"
         );
         assert!(closest < 8., "circled the mark at {closest}");
@@ -750,7 +750,8 @@ fn gerans_follow_the_mouse_without_swinging_past_it() {
                 if reached == 0 && error < 3. {
                     reached = tick;
                 }
-                let demand = (((wanted - yaw) - (yaw - last) * 7.) / 11.).clamp(-1., 1.);
+                let ease = if mesh == 10. { 20. } else { 11. };
+                let demand = (((wanted - yaw) - (yaw - last) * 7.) / ease).clamp(-1., 1.);
                 last = yaw;
                 bank += (demand - bank) * 0.4;
                 r.v[17] = bank;
@@ -759,7 +760,7 @@ fn gerans_follow_the_mouse_without_swinging_past_it() {
             }
             println!("mesh {mesh} side {side} angle {angle} reached {reached} past {past:.1} left {:.2}", wanted - r.out[10]);
             let limit = if angle > 20. { 110 } else { 45 };
-            assert!(reached > 15 && reached < limit, "turn took {reached}");
+            assert!(reached > 8 && reached < limit, "turn took {reached}");
             assert!(past < 2., "swung past by {past}");
             assert!((wanted - r.out[10]).abs() < 1.5);
         }
@@ -810,6 +811,43 @@ fn every_wing_comes_down_in_every_fall_pattern() {
             if *name == "roll" {
                 assert!(roll > 6. && spin.z > 1.5 + 0.06 * speed, "{name} mesh {mesh} rolled {roll}");
             }
+        }
+    }
+}
+
+#[test]
+fn jet_flies_the_same_curves_as_the_propeller_geran() {
+    // Distance flown until the path has turned by 90 degrees or climbed by 35, and the worst skid.
+    let curve = |mesh: f64, setting: f64, side: f64, pitch: f64| {
+        let mut r = Run::new(5, 200);
+        r.v[22] = mesh;
+        r.v[15] = setting;
+        r.v[6] = 3000.;
+        r.steps(200);
+        let (mut distance, mut slip) = (0., 0f64);
+        for _ in 0..160 {
+            r.v[16] = pitch;
+            r.v[17] = side;
+            r.v[18] = side * 0.68;
+            r.steps(1);
+            let velocity = DVec3::from_slice(&r.v[8..]);
+            let nose = DQuat::from_slice(&r.v[11..]) * DVec3::Z;
+            distance += velocity.length() * 0.05;
+            slip = slip.max(velocity.angle_between(nose).to_degrees());
+            let turned = velocity.angle_between(DVec3::Z).to_degrees();
+            if turned >= if side != 0. { 90. } else { 35. } {
+                return (distance, slip);
+            }
+        }
+        panic!("mesh {mesh} never finished the turn");
+    };
+    for setting in [0.65, 1.] {
+        for (side, pitch) in [(1., 0.), (-1., 0.), (0., -1.), (0., 1.)] {
+            let (propeller, _) = curve(9., setting, side, pitch);
+            let (jet, slip) = curve(10., setting, side, pitch);
+            println!("setting {setting} side {side} pitch {pitch}: {propeller:.0} and {jet:.0} blocks, slip {slip:.1}");
+            assert!((0.9..1.1).contains(&(jet / propeller)), "{jet} against {propeller}");
+            assert!(slip < 10., "skidded by {slip}");
         }
     }
 }
