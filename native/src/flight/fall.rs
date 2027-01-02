@@ -96,7 +96,7 @@ impl Fall {
             FlatSpin => (nose(b, 0.32, 1.3) + turn(3.2 + 0.045 * speed, 6.), roll(0.12 * side)),
             Roll => {
                 let path = b.velocity;
-                let descent = (-path.y).atan2(path.x.hypot(path.z)) + 0.35;
+                let descent = (-path.y).atan2(path.x.hypot(path.z)) + 0.32;
                 let rate = vigour * (1.6 + 0.115 * speed).min(11.);
                 (nose(b, descent.clamp(0.1, 1.3), 1.), DVec3::Z * side * rate)
             }
@@ -114,7 +114,12 @@ impl Fall {
         // Even a hanging target leaves its place, but the airflow makes it quick.
         let pressure = 0.5 * RHO * speed * speed * f.spec.wing.map_or(0., |w| w.area);
         let authority = 0.35 + 0.65 * pressure / (pressure + 95.);
-        let acceleration = ((wanted - b.omega) * 5. * authority).clamp_length_max(18.);
+        let mut acceleration = (wanted - b.omega) * 5.;
+        if pattern == Roll {
+            // Seen from the rolling aircraft the dive turns round. Without this lead it would lag and go sideways.
+            acceleration -= b.omega.cross(b.q.conjugate() * world);
+        }
+        let acceleration = (acceleration * authority).clamp_length_max(18.);
         f.inertia * acceleration + b.omega.cross(f.inertia * b.omega)
     }
 }
