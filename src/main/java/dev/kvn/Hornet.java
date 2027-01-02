@@ -387,6 +387,13 @@ public final class Hornet extends Drone {
         }
         // Integrate the speed ramp so the propeller accelerates continuously.
         double age = Math.clamp(startTicks() + flightTicks(), 0, startTicks());
+        if (variant.jet()) {
+            // Starter, light-up and run-up come from the engine model of the flight core.
+            if (!flight.spool(this)) com.mojang.logging.LogUtils.getLogger().error("Invalid engine state for {}", getUUID());
+            syncRotors();
+            FlightNoise.engines(this);
+            return;
+        }
         if (variant.geran()) {
             // The engine catches, reaches its flying revs and holds them,
             // so the booster always fires on a running engine.
@@ -406,6 +413,26 @@ public final class Hornet extends Drone {
         double crank = Math.clamp(age / 6, 0, 1), run = Math.clamp((age - 6) / 34, 0, 1);
         return 420 * crank + 6380 * run * run * (3 - 2 * run);
     }
+
+    // Full scale of the three engine slots, max_rpm of the flight preset.
+    private static final float JET_SCALE = 8800;
+    // Revs and fuel of turbine.rs at the initial 65% throttle.
+    private static final float CRUISE_REVS = .764f, CRUISE_FUEL = .718f;
+
+    /** Shaft speed of the turbojet as a share of full throttle. */
+    public float jetRevs() { return Math.min(1, rotorRpm(0) / JET_SCALE); }
+    /** 0 is a dark engine, 1 a steady flame. */
+    public float jetFlame() { return Math.min(1, rotorRpm(1) / JET_SCALE); }
+    public float jetFuel() { return Math.min(1, rotorRpm(2) / JET_SCALE); }
+
+    void cruisingJet(double[] state) {
+        state[12] = CRUISE_REVS * JET_SCALE;
+        state[13] = JET_SCALE;
+        state[14] = CRUISE_FUEL * JET_SCALE;
+    }
+
+    /** A jet without a flame keeps turning in the airflow but no longer roars. The starter is heard on the rail. */
+    public float audible(float rpm) { return variant.jet() && flightTicks() >= 0 ? rpm * jetFlame() : rpm; }
 
     public int startTicks() { return variant.geran() ? GERAN_START_TICKS : START_TICKS; }
 

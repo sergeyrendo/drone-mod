@@ -40,6 +40,8 @@ final class FlightHud {
         return String.format(Locale.ROOT, pattern, args);
     }
 
+    private static boolean jet(Drone craft) { return craft instanceof Hornet wing && wing.variant().jet(); }
+
     private static void update(Drone craft, boolean analog) {
         var t = craft.telemetry();
         double speed = Math.sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
@@ -54,6 +56,7 @@ final class FlightHud {
         ROWS[8] = "Motor       RPM         N";
         for (int i = 0; i < (craft instanceof Hornet ? 1 : 4); i++)
             ROWS[9 + i] = format("M%d          %.0f        %.2f", i + 1, t[12 + i], t[16 + i]);
+        if (jet(craft)) ROWS[10] = format("Fuel %.0f%%    Flame %.0f%%", ((Hornet)craft).jetFuel() * 100, ((Hornet)craft).jetFlame() * 100);
         entity = craft.getId();
         tick = craft.tickCount;
     }
@@ -61,7 +64,7 @@ final class FlightHud {
     static void draw(GuiGraphics gui, Drone craft, boolean analog) {
         if (craft.telemetry()[29] <= 0) return;
         var font = Minecraft.getInstance().font;
-        int rows = craft instanceof Hornet ? 10 : ROWS.length;
+        int rows = jet(craft) ? 11 : craft instanceof Hornet ? 10 : ROWS.length;
         if (entity != craft.getId() || tick != craft.tickCount) {
             update(craft, analog);
             width = 0;

@@ -142,6 +142,7 @@ public final class KvnMod {
     public static final Supplier<SimpleParticleType> SKY_SPLINTER = skyParticle("sky_splinter");
     public static final Supplier<SimpleParticleType> SKY_DIRT = skyParticle("sky_dirt");
     public static final Supplier<SimpleParticleType> SKY_SHARD = skyParticle("sky_shard");
+    public static final Supplier<SimpleParticleType> JET_PLUME = skyParticle("jet_plume");
 
     private static Supplier<SimpleParticleType> skyParticle(String name) {
         return PARTICLES.register(name,() -> new SimpleParticleType(false));

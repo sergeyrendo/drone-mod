@@ -132,6 +132,7 @@ public enum WingVariant {
     public int wingStrength() { return geran() ? 12 : 8; }
     public boolean geran() { return geometry == 9 || geometry == 10; }
     public boolean piston() { return geometry == 9; }
+    public boolean jet() { return geometry == 10; }
     public boolean fpvWing() {
         return switch (this) {
             case DARTS_WHITE, DARTS_BLACK, DARTS_TWIN_WHITE, DARTS_TWIN_BLACK, MOLNIYA_1_LITE -> true;

@@ -118,15 +118,104 @@ fn main_engine_runs_through_the_booster_launch() {
         r.v[22] = mesh as f64;
         r.v[10] = 0.;
         r.v[15] = 0.65;
-        r.v[42] = 6800.;
         r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(-17.55_f64.to_radians()).to_array());
+        if mesh == 10 {
+            run_up(&mut r);
+        } else {
+            r.v[42] = 6800.;
+        }
         for age in 0..60 {
             r.v[24] = age as f64;
             r.v[47] = if age < 39 { 1. } else { 0. };
+            let before = r.out[12];
             r.steps(1);
-            assert!(r.out[12] > 6500., "mesh {mesh} rpm {}", r.out[12]);
+            if mesh == 10 {
+                // The jet is at most a tenth short of its cruising revs and only gains on them.
+                assert!(r.out[12] > 6050. && (age > 20 || r.out[12] >= before), "jet rpm {}", r.out[12]);
+                assert!(r.out[13] > 8799., "the flame went out");
+            } else {
+                assert!(r.out[12] > 6500., "mesh {mesh} rpm {}", r.out[12]);
+            }
         }
     }
+}
+
+/// The three seconds between the start button and the booster.
+fn run_up(r: &mut Run) {
+    let place = (r.v[5..11].to_vec(), r.v[11..15].to_vec());
+    let (mut shaft, mut lit) = (0., None);
+    for age in -60..0 {
+        r.v[24] = age as f64;
+        r.steps(1);
+        assert!(r.out[12] >= shaft, "revs dropped on the rail at {age}");
+        shaft = r.out[12];
+        if r.out[13] > 0. {
+            lit.get_or_insert(age);
+        }
+        assert!(lit.is_some() || r.out[16] == 0., "thrust without a flame");
+    }
+    println!("lit at {lit:?}, revs at the release {shaft:.0}");
+    assert!((-48..=-44).contains(&lit.unwrap()), "light-up at {lit:?}");
+    assert_eq!(place, (r.v[5..11].to_vec(), r.v[11..15].to_vec()), "moved on the rail");
+}
+
+#[test]
+fn jet_gathers_speed_from_its_thrust() {
+    let speed = |r: &Run| DVec3::from_slice(&r.v[8..]).length() * 3.6;
+    let mut r = Run::new(5, 200);
+    r.v[22] = 10.;
+    r.v[10] = 325. / 3.6;
+    r.v[15] = 0.65;
+    r.steps(300);
+    let cruising = r.out[12];
+    assert!((speed(&r) - 325.).abs() < 1., "cruise {}", speed(&r));
+    // Full throttle: the fuel answers first, then the shaft, and the speed comes last.
+    r.v[15] = 1.;
+    r.steps(8);
+    let share = |now: f64, from: f64, to: f64| (now - from) / (to - from);
+    let (fuel, shaft, fast) = (
+        r.out[14] / 8800.,
+        share(r.out[12], cruising, 8800.),
+        share(speed(&r), 325., 500.),
+    );
+    println!("after 0.4 s: fuel {fuel:.2} revs {shaft:.2} speed {fast:.2}");
+    assert!(fuel > 0.9 && (0.15..0.7).contains(&shaft) && fast < 0.1);
+    let mut ticks = 8;
+    while speed(&r) < 480. {
+        r.steps(1);
+        ticks += 1;
+    }
+    println!("480 km/h after {:.1} s", ticks as f64 / 20.);
+    assert!((90..200).contains(&ticks), "{ticks} ticks to 480 km/h");
+    // A cut throttle slows the jet down without stopping the engine.
+    r.steps(300);
+    r.v[15] = 0.;
+    r.steps(400);
+    assert!((speed(&r) - 211.).abs() < 5. && r.out[13] > 8799., "idle {}", speed(&r));
+}
+
+#[test]
+fn jet_slows_in_a_climb_and_gains_in_a_dive() {
+    let after = |degrees: f64| {
+        let mut r = Run::new(5, 200);
+        r.v[22] = 10.;
+        r.v[6] = 3000.;
+        r.v[10] = 325. / 3.6;
+        r.v[15] = 0.65;
+        r.steps(200);
+        r.v[25] = 1.;
+        let direction = DQuat::from_rotation_x(-degrees.to_radians()) * DVec3::Z;
+        for _ in 0..160 {
+            r.v[26..29].copy_from_slice(&(direction * 5000.).to_array());
+            r.steps(1);
+        }
+        println!("{degrees} deg: {:.0} km/h, revs {:.0}", DVec3::from_slice(&r.v[8..]).length() * 3.6, r.out[12]);
+        (DVec3::from_slice(&r.v[8..]).length() * 3.6, r.out[12])
+    };
+    let (level, climb, dive) = (after(0.), after(40.), after(-60.));
+    assert!((level.0 - 325.).abs() < 2.);
+    assert!(climb.0 < 318. && climb.0 > 250. && climb.1 > level.1 + 100., "climb {climb:?}");
+    assert!(dive.0 > 380. && dive.0 <= 500.001, "dive {dive:?}");
 }
 
 #[test]
@@ -145,7 +234,8 @@ fn imported_wings_cruise_and_limit_world_speed() {
         r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(pitch.to_radians()).to_array());
         for (power, target) in [(0.65, cruise), (1., max), (0.65, cruise), (0., cruise * 0.65)] {
             r.v[15] = power;
-            for _ in 0..160 {
+            // The jet has to gather its speed first.
+            for _ in 0..if mesh == 10 { 420 } else { 160 } {
                 r.v[24] = (r.v[4] * 20.).round();
                 r.v[47] = if mesh >= 9 && r.v[24] < 40. { 1. } else { 0. };
                 let before = DVec3::from_slice(&r.v[8..]).length();
@@ -160,7 +250,7 @@ fn imported_wings_cruise_and_limit_world_speed() {
             r.steps(20);
             let kmh = start.distance(DVec3::from_slice(&r.v[5..])) * 3.6;
             r.show("measured speed");
-            assert!((kmh - target).abs() < 0.5, "mesh {mesh} moved at {kmh}, expected {target}");
+            assert!((kmh - target).abs() < if mesh == 10 { 2. } else { 0.5 }, "mesh {mesh} moved at {kmh}, expected {target}");
             assert!(r.v[9].abs() < 1.5, "mesh {mesh} unstable level flight");
         }
     }

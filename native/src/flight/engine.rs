@@ -2,9 +2,10 @@ use super::{
     contacts::{Impact, World},
     controller::{Command, Controller},
     fall::{Course, Fall},
-    motors::Motors,
+    motors::{Load, Motors},
     profile::{Frame, HORNET, MAVIC, PROFILES},
     rigid_body::{Body, G, RHO},
+    turbine,
     wind, wing,
 };
 use glam::{DQuat, DVec3};
@@ -40,6 +41,8 @@ pub struct Aircraft {
 /// mode (0 free, 1 point, 2 SkyRanger) and vector, on-ground flag.
 /// 30..37 wind speed, deadzone, expo, rates,
 /// charge. 37..46 restored body rates, restore flag, weather and four RPM.
+/// The jet has one shaft. Its flame and fuel flow take the next two RPM slots.
+/// A negative launch age runs its engine up on the rail and moves nothing else.
 /// 46 is the net flag. 47 is the optional launch effect strength. All vectors are XYZ, range ends exclusive.
 pub fn scenario(model: usize, hz: usize) -> [f64; 48] {
     let mut v = [0.; 48];
@@ -170,6 +173,8 @@ impl Aircraft {
             f.spec.wing.and_then(|w| w.speed_range)
                 .map(|[min, max]| (min + (max - min) * selection) * travel_scale)
         });
+        let jet = speeds.filter(|_| handling == wing::Handling::Jet);
+        let waiting = jet.is_some() && v[24] < 0. && !net;
         let camera_wing = fixed && model != HORNET;
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = (camera_wing && (observing || v[25] != 0.) || fixed && v[25] == 3.)
@@ -252,6 +257,11 @@ impl Aircraft {
                 c.armed = false;
                 c.power = 0.;
             }
+            if let Some(range) = jet.filter(|_| waiting) {
+                let demand = c.armed.then(|| turbine::demand(range.target(selection) / range.max, 0.));
+                self.motors.spool(&f, demand, 0., dt);
+                continue;
+            }
             wind = if rail {
                 DVec3::ZERO
             } else {
@@ -264,7 +274,7 @@ impl Aircraft {
                 wind.z = 0.;
             }
             let air = b.q.conjugate() * (b.velocity - wind) * inv_scale;
-            if let Some(target) = speed.filter(|_| c.armed) {
+            if let Some(target) = speed.filter(|_| c.armed && jet.is_none()) {
                 // The propeller animation and energy use follow the automatic drive.
                 c.power =
                     (0.35 + 0.65 * selection + 0.05 * (target - b.velocity.length()) * inv_scale)
@@ -279,9 +289,24 @@ impl Aircraft {
             };
             let height = world.clearance(b.position) + f.spec.diameter * 0.34;
             let voltage = 1. - 0.16 * (1. - charge).powi(3);
-            let mut load = self
-                .motors
-                .run(&f, &c, motor_input, air, b.omega, height, voltage, dt);
+            // The thrust of the jet acts along the flight path, together with the drag below.
+            let turbine = jet.map(|range| {
+                let speed = b.velocity.length() / range.max;
+                let wanted = range.target(selection) / range.max;
+                let shortfall = if rail { 0. } else { wanted - speed };
+                let demand = (c.armed && c.broken == 0).then(|| turbine::demand(wanted, shortfall));
+                self.motors.spool(&f, demand, speed, dt)
+            });
+            let mut load = if let Some(turbine) = &turbine {
+                // A closed throttle still leaves the engine running. Only a dead one glides.
+                if c.armed {
+                    c.power = turbine.fuel.max(0.1);
+                }
+                Load::default()
+            } else {
+                self.motors
+                    .run(&f, &c, motor_input, air, b.omega, height, voltage, dt)
+            };
             if c.armed {
                 charge = (charge - self.motors.watts * dt / (3600. * f.spec.battery_wh)).max(0.);
             }
@@ -351,9 +376,17 @@ impl Aircraft {
                     Some(range) => ((range.max * 0.24).clamp(7., 22.), 2.2),
                     None => (12. * travel_scale, 5.),
                 };
-                let mut change = ((target - b.velocity.length()) * gain).clamp(-ramp, ramp);
+                let missing = target - b.velocity.length();
+                let mut change = match (&turbine, speeds) {
+                    // The jet gathers speed from its thrust, loses it in a climb and
+                    // gains it in a dive. Nothing else holds the speed.
+                    (Some(turbine), Some(range)) => {
+                        turbine.acceleration(b.velocity.length() / range.max) - G * path.y
+                    }
+                    _ => (missing * gain).clamp(-ramp, ramp),
+                };
                 if booster_launch {
-                    let push = (target - b.velocity.length()).clamp(0., ramp);
+                    let push = missing.clamp(0., ramp);
                     change += (push - change) * boost;
                 }
                 acceleration += path * (change - acceleration.dot(path));

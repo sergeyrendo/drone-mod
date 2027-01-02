@@ -115,6 +115,12 @@ final class NativeFlight implements AutoCloseable {
         return true;
     }
 
+    /** Runs the jet up on the rail. The same engine then flies the aircraft, so the revs carry over. */
+    boolean spool(Hornet wing) {
+        prepare(wing, wing.position(), Vec3.ZERO, wing.orientation(1), true, null);
+        return tick(null);
+    }
+
     double[] predict(Drone d, FlightControl.Keys k, Quaternionf q, Vec3 pos) {
         prepare(d, pos, vector(out, 0).scale(.05), q, true, k);
         in[40] = 1;

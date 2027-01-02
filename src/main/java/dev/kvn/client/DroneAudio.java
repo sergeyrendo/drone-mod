@@ -539,7 +539,7 @@ public final class DroneAudio {
         float fade=started==0 ? 1 : Mth.clamp((ticks-started+1)/(jet ? 18f : 10f),0,1);
         if (!running) fade*=Math.min(1,mix.drive*4);
         float volume=(motor==KvnMod.MAVIC_MOTOR ? .63f : .89f)*(.28f+.72f*mix.drive)*fade*gain;
-        float pitch=jet ? .94f+.09f*mix.drive : prop ? .83f+.22f*mix.drive
+        float pitch=jet ? .84f+.21f*mix.drive : prop ? .83f+.22f*mix.drive
                 : motor==KvnMod.MAVIC_MOTOR ? .87f+.25f*mix.drive
                 : bands!=null ? mix.rotorPitch() : .78f+.38f*mix.drive;
         // The airflow spins the propeller up in a dive.

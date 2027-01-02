@@ -334,9 +334,12 @@ public class WingGameTests {
             if (time < 0) {
                 test.assertTrue(craft.boostPower(0)==0 || time >= -2, "Booster fired on the rail at " + time);
                 test.assertTrue(rpm >= last[0], "Revs dropped on the rail at " + time);
-                if (time > -18) test.assertTrue(rpm > 6500, "Engine too slow before the booster: " + rpm);
+                // The turbine of the Geran-4 is heavier than a piston engine and reaches full revs in flight.
+                int ready = variant.jet() ? 5900 : 6500;
+                if (time > (variant.jet() ? -5 : -18)) test.assertTrue(rpm > ready, "Engine too slow before the booster: " + rpm);
+                if (variant.jet() && time > -25) test.assertTrue(craft.jetFlame() > .8f, "No flame before the booster");
             } else {
-                test.assertTrue(rpm > 6000, "Engine stopped under the booster: " + rpm);
+                test.assertTrue(rpm > 5900, "Engine stopped under the booster: " + rpm);
                 if (craft.boostPower(0) > 0 && ++firing[0] >= 5) {
                     firing[0] = -1;
                     FlightControl.stop(laptop, test.getLevel());

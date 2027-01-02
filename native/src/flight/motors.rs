@@ -2,6 +2,7 @@ use super::{
     controller::Command,
     profile::{Frame, MAVIC, SPIN, SWIFT},
     rigid_body::{G, RHO},
+    turbine::{self, Turbine},
 };
 use glam::DVec3;
 use std::f64::consts::{PI, TAU};
@@ -18,6 +19,19 @@ pub struct Load {
     pub torque: DVec3,
 }
 impl Motors {
+    /// One step of the jet engine, which takes the place of the propeller.
+    pub fn spool(&mut self, f: &Frame, demand: Option<f64>, ram: f64, dt: f64) -> Turbine {
+        let mut turbine = Turbine::load(&self.speed);
+        turbine.step(demand, ram, dt);
+        turbine.store(&mut self.speed);
+        let rad_s = turbine.shaft * f.spec.max_rpm * TAU / 60.;
+        self.phase[0] = (self.phase[0] + rad_s * dt).rem_euclid(TAU);
+        self.thrust = [f.mass * turbine::PUSH * turbine.thrust(), 0., 0., 0.];
+        // The fuel level uses the same gauge as a battery.
+        self.watts = turbine.fuel * f.spec.battery_wh * 3600. / turbine::TANK;
+        turbine
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,

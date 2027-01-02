@@ -37,10 +37,11 @@ def pantsirBench = project.hasProperty('pantsirBench')
 def soundBench = project.hasProperty('soundBench')
 def effectsBench = project.hasProperty('effectsBench')
 def shootdownBench = project.hasProperty('shootdownBench')
-def clientBench = pantsirBench || soundBench || effectsBench || shootdownBench || project.hasProperty('flightBench')
+def jetBench = project.hasProperty('jetBench')
+def clientBench = pantsirBench || soundBench || effectsBench || shootdownBench || jetBench || project.hasProperty('flightBench')
 def voxyFpv = project.hasProperty('flightBench') && (project.hasProperty('fpvCheck') || project.hasProperty('fiberCheck') || project.hasProperty('wingCheck')) && project.hasProperty('voxyBench')
 def voxyBench = (pantsirBench || voxyFpv) && project.hasProperty('voxyBench')
-def benchDir = file(soundBench ? 'build/soundClient' : effectsBench ? 'build/effectsClient' : shootdownBench ? 'build/shootdownClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
+def benchDir = file(soundBench ? 'build/soundClient' : effectsBench ? 'build/effectsClient' : shootdownBench ? 'build/shootdownClient' : jetBench ? 'build/jetClient' : voxyFpv && project.hasProperty('fiberCheck') ? 'build/voxyFiberClient' :
         voxyFpv && project.hasProperty('streamCheck') ? 'build/voxyStreamClient' :
         voxyFpv && project.hasProperty('seamCheck') ? 'build/voxySeamClient' :
         voxyFpv && project.hasProperty('geranFar') && project.hasProperty('seamWide') ? 'build/voxyWideClient' :
@@ -71,7 +72,7 @@ neoForge {
             if (clientBench) {
                 gameDirectory = benchDir
                 systemProperty(soundBench ? 'kvn.sound.benchmark' : effectsBench ? 'kvn.effects.benchmark' :
-                        shootdownBench ? 'kvn.shootdown.benchmark' :
+                        shootdownBench ? 'kvn.shootdown.benchmark' : jetBench ? 'kvn.jet.benchmark' :
                         pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
                 if (pantsirBench && project.hasProperty('crewCheck')) systemProperty 'kvn.crew.check', 'true'
                 if (voxyBench && pantsirBench) systemProperty 'kvn.voxy.benchmark', 'true'
@@ -82,7 +83,7 @@ neoForge {
                 if (soundBench && project.hasProperty('departureCheck')) systemProperty 'kvn.sound.departure', 'true'
                 if (soundBench && project.hasProperty('geranSoundCheck')) systemProperty 'kvn.sound.geran', 'true'
                 if (soundBench && project.hasProperty('shockCheck')) systemProperty 'kvn.sound.shock', 'true'
-                if (!pantsirBench && !soundBench && !effectsBench && !shootdownBench) {
+                if (!pantsirBench && !soundBench && !effectsBench && !shootdownBench && !jetBench) {
                     systemProperty 'kvn.flight.fpvCheck', project.hasProperty('fpvCheck').toString()
                     systemProperty 'kvn.flight.fiberCheck', project.hasProperty('fiberCheck').toString()
                     systemProperty 'kvn.flight.wingCheck', project.hasProperty('wingCheck').toString()
