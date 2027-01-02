@@ -14,6 +14,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /** Preserve the point of contact before the crater removes its own floor.
  * Drone and cannon rounds already carry the hit material in their SkyBurst. */
 public record GroundBurst(Vec3 point, SkyBurst.Kind material,float scale) implements CustomPacketPayload {
+    /** From this scale on, the ground contact draws the whole blast and not only its dust. */
+    static final float HEAVY=3;
+
+    public boolean heavy() { return scale>=HEAVY; }
+
     @Override public Type<GroundBurst> type() { return FlightControl.GROUND_BURST; }
 
     static GroundBurst sample(ServerLevel level,Entity source,Vec3 p,float scale,double reach) {
