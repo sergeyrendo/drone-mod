@@ -518,12 +518,10 @@ public final class DroneAudio {
             if (running) started=ticks;
         }
         observed=true;
-        // The jet has only its whistle: the recorded roar sounded like a passing car.
-        if (mix.pass && gain>.05f && !jet) {
-            // The recorded Geran-2 pass already includes the pitch drop.
-            float level=prop ? .69f : .26f;
-            accent=replace(accent,motor.pass().get(),level*gain*mix.air,geran ? tuning : mix.rate);
-            if (geran && accent!=null) accent.swell();
+        // No separate pass for either Geran. The jet has its whistle, and over
+        // the piston motor a second recording rattled right in the ear.
+        if (mix.pass && gain>.05f && !geran) {
+            accent=replace(accent,motor.pass().get(),.26f*gain*mix.air,mix.rate);
         } else if (bands!=null && mix.surge!=0 && running && ticks-started>12 && blend<.75f) {
             accent=replace(accent,(mix.surge>0 ? bands.up() : bands.cut()).get(),
                     .14f*gain*(1-blend),mix.rate*tuning);
@@ -554,6 +552,10 @@ public final class DroneAudio {
             float sweep=jet ? .91f+.14f*mix.dive : .84f+.27f*mix.dive;
             dive=layer(dive,note.get(),level*fade,sweep*mix.rate);
             volume*=1-.14f*mix.dive;
+            if (prop) {
+                volume*=FlightMix.drift(range,ticks,id);
+                worldPitch*=1+.006f*FlightMix.hunting(ticks,id);
+            }
             float local=Mth.sqrt(Math.max(0,1-band));
             float mid=Mth.sqrt(1-Math.abs(band-1));
             float distant=Mth.sqrt(Math.max(0,band-1));
@@ -684,7 +686,7 @@ public final class DroneAudio {
     private final class Voice extends AbstractTickableSoundInstance {
         private float targetGain,targetPitch;
         private boolean primed;
-        private float follow;
+        private final float follow;
         Voice(SoundEvent sound,boolean repeat) {
             super(sound,CHANNEL,SoundInstance.createUnseededRandom());
             looping=repeat;
@@ -702,11 +704,6 @@ public final class DroneAudio {
             }
             targetGain=gain;
             targetPitch=rate;
-        }
-        // Fade in over about a second instead of starting at full level.
-        void swell() {
-            volume*=.04f;
-            follow=.11f;
         }
         private void position() {
             var p=playerSpace(Minecraft.getInstance(),DroneAudio.this.source);

@@ -190,7 +190,7 @@ public final class FlightSoundCheck {
             throw new AssertionError("Pass whistle "+index+" "+starts);
         for (var part:new String[]{"fly_far","frame","fly","air","flyby"}) {
             int count=starts.getOrDefault(prefix+part,0);
-            if (part.equals("flyby") ? count!=(jet ? 0 : 1) : count<1)
+            if (part.equals("flyby") ? count!=0 : count<1)
                 throw new AssertionError(prefix+part+" starts "+starts);
         }
         if (starts.keySet().stream().anyMatch(name->!name.startsWith(prefix)))

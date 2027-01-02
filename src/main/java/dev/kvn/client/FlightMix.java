@@ -105,6 +105,18 @@ final class FlightMix {
                 (.2/(1+near*near)+.8/Math.pow(1+far*far,.315)));
     }
 
+    // A carburettor engine never holds its revs exactly. Periods share no
+    // common multiple, so the seven-second loops do not repeat audibly.
+    static float hunting(int tick,int id) {
+        double t=tick*Math.PI/10+id*2.399;
+        return (float)(.45*Math.sin(t*.57)+.33*Math.sin(t*.223+1.3)+.22*Math.sin(t*.091+4.1));
+    }
+
+    // Wind carries a distant motor in swells. Close by only the engine is heard.
+    static float drift(double blocks,int tick,int id) {
+        return 1+(.03f+.19f*ramp(blocks,150,900))*hunting(tick*3/4,id+5);
+    }
+
     static final int WHISTLE_RADIUS = 260;
 
     // Loudness of a whole pass, set by how close the aircraft will come.
