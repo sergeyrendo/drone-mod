@@ -98,7 +98,7 @@ public final class Swift extends Drone {
         // actual contact with the terrain before a fitted pod can go off.
         if (rangeFall && onGround()) {
             rangeFall = false;
-            detonate((ServerLevel)level(), 0, position(), null);
+            if (!spent()) detonate((ServerLevel)level(), 0, position(), null);
             return;
         }
         super.afterMove(hull, travel, velocity);

@@ -103,7 +103,7 @@ public final class HornetDebris {
             double rootAt=.264+jitter(rng,.025);
             split(section,center,new Vec3(side,0,jitter(rng,.09)),rootAt,rest,wing);
             center=rest;
-            int panels=step==1 ? 3+rng.nextInt(3) : step==2 ? 3 : 2;
+            int panels=burst.wreck() ? 1+rng.nextInt(2) : step==1 ? 3+rng.nextInt(3) : step==2 ? 3 : 2;
             for (int i=panels-1;i>0;i--) {
                 double offset=rootAt+(1.49-rootAt)*(i+jitter(rng,.23))/panels;
                 var tip=new ArrayList<Face>();
@@ -116,7 +116,8 @@ public final class HornetDebris {
         }
         // Only wing panels keep their silhouette. Break the cabin, boom and fins
         // in all three directions, even at reduced particle settings.
-        double size=step==1 ? .235 : step==2 ? .28 : .33;
+        // Without an explosion they only snap apart.
+        double size=burst.wreck() ? .62 : step==1 ? .235 : step==2 ? .28 : .33;
         shatter(section,center,burst,burst.rotation(),scatter,rng,size,8);
         shatter(section,tail,burst,burst.rotation(),scatter,rng,size,8);
         if (burst.propeller() && step==1) {
@@ -334,9 +335,11 @@ public final class HornetDebris {
     }
 
     private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter,Bounds bounds) {
-        // A missile leaves every scrap. Other breakups are sampled.
-        if (!keepFragment(scatter.fragments++) && burst.damage()!=HornetBurst.Damage.SCRAPS) return;
-        enqueue(new Piece(faces,burst,rotation,scatter,bounds));
+        // An explosion is sampled. Otherwise every piece stays.
+        if (!keepFragment(scatter.fragments++) && burst.damage()==HornetBurst.Damage.BLAST) return;
+        var piece=new Piece(faces,burst,rotation,scatter,bounds);
+        if (burst.wreck()) piece.velocity=piece.velocity.scale(.4).add(0,.05,0);
+        enqueue(piece);
     }
 
     private static void enqueue(Piece piece) {

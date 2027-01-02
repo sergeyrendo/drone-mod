@@ -26,6 +26,7 @@ public final class ShootdownBench {
     private static final WingVariant[] GERANS = {WingVariant.GERAN_2_WHITE, WingVariant.GERAN_2_BLACK, WingVariant.GERAN_4};
     private static final int STEPS = 245;
     private static final int X = 112, Y = 90, Z = 224;
+    private static final int DIVES = 200 + GERANS.length * STEPS;
     private static int tick = -1, id = -1;
     private static long deadline;
     private static String capture;
@@ -107,6 +108,7 @@ public final class ShootdownBench {
                 player.onUpdateAbilities();
                 player.teleportTo(level, X - 7, Y + 30, Z + 8, 180, 4);
             });
+            case 39 -> { if (System.getProperty("kvn.shootdown.scenes", "").equals("dives")) tick = DIVES - 1; }
             case 40 -> spawn(WingVariant.GERAN_2_WHITE, 46, null);
             // A cruising target loses its wing and rolls away.
             case 60 -> server((level, player) -> {
@@ -137,12 +139,65 @@ public final class ShootdownBench {
         camera(mc);
     }
 
+    private record Dive(WingVariant variant, FallPattern pattern, double height, double ahead) {}
+    private static final Dive[] FALLS = {new Dive(WingVariant.GERAN_2_WHITE, FallPattern.DIVE, 62, 100),
+            new Dive(WingVariant.GERAN_2_BLACK, FallPattern.ROLL, 62, 110), new Dive(WingVariant.LANCET, FallPattern.SPIRAL, 62, 85),
+            new Dive(WingVariant.GERAN_4, FallPattern.DIVE, 62, 100)};
+    private static int dive, age, gone;
+
+    /** Shot down at the cruising speed. From the hit to the explosion on the ground, seen from one place. */
+    private static void dive(Minecraft mc, int step) {
+        if (step == 0) server((level, player) -> {
+            player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        });
+        if (step < 30) return;
+        mc.options.hideGui = true;
+        if (dive == FALLS.length) {
+            LogUtils.getLogger().info("SHOOTDOWN scenes finished");
+            mc.stop();
+            return;
+        }
+        var s = FALLS[dive];
+        if (age++ == 0) {
+            craft = null;
+            gone = 0;
+            server((level, player) -> {
+                // Fill the crater of the previous dive.
+                for (int i = -24; i <= 24; i++) for (int k = -30; k <= 75; k++) for (int y = 1; y <= 3; y++)
+                    level.setBlock(new BlockPos(X + i, Y - y, Z + k), (y == 1 ? Blocks.GRASS_BLOCK : Blocks.STONE).defaultBlockState(), 2);
+                var plane = s.variant.aircraftType().create(level);
+                plane.hang(new Vec3(X + .5, Y + s.height, Z + .5 - s.ahead), 0);
+                plane.setDud(false);
+                level.addFreshEntity(plane);
+                plane.shootDown(s.pattern);
+                craft = plane;
+            });
+            return;
+        }
+        if (craft == null) return;
+        String name = "fall-" + s.variant.id() + "-";
+        if (!craft.isRemoved()) {
+            if (age % 8 == 0) capture = name + String.format("%03d", age) + ".png";
+            if (age % 4 == 0) LogUtils.getLogger().info("DIVE {} {} y={} z={} speed={} nose={}", s.variant.id(), age, Math.round(craft.getY() - Y),
+                    Math.round(craft.getZ() - Z), Math.round(craft.getDeltaMovement().length() * 20),
+                    Math.round(Math.toDegrees(-Math.asin(OrientedBox.rotate(craft.modelPose(1).rotation(), new Vec3(0, 0, 1)).y))));
+            expect(age < 250, name + " does not come down");
+            return;
+        }
+        if (gone++ == 0) LogUtils.getLogger().info("DIVE {} hit the ground at z={}", s.variant.id(), craft.getZ() - Z);
+        if (gone == 3 || gone == 9 || gone == 22) capture = name + "blast-" + String.format("%02d", gone) + ".png";
+        if (gone == 24) server((level, player) -> expect(level.getEntitiesOfClass(GeranWreck.class, new AABB(X, Y, Z, X, Y, Z).inflate(80)).isEmpty(), "A wreck instead of an explosion"));
+        if (gone < 30) return;
+        dive++;
+        age = 0;
+    }
+
     /** Every Geran goes down and is taken apart with the button held, in the order of the real work. */
     private static void defuse(Minecraft mc, int index, int step) {
         if (index >= GERANS.length) {
-            if (step != 0) return;
-            LogUtils.getLogger().info("SHOOTDOWN scenes finished");
-            mc.stop();
+            dive(mc, tick - DIVES);
             return;
         }
         String name = GERANS[index].id();
@@ -151,6 +206,7 @@ public final class ShootdownBench {
             case 0 -> {
                 server((level, player) -> level.getEntitiesOfClass(GeranWreck.class, new AABB(X, Y, Z, X, Y, Z).inflate(80)).forEach(Entity::discard));
                 spawn(GERANS[index], 9, plane -> {
+                    plane.setDud(true);
                     plane.setYRot(35);
                     for (int i = 0; i < 6; i++) plane.puncture(wing(plane, index == 1 ? 1.1 + .1 * i : -1.1 - .1 * i, -.7), 2);
                 });
@@ -204,6 +260,14 @@ public final class ShootdownBench {
 
     private static void camera(Minecraft mc) {
         if (tick < 42) return;
+        if (tick >= DIVES) {
+            Entity plane = plane(mc);
+            if (plane != null) focus = plane.position();
+            else if (craft != null && craft.isRemoved()) focus = craft.position().add(0, 5, 0);
+            if (focus == null) focus = new Vec3(X, Y + 20, Z);
+            look(mc, focus, new Vec3(X - 34, Y + 9, Z - 14));
+            return;
+        }
         int step = tick < 200 ? -1 : (tick - 200) % STEPS;
         if (step >= 58 && wreck(mc) != null) {
             var wreck = wreck(mc);

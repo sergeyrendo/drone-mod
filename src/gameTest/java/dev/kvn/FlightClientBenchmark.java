@@ -507,6 +507,7 @@ public final class FlightClientBenchmark {
                 var wing=IMPORTED[i].aircraftType().create(level);
                 wing.setPos(x+1+(i-1)*5.6,183,z+31);
                 level.addFreshEntity(wing);
+                wing.setDud(true);
                 wing.intercept(wing.position().add(1,.4,-1),OrientedBox.Part.ARM,4);
                 if (wing.isRemoved() || !wing.downed()) throw new AssertionError("Quiet crash failed");
                 fpv=wing;

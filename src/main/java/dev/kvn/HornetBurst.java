@@ -12,7 +12,10 @@ import org.joml.Quaternionf;
 /** Snapshot before removal. The aircraft may already be outside entity tracking range. */
 public record HornetBurst(int id, WingVariant variant, Vec3 center, Vec3 velocity, Quaternionf rotation,
                           float rotor, boolean propeller, Damage damage, int torn, int[] cuts) implements CustomPacketPayload {
-    /** WRECK leaves the hull on the ground, BLAST breaks it at the seams, SCRAPS rips it into small pieces. */
+    /**
+     * WRECK is a crash without an explosion: a Geran stays whole on the ground, lighter aircraft fall apart.
+     * BLAST breaks the hull at the seams, SCRAPS rips it into small pieces.
+     */
     public enum Damage { WRECK, BLAST, SCRAPS }
 
     public boolean wreck() { return damage == Damage.WRECK; }

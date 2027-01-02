@@ -34,6 +34,8 @@ import java.util.UUID;
 
 public class Drone extends Entity {
     private static final double IMPACT_SPEED = 0.50; // blocks per tick
+    /** How often the charge of a shot-down drone does not go off on the ground. */
+    static final double DUD_CHANCE = .1;
     private UUID owner;
     private ServerPlayer pilot;
     private boolean holdingThrottle;
@@ -66,6 +68,9 @@ public class Drone extends Entity {
     public static final int JAM_DEGREES = 720;
     private float cableYaw, cablePitch, cableRoll;
     private int lastShotId, lastShotTick = -1;
+    /** Lost control to a round while it was in the air. */
+    private boolean shot;
+    private Boolean dud;
     private int locatorTicks = -1;
     protected int lastInput;
     private Vec3 target;
@@ -408,6 +413,7 @@ public class Drone extends Entity {
             detonate(server, part.index, hit.point(), source.getEntity());
         } else if (part.part == OrientedBox.Part.BLADE) {
             breakRotor(part.index);
+            shot |= lostControl() && !onGround();
             Vec3 p = hit.point();
             if (!(this instanceof Hornet))
                 server.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 12, 0.06, 0.04, 0.06, 0.13);
@@ -415,6 +421,19 @@ public class Drone extends Entity {
         }
         return true;
     }
+
+    /** Drawn once for every drone. A charge that failed on the ground needs a direct hit to go off. */
+    final boolean dud() {
+        if (dud == null) dud = random.nextDouble() < DUD_CHANCE;
+        return dud;
+    }
+
+    final void setDud(boolean dud) { this.dud = dud; }
+
+    final boolean spent() { return shot && dud(); }
+
+    /** A shot-down multirotor has come down. Its charge needs no speed for that. */
+    final boolean crashed() { return shot && (onGround() || horizontalCollision || verticalCollision); }
 
     private void breakRotor(int index) {
         if (brokenRotor(index)) return;
@@ -657,7 +676,7 @@ public class Drone extends Entity {
             if (serverFiber==null) serverFiber=new dev.kvn.client.FiberLine(fiberOutlet());
             serverFiber.update(level(),dev.kvn.client.FiberLine.port(position().add(0,SCALE*.5,0),orientation(1)));
         }
-        if (cutFall && onGround()) {
+        if (cutFall && onGround() && !spent()) {
             detonate((ServerLevel)level(),0,position(),null);
             return;
         }
@@ -742,7 +761,8 @@ public class Drone extends Entity {
 
     protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
         boolean hardImpact = flight.out[45] >= IMPACT_SPEED * 20;
-        if ((hardImpact || (hull != null && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED && hull.hitsEntity(this, travel)))
+        if (spent()) return;
+        if ((crashed() || hardImpact || (hull != null && velocity.lengthSqr() >= IMPACT_SPEED * IMPACT_SPEED && hull.hitsEntity(this, travel)))
                 && level() instanceof ServerLevel server) {
             detonate(server, 0, position().add(0, 0.3, 0), null);
         }
@@ -841,6 +861,8 @@ public class Drone extends Entity {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         cutFall=tag.getBoolean("FiberCutFall");
+        shot=tag.getBoolean("Shot");
+        dud=tag.contains("Dud") ? tag.getBoolean("Dud") : null;
         hanging=tag.getBoolean("Hanging");
         levelFrame();
         entityData.set(BROKEN_ROTORS, tag.getInt("BrokenRotors") & 15);
@@ -885,6 +907,8 @@ public class Drone extends Entity {
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         if (cutFall) tag.putBoolean("FiberCutFall",true);
+        if (shot) tag.putBoolean("Shot",true);
+        if (dud != null) tag.putBoolean("Dud",dud);
         if (hanging) tag.putBoolean("Hanging",true);
         if (netted()) tag.putBoolean("Netted", true);
         if (locating() || pilot != null && (this instanceof Swift || getType() == KvnMod.FLYING_DRONE.get()))

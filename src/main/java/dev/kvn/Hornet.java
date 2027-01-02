@@ -44,7 +44,7 @@ public final class Hornet extends Drone {
     private static final EntityDataAccessor<Byte> GUST =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
     private float lastSway, sway;
-    /** Out of control since before this tick. Such a Geran leaves a wreck instead of exploding. */
+    /** Out of control since before this tick. Only the charge of such an aircraft can fail on the ground. */
     private boolean falling;
     private static final EntityDataAccessor<Byte> AILERON =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
@@ -251,11 +251,10 @@ public final class Hornet extends Drone {
     void shootDown(FallPattern pattern) {
         if (!(level() instanceof ServerLevel) || !isAlive() || shotDown()) return;
         var tag = entityData.get(DAMAGE).copy();
-        int fall = pattern == null ? FallPattern.random(random) : pattern.mask(random.nextBoolean(), random.nextInt(4));
+        int fall = pattern == null ? 0 : pattern.mask(random.nextBoolean(), random.nextInt(4));
         if (pattern == null && random.nextBoolean()) {
             boolean left = random.nextBoolean();
             tag.putInt(left ? "Left" : "Right", variant.wingStrength());
-            fall = 0;
             tag.putLong("Hit", BlockPos.asLong(left ? 256 : -256, 0, 0));
         } else tag.putInt("Points", BURN);
         if (fall != 0) tag.putInt("Fall", fall);
@@ -300,7 +299,7 @@ public final class Hornet extends Drone {
         burst.send(server, this);
         FlightControl.crashed(server,this);
         discard();
-        if (burst.wreck()) GeranWreck.leave(server, this, burst);
+        if (burst.wreck() && variant.geran()) GeranWreck.leave(server, this, burst);
     }
 
     @Override protected void detonate(ServerLevel server,int slot,Vec3 point,Entity attacker) {
@@ -703,7 +702,7 @@ public final class Hornet extends Drone {
 
     @Override protected void afterFlight(double[] state) {
         // The blades are checked after this. What the impact itself breaks must not disarm the warhead.
-        falling = downed();
+        falling = shotDown();
         // Use the simulation's changing wind, excluding the steady drift already
         // included in the flight path. Observers receive the same gust as the pilot.
         double side = crosswind();
@@ -720,12 +719,9 @@ public final class Hornet extends Drone {
     }
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
-        if (falling) {
-            if (horizontalCollision || verticalCollision || onGround() || hull.hitsEntity(this, travel))
-                breakApart((ServerLevel) level(), HornetBurst.Damage.WRECK);
-        } else if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {
-            detonate((ServerLevel) level(), 0, position().add(0,variant.pivot(),0), null);
-        }
+        if (!horizontalCollision && !verticalCollision && !(falling && onGround()) && !hull.hitsEntity(this, travel)) return;
+        if (falling && dud()) breakApart((ServerLevel) level(), HornetBurst.Damage.WRECK);
+        else detonate((ServerLevel) level(), 0, position().add(0,variant.pivot(),0), null);
     }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {

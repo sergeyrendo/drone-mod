@@ -75,6 +75,7 @@ neoForge {
                 systemProperty(soundBench ? 'kvn.sound.benchmark' : effectsBench ? 'kvn.effects.benchmark' :
                         shootdownBench ? 'kvn.shootdown.benchmark' : jetBench ? 'kvn.jet.benchmark' : impactBench ? 'kvn.impact.benchmark' :
                         pantsirBench ? 'kvn.pantsir.benchmark' : 'kvn.flight.benchmark', 'true')
+                if (shootdownBench) systemProperty 'kvn.shootdown.scenes', project.property('shootdownBench')
                 if (impactBench) systemProperty 'kvn.impact.scenes', project.property('impactBench')
                 if (pantsirBench && project.hasProperty('crewCheck')) systemProperty 'kvn.crew.check', 'true'
                 if (voxyBench && pantsirBench) systemProperty 'kvn.voxy.benchmark', 'true'

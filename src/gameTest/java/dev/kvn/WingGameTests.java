@@ -187,6 +187,7 @@ public class WingGameTests {
         for (int i=2;i<13;i++) for (int j=2;j<13;j++)
             test.setBlock(i,1,j,Blocks.GLASS);
         var craft = test.spawn(WingVariant.GERAN_4.aircraftType(),7,5,7);
+        craft.setDud(true);
         craft.shatter();
         test.assertTrue(craft.downed() && craft.isAlive(),"Lost whole airframe before contact");
         test.succeedWhen(() -> {

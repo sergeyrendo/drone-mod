@@ -332,6 +332,11 @@ impl Aircraft {
                 if let Some(fall) = fall {
                     // The panels flap along, but a broken wing outweighs them.
                     surface.torque = fall.torque(&mut self.course, b, &f, air, 0.);
+                    if let Some(range) = speeds.filter(|_| fall.dives()) {
+                        let path = air.normalize_or_zero();
+                        let drag = surface.force.dot(path).min(0.);
+                        surface.force -= path * (drag * (1. - range.dive_drag()));
+                    }
                 }
                 load.force += surface.force;
                 // Trim out propeller reaction and its yaw coupling during

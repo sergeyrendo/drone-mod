@@ -252,6 +252,11 @@ public final class Mavic extends Drone {
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
         // A landing uses the Rust contact impulse and does not detonate the cargo.
+        // Shot down, the craft falls on its grenades.
+        if (!crashed() || spent() || load() <= 0) return;
+        int slot = 0;
+        while (drum.getItem(slot).isEmpty()) slot++;
+        detonate((ServerLevel)level(), slot, position().add(0, .2, 0), null);
     }
 
     @Override

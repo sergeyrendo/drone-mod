@@ -12,7 +12,7 @@ const SHOT_DOWN: i32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pattern {
-    /// Nose straight down with the wings almost level.
+    /// The nose drops in an arc into a steep dive, and the speed builds up.
     Dive,
     /// A banked dive along a wide helix.
     Spiral,
@@ -26,7 +26,7 @@ pub enum Pattern {
     Tumble,
     /// Rocks from side to side and slips down.
     Leaf,
-    /// Pulls up until the speed is gone, then spins.
+    /// Pulls up until the speed is gone, then drops the nose and dives.
     Zoom,
 }
 use Pattern::*;
@@ -45,6 +45,8 @@ pub struct Fall {
 pub struct Course {
     age: f64,
     stalled: bool,
+    /// When the nose began to drop.
+    dive: f64,
 }
 
 impl Fall {
@@ -56,6 +58,11 @@ impl Fall {
         })
     }
 
+    /// The patterns that end nose first at a high speed.
+    pub fn dives(self) -> bool {
+        matches!(self.pattern, Dive | Spiral | Roll | Zoom)
+    }
+
     /// Torque that carries the aircraft through its pattern.
     pub fn torque(self, course: &mut Course, b: &Body, f: &Frame, air: DVec3, dt: f64) -> DVec3 {
         let Self { side, vigour, .. } = self;
@@ -63,16 +70,28 @@ impl Fall {
         let t = course.age;
         let speed = air.length();
         if self.pattern == Zoom && (speed < 15. || t > 0.4 + 22. / speed) {
+            if !course.stalled {
+                course.dive = t;
+            }
             course.stalled = true;
         }
-        let pattern = if course.stalled { Spin } else { self.pattern };
+        let pattern = if course.stalled { Dive } else { self.pattern };
+        // Without its controls the aircraft noses over gradually and steepens all the way down.
+        let drop = 1. - (-(t - course.dive) / 1.5).exp();
+        let steep = 1.02 + 0.5 * (vigour - 0.8);
         let angles = b.angles();
         // Yaw about the world's vertical axis, in the direction of the bank.
         let turn = |rate: f64, limit: f64| -DVec3::Y * side * vigour * rate.min(limit);
         let roll = |bank: f64| DVec3::Z * ((bank - angles.z) * 2.6).clamp(-2., 2.);
         let (world, body) = match pattern {
-            Dive => (nose(b, 1.3, 1.1), roll(0.25 * side)),
-            Spiral => (nose(b, 1.05, 1.) + turn(0.5 + 0.012 * speed, 1.5), roll(0.9 * side)),
+            Dive => (
+                nose(b, 0.17 + steep * drop, 0.9) + turn(0.09, 0.2),
+                roll(0.4 * side * drop),
+            ),
+            Spiral => (
+                nose(b, 0.17 + 1.05 * drop, 0.9) + turn((0.4 + 0.009 * speed) * drop, 1.3),
+                roll(0.8 * side),
+            ),
             Spin => (nose(b, 1.15, 1.6) + turn(2.4 + 0.035 * speed, 5.), roll(0.45 * side)),
             FlatSpin => (nose(b, 0.32, 1.3) + turn(3.2 + 0.045 * speed, 6.), roll(0.12 * side)),
             Roll => {

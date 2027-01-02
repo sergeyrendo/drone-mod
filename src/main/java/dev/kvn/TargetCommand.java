@@ -54,9 +54,10 @@ public final class TargetCommand {
                         .then(Commands.argument("yaw", FloatArgumentType.floatArg(-360, 360))
                                 .executes(c -> spawn(c.getSource(), model, Vec3Argument.getVec3(c, "pos"),
                                         FloatArgumentType.getFloat(c, "yaw")))))));
-        var fall = Commands.literal("fall").executes(c -> fall(c.getSource(), null));
+        var fall = Commands.literal("fall").executes(c -> fall(c.getSource(), null, false))
+                .then(Commands.literal("dud").executes(c -> fall(c.getSource(), null, true)));
         for (var pattern : FallPattern.values())
-            fall.then(Commands.literal(pattern.name().toLowerCase(Locale.ROOT)).executes(c -> fall(c.getSource(), pattern)));
+            fall.then(Commands.literal(pattern.name().toLowerCase(Locale.ROOT)).executes(c -> fall(c.getSource(), pattern, false)));
         event.getDispatcher().register(Commands.literal("kvn").requires(source -> source.hasPermission(2))
                 .then(spawn).then(fall).then(Commands.literal("clear").executes(c -> clear(c.getSource()))));
     }
@@ -81,11 +82,15 @@ public final class TargetCommand {
         return 1;
     }
 
-    private static int fall(CommandSourceStack source, FallPattern pattern) {
+    /** With a dud the charge is sure to fail on the ground, to practise on the wreck. */
+    private static int fall(CommandSourceStack source, FallPattern pattern, boolean dud) {
         var targets = new ArrayList<Hornet>();
         for (var entity : source.getLevel().getAllEntities())
             if (entity instanceof Hornet wing && wing.hanging() && !wing.shotDown()) targets.add(wing);
-        targets.forEach(wing -> wing.shootDown(pattern));
+        for (var wing : targets) {
+            if (dud) wing.setDud(true);
+            wing.shootDown(pattern);
+        }
         source.sendSuccess(() -> Component.translatable("kvn.target.falling", targets.size()), true);
         return targets.size();
     }

@@ -26,6 +26,12 @@ impl Speeds {
         Some(Self { cruise: cruise / 3.6, max: max / 3.6 })
     }
 
+    /// Share of the drag that is left in a dive. The common wing tops out at 65 m/s, and a faster
+    /// aircraft must not lose speed on its way down.
+    pub fn dive_drag(self) -> f64 {
+        (65. / (1.3 * self.cruise)).powi(2).min(1.)
+    }
+
     pub fn target(self, setting: f64) -> f64 {
         if setting <= 0.65 {
             self.cruise * (0.65 + 0.35 * setting / 0.65)

@@ -907,6 +907,36 @@ fn every_wing_comes_down_in_every_fall_pattern() {
 }
 
 #[test]
+fn shot_down_aircraft_dive_and_gain_speed() {
+    for (model, mesh, cruise) in [(4, 4., 30.), (4, 6., 17.), (5, 9., 42.), (5, 10., 90.)] {
+        for (i, name) in PATTERNS.iter().enumerate().filter(|(_, n)| ["dive", "spiral", "roll"].contains(n)) {
+            for (height, vigour) in [(60., 0), (60., 3), (150., 0), (150., 3)] {
+                let mut r = Run::new(model, 200);
+                r.v[3] = 0.;
+                r.v[6] = 1000.;
+                r.v[10] = cruise;
+                r.v[15] = 0.;
+                r.v[20] = (16 | (i as i32) << 5 | vigour << 9) as f64;
+                r.v[22] = mesh;
+                r.v[30] = 0.;
+                let mut ticks = 0;
+                while r.v[6] > 1000. - height {
+                    r.steps(1);
+                    ticks += 1;
+                    assert!(ticks < 200 && r.v[6] < 1002., "{name} mesh {mesh} floats");
+                }
+                let v = DVec3::from_slice(&r.out[..3]);
+                let angle = (-v.y).atan2(v.x.hypot(v.z)).to_degrees();
+                println!("{name:7} mesh {mesh} from {height} blocks: {:.1} s, {:.0} blocks on, {:.0} m/s at {angle:.0} deg, nose {:.0}",
+                    ticks as f64 * 0.05, r.v[5].hypot(r.v[7]), v.length(), r.out[9]);
+                let steep = if height < 100. { 28. } else { 45. };
+                assert!(angle > steep && v.length() > 0.9 * cruise, "{name} mesh {mesh} only drops: {v}");
+            }
+        }
+    }
+}
+
+#[test]
 fn jet_turns_like_a_heavy_aircraft() {
     // Heading after 10 and 20 ticks of full bank, and the settled rate in degrees per second.
     let turn = |mesh: f64| {

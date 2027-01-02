@@ -54,6 +54,7 @@ public class ShootdownGameTests {
     private static GeranWreck wreck(GameTestHelper test, WingVariant variant) {
         for (int i = 1; i < 14; i++) for (int j = 1; j < 14; j++) test.setBlock(i, 1, j, Blocks.STONE);
         var craft = hang(test, variant);
+        craft.setDud(true);
         craft.shatter();
         for (int i = 0; i < 120 && craft.isAlive(); i++) craft.tick();
         test.assertTrue(craft.isRemoved(), variant + " did not reach the ground");
@@ -156,7 +157,13 @@ public class ShootdownGameTests {
             fast.add(FallPattern.of(FallPattern.choose(new Vec3(x, 0, z), 0, x != 0, -1, 60, random)));
             slow.add(FallPattern.of(FallPattern.choose(new Vec3(x, 0, z), 0, x != 0, -1, 5, random)));
         }
-        test.assertTrue(fast.size() == 8 && slow.size() >= 5, "Too few patterns: " + fast + slow);
+        // The aircraft goes down nose first. It neither flutters nor drops flat.
+        var dives = java.util.EnumSet.of(FallPattern.DIVE, FallPattern.SPIRAL, FallPattern.ROLL);
+        for (var seen : List.of(fast, slow)) {
+            test.assertTrue(seen.containsAll(dives), "Too few patterns: " + seen);
+            for (var flat : List.of(FallPattern.LEAF, FallPattern.TUMBLE, FallPattern.FLAT_SPIN))
+                test.assertTrue(!seen.contains(flat), "No dive: " + flat);
+        }
         // Every pattern takes a real aircraft down from its cruise.
         for (var pattern : FallPattern.values()) {
             var craft = hang(test, WingVariant.GERAN_2_BLACK);
@@ -235,6 +242,66 @@ public class ShootdownGameTests {
         work(test, open, player, GeranWreck.State.OPEN);
         shoot(open, open.center().add(OrientedBox.rotate(open.orientation(1), new Vec3(0, 0, 1.8))));
         test.assertTrue(open.isRemoved(), "The warhead under the open cover ignored a round");
+        test.succeed();
+    }
+
+    /** Shoots a target down and reports whether its charge went off on the ground. */
+    private static boolean crash(GameTestHelper test, String model, boolean dud) {
+        for (int i = 1; i < 14; i++) for (int j = 1; j < 14; j++) for (int y = 0; y < 2; y++) test.setBlock(i, y, j, Blocks.STONE);
+        var craft = TargetCommand.models().get(model).apply(test.getLevel());
+        craft.hang(Vec3.atBottomCenterOf(test.absolutePos(new BlockPos(7, 8, 7))), 0);
+        test.getLevel().addFreshEntity(craft);
+        craft.setDud(dud);
+        int[] blasts = {0};
+        java.util.function.Consumer<net.neoforged.neoforge.event.level.ExplosionEvent.Start> count = event -> {
+            if (event.getExplosion().getDirectSourceEntity() == craft
+                    || event.getExplosion().center().distanceTo(craft.position()) < 3) blasts[0]++;
+        };
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.ExplosionEvent.Start.class, count);
+        try {
+            if (craft instanceof Hornet wing) {
+                for (int i = 0; i < 6 && !wing.shotDown(); i++) wing.puncture(wing.position(), 1);
+            } else for (int i = 0; i < 2; i++) {
+                int index = i;
+                var blade = new Airframe(craft, 1).boxes().stream().filter(b -> b.part == OrientedBox.Part.BLADE && b.index == index).findFirst().orElseThrow();
+                var shot = new Arrow(craft.level(), 0, 0, 0, new ItemStack(Items.ARROW), null);
+                Vec3 up = OrientedBox.rotate(blade.rotation, new Vec3(0, 1, 0));
+                shot.setPos(blade.center.add(up));
+                shot.setDeltaMovement(up.scale(-2));
+                craft.tick();
+                craft.hurt(craft.damageSources().arrow(shot, null), 9);
+            }
+            test.assertTrue(craft.isAlive() && blasts[0] == 0, model + " exploded in the air");
+            // The state of the fall has to survive a save.
+            craft.load(craft.saveWithoutId(new CompoundTag()));
+            test.assertTrue(craft.dud() == dud, model + " forgot its charge");
+            for (int i = 0; i < 200 && craft.isAlive(); i++) craft.tick();
+        } finally {
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.unregister(count);
+        }
+        test.assertTrue(blasts[0] < 2, model + " exploded " + blasts[0] + " times");
+        test.assertTrue(blasts[0] == 0 || craft.isRemoved(), model + " survived its own explosion");
+        if (blasts[0] == 0) test.assertTrue(craft.isRemoved() == craft instanceof Hornet, model + " removed without an explosion");
+        craft.discard();
+        return blasts[0] == 1;
+    }
+
+    @GameTest(template = "flight")
+    public static void shotDownDronesExplodeOnTheGround(GameTestHelper test) {
+        for (var model : TargetCommand.models().keySet()) {
+            boolean geran = model.startsWith("geran");
+            test.assertTrue(crash(test, model, false) == !model.equals("mavic") && wrecks(test).isEmpty(), model + " did not explode");
+            test.assertTrue(!crash(test, model, true), model + " exploded with a failed charge");
+            test.assertTrue(wrecks(test).size() == (geran ? 1 : 0), model + " left " + wrecks(test).size() + " wrecks");
+            wrecks(test).forEach(GeranWreck::discard);
+        }
+        // One charge in ten fails.
+        int failed = 0;
+        for (int i = 0; i < 2000; i++) {
+            var craft = KvnMod.FLYING_DRONE.get().create(test.getLevel());
+            if (craft.dud()) failed++;
+        }
+        test.assertTrue(failed > 140 && failed < 260, "Failed charges: " + failed + " of 2000");
         test.succeed();
     }
 
