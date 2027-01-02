@@ -1,7 +1,6 @@
 """Build mono Geran motor sounds from the takes in SOUND_CREDITS.md.
 
 python scripts/geran_audio.py <directory with ID.source files> [ffmpeg]
-python scripts/geran_audio.py --starter <starter.mp4> [ffmpeg]
 python scripts/geran_audio.py --prop-videos <directory with five videos> [ffmpeg]
 python scripts/geran_audio.py --jet-videos <directory with five videos> [ffmpeg]
 python scripts/geran_audio.py --jet <supplied flyover.mp4> [ffmpeg]
@@ -141,18 +140,6 @@ def open_air(x, bass):
     return unit(wide + bass*band(half, 49, 128))
 
 
-def starter(path):
-    # Preserve the ignition transient and mix the air and body of the same recording.
-    x = take(path, 11.597, 2.17)
-    core = ramp(band(x, 60, 12000), 2.42, .95, .83)
-    rumble = ramp(band(x, 91, 360), 2.42, .57, .46)
-    full = tone(core, [(0,-20), (82,4), (146,2), (330,-5), (650,-2),
-                       (1200,0), (3500,4), (8800,0)]) + .71*rumble
-    shape = [(0,0),(.006,1),(.25,.98),(.67,.78),(.91,.37),(1,0)]
-    output("geran_booster", full, .187, shape)
-    output("geran_booster_far", band(full, 58, 1720), .105, shape)
-
-
 def prop_videos(directory):
     files = ["7613865381895228680", "7564121377893043476", "7639748981895384341",
              "7678831863980461332", "7652777154819689749"]
@@ -259,18 +246,14 @@ def jet_videos(directory):
     for name, source, level in [("fly", close, .111), ("frame", middle, .096),
                                 ("fly_far", far, .082), ("air", wind, .071)]:
         output("geran_4_"+name, source, level)
+    # geran_4_start and the booster come from geran_launch.py.
     for suffix, source in [("", close), ("_far", far)]:
-        output("geran_4_start"+suffix, ramp(source, 1.25, .81, 1), .053,
-               [(0,0),(.13,.3),(.45,1),(.7,.56),(1,0)])
         output("geran_4_stop"+suffix, ramp(source, 1.42, 1, .71), .044,
                [(0,0),(.08,.9),(.3,.8),(.74,.22),(1,0)])
     jet_pass(directory / "Download (4).mp4")
 
 
-if __name__ == "__main__" and sys.argv[1] == "--starter":
-    FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
-    starter(Path(sys.argv[2]))
-elif __name__ == "__main__" and sys.argv[1] == "--prop-videos":
+if __name__ == "__main__" and sys.argv[1] == "--prop-videos":
     FF = sys.argv[3] if len(sys.argv)>3 else "ffmpeg"
     prop_videos(Path(sys.argv[2]))
 elif __name__ == "__main__" and sys.argv[1] == "--jet-videos":

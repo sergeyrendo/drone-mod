@@ -133,6 +133,9 @@
 
 - `7705851188989660448@uasaverbot.mp4` — 3,35–9,75 с. Падающий тон примерно от 4,9 до 2,9 кГц прослежен по спектру, отделён от гула мотора и опущен на октаву, шум воздуха убран. Права на распространение записи не проверены.
 
-### Geran launch booster
+### Ускоритель и пуск «Герани»
 
-The close and distant variants of `geran_booster` use the launch sound from the user-provided `Download (4).mp4` at 11.597–13.767 s. The clip was retimed and filtered separately from the motor loops. The close version has a stronger initial burst and about 8 dB more RMS level than the previous mix. Redistribution rights for the recording have not been verified.
+Команда сборки `python scripts/geran_launch.py [папка flight] [ffmpeg]`.
+
+- `geran_booster`, `geran_booster_far` — хлопок зажигания из `igla_fire.ogg` и рёв из `igla_motor.ogg`. Их исходные записи [Rocket Launch.flac — qubodup](https://freesound.org/people/qubodup/sounds/182794/), [G09-19-Jet Engine Starts and Stops — craigsmith](https://freesound.org/people/craigsmith/sounds/437911/) и [briefcase latch — rsellick](https://freesound.org/people/rsellick/sounds/545521/) опубликованы на условиях CC0. Низкий гул, шипение, хлопок отделения и эхо рассчитаны в скрипте. Прежняя вырезка из `Download (4).mp4` больше не используется.
+- `geran_4_start`, `geran_4_start_far` — раскрутка и розжиг двигателя из готовой дорожки `geran_4_fly`. Свист турбины, хлопок розжига и эхо рассчитаны в скрипте.
