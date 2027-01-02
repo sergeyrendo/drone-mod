@@ -186,7 +186,7 @@ public final class FlightSoundCheck {
         remove(drone);
         if (starts.getOrDefault(prefix+"dive",0)!=(diving ? 1 : 0))
             throw new AssertionError("Dive layer "+index+" "+starts);
-        if (starts.getOrDefault(prefix+"whistle",0)!=(jet ? 1 : 0))
+        if (starts.getOrDefault(prefix+"whistle",0)!=(jet && !diving ? 1 : 0))
             throw new AssertionError("Pass whistle "+index+" "+starts);
         for (var part:new String[]{"fly_far","frame","fly","air","flyby"}) {
             int count=starts.getOrDefault(prefix+part,0);

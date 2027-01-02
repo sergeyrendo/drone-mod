@@ -542,20 +542,22 @@ public final class DroneAudio {
         float pitch=jet ? .94f+.09f*mix.drive : prop ? .83f+.22f*mix.drive
                 : motor==KvnMod.MAVIC_MOTOR ? .87f+.25f*mix.drive
                 : bands!=null ? mix.rotorPitch() : .78f+.38f*mix.drive;
+        // The airflow spins the propeller up in a dive.
+        if (prop) pitch=Mth.lerp(mix.dive,pitch,1.11f);
         float close=volume*Mth.sqrt(1-blend);
         float worldPitch=pitch*mix.rate*tuning;
         if (geran) {
-            float level=mix.dive*gain*(1-cover*.8f)*FlightMix.whistle(range*(jet ? 1 : .82));
-            // The pass has a whistle of its own. Do not stack two at full level.
-            if (whistle!=null) level*=.4f;
-            var note=jet ? KvnMod.GERAN_4_DIVE : KvnMod.GERAN_2_DIVE;
-            float sweep=jet ? .91f+.14f*mix.dive : .84f+.27f*mix.dive;
-            dive=layer(dive,note.get(),level*fade,sweep*mix.rate);
-            volume*=1-.14f*mix.dive;
             if (prop) {
                 volume*=FlightMix.drift(range,ticks,id);
                 worldPitch*=1+.006f*FlightMix.hunting(ticks,id);
             }
+            float level=mix.dive*gain*(1-cover*.8f)*FlightMix.whistle(range*(jet ? 1 : .82));
+            var note=jet ? KvnMod.GERAN_4_DIVE : KvnMod.GERAN_2_DIVE;
+            // The Geran-2 dive was cut from the motor recording and carries the same
+            // blade tone. At any other pitch it is heard as a second aircraft.
+            float sweep=jet ? (.91f+.14f*mix.dive)*mix.rate : worldPitch;
+            dive=layer(dive,note.get(),level*fade,sweep);
+            volume*=1-.14f*mix.dive;
             float local=Mth.sqrt(Math.max(0,1-band));
             float mid=Mth.sqrt(1-Math.abs(band-1));
             float distant=Mth.sqrt(Math.max(0,band-1));
@@ -584,7 +586,7 @@ public final class DroneAudio {
         int age=ticks-whistled;
         if (age>=WHISTLE_TICKS) {
             whistle=null;
-            if (!running || !moving || arrival>WHISTLE_LEAD || arrival<WHISTLE_LEAD*.6) return;
+            if (!running || !moving || mix.dive>.1f || arrival>WHISTLE_LEAD || arrival<WHISTLE_LEAD*.6) return;
             clearance=FlightMix.clearance(offset,velocity);
             float gain=whistleGain(signal);
             if (gain<.01f) return;
@@ -598,7 +600,9 @@ public final class DroneAudio {
     }
 
     private float whistleGain(float signal) {
-        return .65f*FlightMix.whistlePassGain(clearance)*(1-.7f*cover)*mix.air*signal;
+        // A dive has a whistle of its own. Two at once sound like two aircraft.
+        float level=Math.max(0,1-3*mix.dive);
+        return .65f*FlightMix.whistlePassGain(clearance)*(1-.7f*cover)*mix.air*signal*level;
     }
 
     private Voice replace(Voice old,SoundEvent sound,float gain,float pitch) {
