@@ -517,17 +517,6 @@ public final class Hornet extends Drone {
                     SoundSource.BLOCKS,1.0f,1.0f);
         }
         super.tick();
-        if (level().isClientSide && burning() && !isRemoved()) {
-            int[] cuts = holes();
-            int i = cuts.length-4;
-            if (i>=0) {
-                Vec3 mark = new Vec3(cuts[i],cuts[i+1],cuts[i+2]).scale(1.0/4096);
-                var pose = modelPose(1);
-                Vec3 at = position().add(0,variant.pivot(),0).add(pose.offset())
-                        .add(OrientedBox.rotate(pose.rotation(),mark));
-                dev.kvn.client.HornetDebris.trail(at,getDeltaMovement());
-            }
-        }
     }
 
     // The synced setting selects speed on Lancet and Bulava, and throttle on Hornet.

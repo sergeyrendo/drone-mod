@@ -7,7 +7,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.ParticleStatus;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -39,15 +38,6 @@ public final class HornetDebris {
     private static Impact impact,pass;
 
     private record Impact(KvnMod.FlightSound sound,Vec3 point,float gain,float pitch,double score) {}
-
-    public static void trail(Vec3 p, Vec3 motion) {
-        var mc=Minecraft.getInstance();
-        if (mc.level==null || SkyEffectView.range(mc,p)>192) return;
-        int stride=mc.options.particles().get()==ParticleStatus.ALL ? 2 : 4;
-        if (mc.level.getGameTime()%stride!=0) return;
-        PantsirSmoke.emit(p,motion.scale(.13).add(0,.06,0),.35f,26,0x45413e,.52f);
-        mc.level.addParticle(ParticleTypes.FLAME,p.x,p.y,p.z,0,.04,0);
-    }
 
     @SubscribeEvent public static void unload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
