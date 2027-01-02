@@ -51,6 +51,9 @@ final class NativeCore {
     static native double contact(double[] box, double[] other, double[] planes,
                                  double dx, double dy, double dz, double vx, double vy, double vz,
                                  double hx, double hy, double hz);
+    static native double taperContact(double[] box, double[] other, double[] planes,
+                                      double dx, double dy, double dz, double vx, double vy, double vz,
+                                      double hx, double hy, double hz);
     static native boolean edgeOverlap(double[] box, double[] edges, double dx, double dy, double dz,
                                       double hx, double hy, double hz);
 }

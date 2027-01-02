@@ -1,10 +1,14 @@
 //! Compound oriented airframe vs. static Minecraft voxel shapes.
 //! See FlightContacts.java for the packed, tick-scoped snapshot. All distances in
 //! metres; velocity in world m/s, angular velocity and inertia in principal axes.
+use crate::taper::{self, PLANES};
 use glam::{DQuat, DVec3 as V};
 
 const PART: usize = 11;
 const BLOCK: usize = 7;
+// The last value of a part holds its rotor bits below this radix and above it the
+// one-based index of a wedge. Those follow the blocks.
+const WEDGE: i32 = 16;
 const WORLD: [V; 3] = [V::X, V::Y, V::Z];
 const SKIN: f64 = 1e-7;
 // Keep nearly coplanar feet in one support polygon despite integration error,
@@ -37,6 +41,7 @@ impl Impact {
 pub struct World<'a> {
     parts: &'a [f64],
     blocks: &'a [f64],
+    wedges: &'a [f64],
     initial_inverse: DQuat,
     pivot: V,
     com: V,
@@ -55,10 +60,20 @@ impl<'a> World<'a> {
         let Some((parts, rest)) = rest.split_at_checked(*parts as usize * PART) else {
             return Self::default();
         };
-        let Some(blocks) = rest.get(..(*blocks as usize).saturating_mul(BLOCK)) else {
+        let Some((blocks, rest)) = rest.split_at_checked((*blocks as usize).saturating_mul(BLOCK))
+        else {
             return Self::default();
         };
-        if parts.iter().chain(blocks).any(|x| !x.is_finite()) {
+        let wedges = parts.chunks_exact(PART).map(|p| p[10] as i32 / WEDGE).max();
+        let Some(wedges) = rest.get(..wedges.unwrap_or(0).max(0) as usize * PLANES) else {
+            return Self::default();
+        };
+        if parts
+            .iter()
+            .chain(blocks)
+            .chain(wedges)
+            .any(|x| !x.is_finite())
+        {
             return Self::default();
         }
         // The first part (fuselage or net) has no local rotation. Its pose is
@@ -73,6 +88,7 @@ impl<'a> World<'a> {
         Self {
             parts,
             blocks,
+            wedges,
             initial_inverse: reference.conjugate(),
             pivot: V::Y * *pivot,
             com: V::ZERO,
@@ -158,6 +174,16 @@ impl<'a> World<'a> {
             let orientation = delta * q.normalize();
             let axes = WORLD.map(|v| orientation * v);
             let half = V::from_slice(&p[7..]);
+            let wedge = (p[10] as i32 / WEDGE - 1).max(-1) as usize;
+            let hull = Hull {
+                axes,
+                half,
+                wedge: self
+                    .wedges
+                    .chunks_exact(PLANES)
+                    .nth(wedge)
+                    .map(|planes| Wedge::new(planes, orientation)),
+            };
             let size = axes[0].abs() * half.x + axes[1].abs() * half.y + axes[2].abs() * half.z;
             let lower = end.min(end - step) - size - V::splat(SKIN) - V::Y * SUPPORT_SLOP;
             let upper = end.max(end - step) + size + V::splat(SKIN);
@@ -169,11 +195,11 @@ impl<'a> World<'a> {
                 }
                 let extent = (max - min) * 0.5;
                 let relative = end - min - extent;
-                let hit = match sweep(axes, half, relative, extent, step) {
+                let hit = match sweep(&hull, relative, extent, step) {
                     Some(hit) => hit,
                     None if step.y <= 0. && step.length_squared() < dt * dt => {
                         let Some(mut contact) =
-                            sweep(axes, half, relative - V::Y * SUPPORT_SLOP, extent, V::ZERO)
+                            sweep(&hull, relative - V::Y * SUPPORT_SLOP, extent, V::ZERO)
                         else {
                             continue;
                         };
@@ -190,28 +216,12 @@ impl<'a> World<'a> {
                 let point = Contact {
                     hit,
                     surface: b[6] as u8,
-                    rotor: (p[10] as i32) & 15,
+                    rotor: p[10] as i32 % WEDGE,
                     ..Contact::default()
                 };
                 // Support vertices on the incident feature. A flat face needs
                 // several anchors: a single centre point lets it pivot in place.
-                let mut corners = [V::ZERO; 4];
-                let mut count = 1;
-                for i in 0..3 {
-                    let axis = axes[i] * half[i];
-                    let distance = axis.dot(hit.normal);
-                    if distance.abs() < 0.00015 && count < 4 {
-                        for k in 0..count {
-                            corners[k + count] = corners[k] + axis;
-                            corners[k] -= axis;
-                        }
-                        count *= 2;
-                    } else {
-                        for corner in &mut corners[..count] {
-                            *corner -= axis * distance.signum();
-                        }
-                    }
-                }
+                let (corners, count) = hull.support(hit.normal);
                 for &v in &corners[..count] {
                     let point_on_block = (center + v).clamp(min, max);
                     if self.covered(point_on_block, hit.normal, min, max) {
@@ -243,9 +253,94 @@ struct Hit {
     time: f64,
 }
 
-/// Intersect the time intervals of all six face normals and nine edge cross
-/// products. Unlike axis-by-axis clipping, a diagonal sweep cannot skip a corner.
-fn sweep(axes: [V; 3], half: V, end: V, extent: V, step: V) -> Option<Hit> {
+/// Swept wings, fins and the nose narrow along one axis inside their box.
+struct Wedge {
+    normals: [V; 6],
+    edges: [V; 6],
+    corners: [V; 8],
+}
+
+impl Wedge {
+    fn new(planes: &[f64], orientation: DQuat) -> Self {
+        let corners = taper::corners(planes).map(|p| orientation * V::from_array(p));
+        Self {
+            normals: std::array::from_fn(|i| orientation * V::from_slice(&planes[i * 4..])),
+            edges: taper::EDGES.map(|[a, b]| corners[b] - corners[a]),
+            corners,
+        }
+    }
+}
+
+struct Hull {
+    axes: [V; 3],
+    half: V,
+    wedge: Option<Wedge>,
+}
+
+impl Hull {
+    fn directions(&self) -> (&[V], &[V]) {
+        match &self.wedge {
+            None => (&self.axes, &self.axes),
+            Some(wedge) => (&wedge.normals, &wedge.edges),
+        }
+    }
+
+    /// Extent along an axis relative to the centre.
+    fn project(&self, axis: V) -> (f64, f64) {
+        match &self.wedge {
+            None => {
+                let radius = self.axes[0].dot(axis).abs() * self.half.x
+                    + self.axes[1].dot(axis).abs() * self.half.y
+                    + self.axes[2].dot(axis).abs() * self.half.z;
+                (-radius, radius)
+            }
+            Some(wedge) => wedge
+                .corners
+                .iter()
+                .map(|p| p.dot(axis))
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), value| {
+                    (lo.min(value), hi.max(value))
+                }),
+        }
+    }
+
+    /// Up to four vertices of the feature facing against a contact normal.
+    fn support(&self, normal: V) -> ([V; 4], usize) {
+        let mut corners = [V::ZERO; 4];
+        let mut count = 1;
+        if let Some(wedge) = &self.wedge {
+            let lowest = self.project(normal).0;
+            count = 0;
+            for &p in &wedge.corners {
+                if count < 4 && p.dot(normal) < lowest + 0.0003 {
+                    corners[count] = p;
+                    count += 1;
+                }
+            }
+            return (corners, count);
+        }
+        for i in 0..3 {
+            let axis = self.axes[i] * self.half[i];
+            let distance = axis.dot(normal);
+            if distance.abs() < 0.00015 && count < 4 {
+                for k in 0..count {
+                    corners[k + count] = corners[k] + axis;
+                    corners[k] -= axis;
+                }
+                count *= 2;
+            } else {
+                for corner in &mut corners[..count] {
+                    *corner -= axis * distance.signum();
+                }
+            }
+        }
+        (corners, count)
+    }
+}
+
+/// Intersect the time intervals of all face normals and edge cross products.
+/// Unlike axis-by-axis clipping, a diagonal sweep cannot skip a corner.
+fn sweep(hull: &Hull, end: V, extent: V, step: V) -> Option<Hit> {
     let mut enter = f64::NEG_INFINITY;
     let mut leave = 1.0_f64;
     let mut entry = Hit::default();
@@ -253,27 +348,29 @@ fn sweep(axes: [V; 3], half: V, end: V, extent: V, step: V) -> Option<Hit> {
         depth: f64::INFINITY,
         ..Hit::default()
     };
-    for i in 0..15 {
-        let axis = match i {
-            0..=2 => WORLD[i],
-            3..=5 => axes[i - 3],
-            _ => {
-                let v = axes[i / 3 - 2].cross(WORLD[i % 3]);
-                if v.length_squared() < 1e-12 {
-                    continue;
-                }
-                v.normalize()
+    let (faces, edges) = hull.directions();
+    let crossed = 3 + faces.len();
+    for i in 0..crossed + 3 * edges.len() {
+        let axis = if i < 3 {
+            WORLD[i]
+        } else if i < crossed {
+            faces[i - 3]
+        } else {
+            let v = edges[(i - crossed) / 3].cross(WORLD[(i - crossed) % 3]);
+            if v.length_squared() < 1e-12 {
+                continue;
             }
+            v.normalize()
         };
-        let radius = extent.dot(axis.abs())
-            + axes[0].dot(axis).abs() * half.x
-            + axes[1].dot(axis).abs() * half.y
-            + axes[2].dot(axis).abs() * half.z;
+        let (lo, hi) = hull.project(axis);
+        let block = extent.dot(axis.abs());
+        // Distance from the block's centre at which each side only just touches.
+        let (above, below) = (block - lo, -block - hi);
         let speed = step.dot(axis);
         let d = end.dot(axis) - speed;
-        let depth = radius - d.abs();
+        let depth = (above - d).min(d - below);
         if depth < nearest.depth {
-            nearest.normal = axis * d.signum();
+            nearest.normal = if above - d <= d - below { axis } else { -axis };
             nearest.depth = depth;
         }
         if speed.abs() < 1e-12 {
@@ -282,8 +379,13 @@ fn sweep(axes: [V; 3], half: V, end: V, extent: V, step: V) -> Option<Hit> {
             }
             continue;
         }
-        let near = (-radius.copysign(speed) - d) / speed;
-        let far = (radius.copysign(speed) - d) / speed;
+        let (first, last) = if speed > 0. {
+            (below, above)
+        } else {
+            (above, below)
+        };
+        let near = (first - d) / speed;
+        let far = (last - d) / speed;
         if near > enter {
             enter = near;
             entry.normal = axis * -speed.signum();
@@ -730,6 +832,39 @@ mod tests {
         assert!(world.clearance(V::X * 3.) > 1.);
         for s in [&[][..], &data[..13], &data[..20], &[1., f64::INFINITY, 0.]] {
             assert!(World::new(s, ID).blocks.is_empty());
+        }
+    }
+
+    #[test]
+    fn swept_wing_passes_a_post_its_box_would_hit() {
+        // Half a metre of chord at the root x=-1, nothing but a tip at x=1.
+        let mut scene = floor().to_vec();
+        scene[10..13].copy_from_slice(&[1., 0.05, 0.5]);
+        scene[14..20].copy_from_slice(&[0.6, -1., 0.3, 0.8, 1., 0.5]);
+        let speed = V::Z * 8.;
+        assert!(hit(&scene, V::ZERO, speed).3.horizontal);
+        let shape = (0, [[-0.05, 0.05, -0.5, 0.5], [-0.05, 0.05, -0.5, -0.4]]);
+        scene[13] = WEDGE as f64;
+        assert!(World::new(&scene, ID).blocks.is_empty());
+        scene.extend(crate::taper::planes(&shape, 1., 1.));
+        let (p, v, _, impact) = hit(&scene, V::ZERO, speed);
+        assert!(!impact.horizontal && v == speed && p.z > 0.039);
+        // At x=0.6 the leading edge lies at z=-0.22, so it meets the post 0.52 m later.
+        assert!(!hit(&scene, V::Z * 0.47, speed).3.horizontal);
+        let (_, v, w, impact) = hit(&scene, V::Z * 0.49, speed);
+        assert!(impact.horizontal && v.z < speed.z && w.y != 0.);
+    }
+
+    #[test]
+    fn wedge_with_parallel_faces_behaves_like_a_box() {
+        for v in [V::new(3., -6., 1.), V::new(0.2, -2., 0.)] {
+            let mut scene = floor().to_vec();
+            let (a, b, c, _) = hit(&scene, V::Y * 0.005, v);
+            scene[13] = WEDGE as f64;
+            let side = [-0.1, 0.1, -0.1, 0.1];
+            scene.extend(crate::taper::planes(&(2, [side, side]), 0.1, 1.));
+            let (d, e, f, _) = hit(&scene, V::Y * 0.005, v);
+            assert!(a.distance(d) < 1e-9 && b.distance(e) < 1e-6 && c.distance(f) < 1e-6);
         }
     }
 }

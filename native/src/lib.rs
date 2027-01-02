@@ -13,6 +13,7 @@ mod fire;
 pub mod flight;
 mod scan;
 mod suspension;
+mod taper;
 
 /// Bump alongside NativeLoader.API_VERSION when the interface or data layout changes.
 #[no_mangle]
@@ -20,5 +21,5 @@ pub extern "system" fn Java_dev_kvn_NativeLoader_apiVersion(
     _env: *mut jni_sys::JNIEnv,
     _class: jni_sys::jclass,
 ) -> jni_sys::jint {
-    4
+    5
 }

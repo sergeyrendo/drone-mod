@@ -11,17 +11,32 @@ import dev.kvn.SkyArmor;
 import dev.kvn.SkyContour;
 import dev.kvn.SkyHull;
 import dev.kvn.SkyRanger;
+import dev.kvn.Taper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = EntityRenderDispatcher.class, remap = false)
 abstract class SkyDebugMixin {
+    @Unique
+    private static void kvn$drawEdges(PoseStack pose, VertexConsumer lines, double[][] edges, int color, int alpha) {
+        for (var edge : edges) {
+            var n = new org.joml.Vector3f((float)(edge[3]-edge[0]), (float)(edge[4]-edge[1]),
+                    (float)(edge[5]-edge[2])).normalize();
+            for (int i = 0; i <= 3; i += 3) {
+                lines.addVertex(pose.last().pose(), (float)edge[i], (float)edge[i+1], (float)edge[i+2])
+                        .setColor(color>>16, color>>8&255, color&255, alpha)
+                        .setNormal(pose.last(), n.x, n.y, n.z);
+            }
+        }
+    }
+
     @Inject(method = "renderHitbox", at = @At("HEAD"), cancellable = true)
     private static void kvn$drawArmor(PoseStack pose, VertexConsumer lines, Entity e, float partial,
                                       float red, float green, float blue, CallbackInfo ci) {
@@ -45,7 +60,8 @@ abstract class SkyDebugMixin {
                 pose.pushPose();
                 pose.translate(p.x, p.y, p.z);
                 pose.mulPose(box.rotation);
-                LevelRenderer.renderLineBox(pose, lines, -s.x, -s.y, -s.z, s.x, s.y, s.z,
+                if (box instanceof Taper taper) kvn$drawEdges(pose, lines, taper.edges(), color, 230);
+                else LevelRenderer.renderLineBox(pose, lines, -s.x, -s.y, -s.z, s.x, s.y, s.z,
                         (color>>16)/255f, (color>>8&255)/255f, (color&255)/255f, .9f);
                 pose.popPose();
             }
@@ -77,17 +93,8 @@ abstract class SkyDebugMixin {
             pose.mulPose(box.rotation);
             var edges = box instanceof SkyContour contour ? contour.edges()
                     : box instanceof SkyHull hull ? hull.edges() : null;
-            if (edges!=null) {
-                for (var edge : edges) {
-                    var n = new org.joml.Vector3f((float)(edge[3]-edge[0]),(float)(edge[4]-edge[1]),
-                            (float)(edge[5]-edge[2])).normalize();
-                    for (int i=0;i<=3;i+=3) {
-                        lines.addVertex(pose.last().pose(),(float)edge[i],(float)edge[i+1],(float)edge[i+2])
-                                .setColor(color>>16,color>>8&255,color&255,selected ? 255 : 180)
-                                .setNormal(pose.last(),n.x,n.y,n.z);
-                    }
-                }
-            } else LevelRenderer.renderLineBox(pose,lines,-s.x,-s.y,-s.z,s.x,s.y,s.z,
+            if (edges!=null) kvn$drawEdges(pose,lines,edges,color,selected ? 255 : 180);
+            else LevelRenderer.renderLineBox(pose,lines,-s.x,-s.y,-s.z,s.x,s.y,s.z,
                     (color>>16)/255f, (color>>8&255)/255f, (color&255)/255f, selected ? 1 : 0.8f);
             pose.popPose();
         }

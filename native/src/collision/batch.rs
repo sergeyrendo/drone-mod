@@ -5,8 +5,12 @@ use crate::airframe::{MAX_PARTS, SOCKET, STRIDE};
 type Parts = [f64; STRIDE * MAX_PARTS];
 
 fn body(part: &[f64]) -> Obb {
-    // All callers iterate exactly STRIDE values, with the OBB in the last 15.
-    Obb::unpack(part[9..].try_into().unwrap())
+    // All callers iterate exactly STRIDE values: header, OBB, planes of a taper.
+    Obb::unpack(part[9..24].try_into().unwrap())
+}
+
+fn planes(part: &[f64]) -> Option<&[f64]> {
+    (part[24..27] != [0.; 3]).then(|| &part[24..])
 }
 
 fn pick(parts: &Parts, count: usize, sockets: bool, start: V, end: V) -> (i32, f64) {
@@ -24,7 +28,7 @@ fn pick(parts: &Parts, count: usize, sockets: bool, start: V, end: V) -> (i32, f
             continue;
         }
         let center = xyz(&part[2..]);
-        let t = body(part).pick(sub(start, center), sub(end, center), None);
+        let t = body(part).pick(sub(start, center), sub(end, center), planes(part));
         if t < 0. {
             continue;
         }
@@ -65,7 +69,10 @@ fn clip(parts: &Parts, count: usize, blocks: &[f64], offset: V, step: V) -> f64 
                 continue;
             }
             let gap = sub(sub(middle, center), offset);
-            fraction = fraction.min(body(part).sweep(&obstacle, gap, step));
+            fraction = fraction.min(match planes(part) {
+                Some(planes) => body(part).sweep_taper(planes, &obstacle, gap, step),
+                None => body(part).sweep(&obstacle, gap, step),
+            });
             if fraction == 0. {
                 return 0.;
             }
@@ -152,7 +159,7 @@ mod tests {
             part[12] = 1.;
             part[16] = 1.;
             part[20] = 1.;
-            part[21..].fill(0.5);
+            part[21..24].fill(0.5);
         }
         parts
     }

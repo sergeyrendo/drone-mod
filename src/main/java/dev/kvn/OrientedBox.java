@@ -67,14 +67,25 @@ public class OrientedBox {
     double contact(AABB obstacle, Vec3 offset, Vec3 travel) {
         if (!bounds.move(offset).expandTowards(travel).inflate(1e-6).intersects(obstacle)) return 1;
         Vec3 d = obstacle.getCenter().subtract(center).subtract(offset);
-        return NativeCore.contact(geometry, null, planes(), d.x, d.y, d.z, travel.x, travel.y, travel.z,
-                obstacle.getXsize() * 0.5, obstacle.getYsize() * 0.5, obstacle.getZsize() * 0.5);
+        return sweep(null, d, travel, obstacle.getXsize() * 0.5, obstacle.getYsize() * 0.5, obstacle.getZsize() * 0.5);
     }
 
     double contact(OrientedBox other, Vec3 travel) {
         if (!bounds.expandTowards(travel).inflate(1e-6).intersects(other.bounds)) return 1;
         Vec3 d = other.center.subtract(center);
-        return NativeCore.contact(geometry, other.geometry, planes(), d.x, d.y, d.z,
-                travel.x, travel.y, travel.z, 0, 0, 0);
+        return sweep(other, d, travel, 0, 0, 0);
+    }
+
+    /** The narrow phase alone: against the other part, or a block of the given half size at this offset. */
+    double sweep(OrientedBox other, Vec3 d, Vec3 travel, double hx, double hy, double hz) {
+        return NativeCore.contact(geometry, other == null ? null : other.geometry, planes(), d.x, d.y, d.z,
+                travel.x, travel.y, travel.z, hx, hy, hz);
+    }
+
+    /** Fraction of the travel until two parts of any shape touch. Each test cuts off
+     * the empty corners of one part, so the later contact of the two is the real one. */
+    static double first(OrientedBox moving, OrientedBox other, Vec3 travel) {
+        double t = moving.contact(other, travel);
+        return t < 1 && other instanceof Taper ? Math.max(t, other.contact(moving, travel.reverse())) : t;
     }
 }

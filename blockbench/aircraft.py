@@ -1,5 +1,6 @@
 """Export the supplied Blockbench meshes and local collision boxes. Item sprites are maintained separately.
 Usage: python blockbench/aircraft.py <folder with .bbmodel files>  (NumPy, Pillow)
+Without a folder only the hitboxes in native/src/wing_parts.rs are rebuilt, from the exported OBJ files.
 Dimensions in blocks: darts.ua/products, war-sanctions.gur.gov.ua/ru/page-molniya/components
 and /ru/page-geran-4/, missilethreat.csis.org/missile/shahed-131-and-136/.
 """
@@ -238,38 +239,126 @@ def export(folder, source, kind):
     return meshes
 
 
-def slices(verts, edges, axis, count):
-    """Intersect the edges with each section plane so swept wings stay tapered."""
+# First vertex of every named element in the exported OBJ files. Hitboxes can be
+# rebuilt from these files alone, without the supplied Blockbench projects.
+STARTS = {
+    "geran_2": [0, 154, 170, 202, 269, 285, 349, 375, 442, 458, 522, 548, 628, 688, 748, 780, 800, 820, 880,
+        912, 1152],
+    "geran_4": [0, 108, 138, 168, 256, 344, 352, 360, 368, 386, 418, 426, 434, 442, 460, 492, 588, 624, 684,
+        716, 956],
+    "darts": [0, 58, 86, 128, 214, 310, 326, 421, 480, 532, 628, 695, 754, 783, 812, 828, 940, 1183, 1236,
+        1264],
+    "darts_twin": [0, 210, 238, 280, 337, 433, 595, 613, 647, 714, 773, 840, 899, 928, 957, 973, 981, 1093,
+        1352, 1405, 1433, 1461, 1720, 1773, 1801],
+    "molniya_1_lite": [0, 40, 48, 82, 122, 130, 164, 292, 392, 450, 492, 544, 592, 664, 672, 728, 784, 908, 1058,
+        1098, 1138, 1174],
+}
+
+
+def exported(kind):
+    """Recover the elements with their edges from an OBJ, as returned by export()."""
+    name = kind + ("_white" if kind in ("darts", "darts_twin", "geran_2") else "")
+    vertices, faces, group = [], [], None
+    for line in (ASSETS / f"models/hornet/{name}.obj").read_text(encoding="ascii").splitlines():
+        key, *fields = line.split()
+        if key == "v":
+            vertices.append([(float(x) - .5) * 16 for x in fields])
+        elif key == "o":
+            group = fields[0]
+        elif key == "f":
+            faces.append((group, [int(f.split("/")[0]) - 1 for f in fields]))
+    vertices = np.array(vertices)
+    starts = STARTS[kind]
+    meshes = []
+    for lo, hi in zip(starts, starts[1:] + [len(vertices)]):
+        edges, groups = set(), set()
+        for group, f in faces:
+            if lo <= f[0] < hi:
+                f = [i - lo for i in f]
+                assert min(f) >= 0 and max(f) < hi - lo
+                edges.update(zip(f, f[1:] + f[:1]))
+                groups.add(group)
+        # The last range holds the whole booster with its saddle. They have a box each.
+        for group in sorted(groups):
+            used = sorted({i - lo for g, f in faces if g == group for i in f if lo <= i < hi})
+            renumber = {i: n for n, i in enumerate(used)}
+            meshes.append((vertices[lo:hi][used], np.array(sorted(
+                (renumber[i], renumber[j]) for i, j in edges if i in renumber)), group))
+    return meshes
+
+
+def section(verts, edges, axis, lo, hi):
+    """Vertices between two planes, plus the edges' intersections with both."""
     ends = verts[edges]
     ends = ends[ends[:, 0, axis] < ends[:, 1, axis]]
     a, b = ends[:, 0], ends[:, 1]
-    cuts = np.linspace(verts[:, axis].min(), verts[:, axis].max(), count+1)
-    for lo, hi in zip(cuts, cuts[1:]):
-        inside = verts[(verts[:, axis] >= lo) & (verts[:, axis] <= hi)]
-        points = [inside]
-        for cut in (lo, hi):
-            mask = (a[:, axis] < cut) & (b[:, axis] > cut)
-            p, d = a[mask], b[mask]-a[mask]
-            points.append(p + d*((cut-p[:, axis])/d[:, axis])[:, None])
-        section = np.concatenate(points)
-        if len(section):
-            yield section
+    points = [verts[(verts[:, axis] >= lo - 1e-9) & (verts[:, axis] <= hi + 1e-9)]]
+    for cut in (lo, hi):
+        mask = (a[:, axis] < cut) & (b[:, axis] > cut)
+        p, d = a[mask], b[mask]-a[mask]
+        points.append(p + d*((cut-p[:, axis])/d[:, axis])[:, None])
+    return np.concatenate(points)
+
+
+def edge(t, w, lo, hi):
+    """Values at lo and hi of the straight line above all points (t, w) that is lowest midway."""
+    hull = []
+    for p in sorted(zip(t, w)):
+        while len(hull) > 1 and ((hull[-1][0]-hull[-2][0])*(p[1]-hull[-2][1])
+                                 >= (hull[-1][1]-hull[-2][1])*(p[0]-hull[-2][0])):
+            hull.pop()
+        hull.append(p)
+    if len(hull) > 1 and hull[0][0] == hull[1][0]:
+        del hull[0]
+    if len(hull) == 1:
+        return np.array([hull[0][1]] * 2)
+    i = min(max(np.searchsorted([p[0] for p in hull], (lo+hi)/2), 1), len(hull)-1)
+    (t0, w0), (t1, w1) = hull[i-1:i+1]
+    return w0 + (w1-w0)/(t1-t0)*(np.array([lo, hi])-t0)
+
+
+def taper(points, axis, lo=None, hi=None):
+    """Tightest wedge along an axis: a rectangle at each end joined by flat faces.
+
+    Returns the axis and both ends as [low, high] per remaining axis."""
+    lo = points[:, axis].min() if lo is None else lo
+    hi = points[:, axis].max() if hi is None else hi
+    ends = np.zeros((2, 2, 2))
+    for k, other in enumerate(i for i in range(3) if i != axis):
+        ends[:, k, 0] = -edge(points[:, axis], -points[:, other], lo, hi)
+        ends[:, k, 1] = edge(points[:, axis], points[:, other], lo, hi)
+    middle, size = ends.mean(2), ends[:, :, 1]-ends[:, :, 0]
+    thin = size < .09
+    ends[:, :, 0][thin] = middle[thin] - .045
+    ends[:, :, 1][thin] = middle[thin] + .045
+    return axis, lo, hi, ends
 
 
 def hull(kind, meshes):
     # Indices follow the named elements of the supplied projects, shared across liveries.
     parts, props, mount = [], {}, {"booster": [], "saddle": []}
     if kind == "darts":
-        arms, motors, lenses, fins = [6,7,10,11,12,13], [16,17], [8,9], [14]
+        arms, motors, lenses = [6,7,10,11,12,13], [16,17], [8,9]
     elif kind == "darts_twin":
-        arms, motors, lenses, fins = [8,9,10,11,12,13], [17,18,21,22], [3,4], [14]
+        arms, motors, lenses = [8,9,10,11,12,13], [17,18,21,22], [3,4]
     elif kind == "molniya_1_lite":
-        arms, motors, lenses, fins = [0,1,2,3,4,5,8], [10], [20], [9]
+        arms, motors, lenses = [0,1,2,3,4,5,8], [10], [20]
     elif kind == "geran_2":
-        arms, motors, lenses, fins = [3,4,5,7,8,9], [11,12,13,14], [17,18,19], [6,10]
+        arms, motors, lenses = [3,4,5,7,8,9], [11,12,13,14], [17,18,19]
     else:
-        arms, motors, lenses, fins = [3,4,5,6,7,9,10,11,12,14], [15], [17,18,19], [8,13]
+        arms, motors, lenses = [3,4,5,6,7,9,10,11,12,14], [15], [17,18,19]
     panels = {"molniya_1_lite": (1, 4), "geran_2": (4, 8), "geran_4": (5, 6, 10, 11)}
+    # Small neighbours that share one box.
+    joined = {"darts": [(8,9), (16,17)], "darts_twin": [(3,4), (6,7), (17,18), (21,22)],
+              "molniya_1_lite": [(13,14,15,18,19)], "geran_2": [(12,13), (17,18,19)],
+              "geran_4": [(17,18,19)]}[kind]
+    # Axis of the taper, then the places where the outline of the model bends.
+    # Everything else keeps its plain box.
+    bends = {**dict.fromkeys(("darts", "darts_twin"), {0: (2, 10), 2: (2,), 12: (0,), 13: (0,), 14: (1,)}),
+             "molniya_1_lite": {9: (1, 1)},
+             "geran_2": {0: (2, 11.65, 34), 1: (1,), 3: (0,), 4: (0,), 6: (1, 0), 7: (0,), 8: (0,), 10: (1, 0)},
+             "geran_4": {0: (2, 13.97, 32), 2: (2,), 3: (0, 16.78), 4: (0, -16.78), 8: (1, 0), 9: (0,),
+                         13: (1, 0), 14: (0,), **{i: (2,) for i in (5, 6, 7, 10, 11, 12)}}}[kind]
     for i, (v, edges, group) in enumerate(meshes):
         if group in mount:
             mount[group].extend(v)
@@ -280,6 +369,10 @@ def hull(kind, meshes):
         tag = "Arm" if i in arms else "Motor" if i in motors else "Camera" if i in lenses else "Body"
         if i in panels.get(kind, ()):
             tag = "Aileron"
+        group = next((g for g in joined if i in g), (i,))
+        if i != group[0]:
+            continue
+        index = arms.index(i) if i in arms else 0
         if kind.startswith("darts") and i in (arms[0], arms[2]):
             # The upper skin has a seam, the underside spans the hinge. Match
             # the split in HornetSkin and leave the root and tip stationary.
@@ -290,27 +383,33 @@ def hull(kind, meshes):
             inner, outer = sorted((lo[0], hi[0]), key=abs)
             def box(x1, x2, y1, y2, z1, z2):
                 return np.array([[x1, y1, z1], [x2, y2, z2]])
-            index = arms.index(i)
             parts.append(("Arm", index, box(inner, outer, lo[1], hi[1], seam, hi[2])))
             for a, b in [(inner, root), (tip, outer)]:
                 parts.append(("Arm", index, box(a, b, lo[1], hi[1], lo[2], seam)))
             parts.append(("Aileron", index, box(root, tip, .112*16, .15*16, lo[2], seam)))
             continue
-        axis, count = 2, 1
-        if kind.startswith("geran"):
-            if i in (3, 7 if kind == "geran_2" else 4):
-                axis, count = 0, 10
-            elif i == 0:
-                count = 5
-        elif i in fins:
-            axis, count = 1, 3
-        elif kind.startswith("darts") and i in (0, 2):
-            count = 4
-        for segment, section in enumerate(slices(v, edges, axis, count)):
-            # Give one existing hull segment the gameplay payload tag, without
-            # adding a second overlapping collider or changing the silhouette.
-            payload = kind.startswith("geran") and i == 0 and segment == 2
-            parts.append(("Pod" if payload else tag, arms.index(i) if i in arms else 0, section))
+        if i in bends:
+            axis, *cuts = bends[i]
+            points, lines = v, edges
+            if kind == "geran_2" and i in (3, 7):
+                # The probe on the leading edge has its own box. The fairing at the
+                # root ends inside the fuselage and the elevon.
+                probe = abs(abs(v[:, 0]) - 21.77) < .2
+                parts.append((tag, index, v[probe]))
+                keep = ~probe & (v[:, 2] > -30.2) & (v[:, 1] < 1.92)
+                points, lines = v[keep], (np.cumsum(keep)-1)[edges[keep[edges].all(1)]]
+            limits = [v[:, axis].min(), *cuts, v[:, axis].max()]
+            if kind == "geran_4" and i in (3, 4):
+                # The edge sweeps back more sharply inside the fuselage. Start at its side.
+                limits[0 if i == 3 else -1] = 3.4 if i == 3 else -3.4
+            for segment, (lo, hi) in enumerate(zip(limits, limits[1:])):
+                # Give the existing nose segments the gameplay payload tag, without
+                # adding a second overlapping collider or changing the silhouette.
+                payload = kind.startswith("geran") and i == 0 and segment > 0
+                parts.append(("Pod" if payload else tag, index,
+                              taper(section(points, lines, axis, lo, hi), axis, lo, hi)))
+            continue
+        parts.append((tag, index, np.concatenate([meshes[j][0] for j in group])))
     for i, vertices in enumerate(props.values()):
         parts.append(("Blade", i, np.asarray(vertices)))
     table = rust_parts(kind, parts)
@@ -323,16 +422,29 @@ def hull(kind, meshes):
 def rust_parts(kind, parts):
     assert len(parts) <= 45
     rows = []
+    vec = lambda p: "[" + ", ".join(f"{x:.4f}" for x in p) + "]"
     for tag, index, v in parts:
+        shape = "None"
+        if isinstance(v, tuple):
+            axis, lo, hi, ends = v
+            across = [i for i in range(3) if i != axis]
+            box = np.zeros((2, 3))
+            box[:, axis] = lo, hi
+            box[:, across] = ends[:, :, 0].min(0), ends[:, :, 1].max(0)
+            ends = ends - box.mean(0)[across][None, :, None]
+            shape = f"Some(({axis}, [{vec(ends[0].ravel())}, {vec(ends[1].ravel())}]))"
+            v = box
         center = (v.min(0) + v.max(0)) / 2
         size = np.maximum(.09, np.ptp(v, axis=0))
-        vec = lambda p: "[" + ", ".join(f"{x:.4f}" for x in p) + "]"
-        rows.append(f"    ({tag}, {index}, {vec(center)}, {vec(size)}),")
+        rows.append(f"    ({tag}, {index}, {vec(center)}, {vec(size)}, {shape}),")
     return f"const {kind.upper()}_PARTS: &[WingPart] = &[\n" + "\n".join(rows) + "\n];\n"
 
 
 if __name__ == "__main__":
     tables = {}
+    if len(sys.argv) < 2:
+        tables = {kind: hull(kind, exported(kind)) for kind in STARTS}
+        SOURCES.clear()
     for source, kind in SOURCES.items():
         colors = ["-White", "-Black"] if kind in ("darts", "darts_twin", "geran_2") else [""]
         for suffix in colors:
@@ -343,4 +455,4 @@ if __name__ == "__main__":
                 assert tables.setdefault(kind, table) == table, model
     (ROOT / "native/src/wing_parts.rs").write_text(
         "// Generated by blockbench/aircraft.py in local model pixels.\n"
-        "type WingPart = (Part, usize, V, V);\n\n" + "\n".join(tables.values()))
+        "type WingPart = (Part, usize, V, V, Option<Taper>);\n\n" + "\n".join(tables.values()))

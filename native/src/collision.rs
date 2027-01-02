@@ -1,6 +1,7 @@
 //! Oriented boxes and optional convex model profiles. All coordinates are
 //! relative to the box center, preserving precision far from the world origin.
 use crate::arrays::{read, with_doubles, write};
+use crate::taper;
 use jni_sys::*;
 mod batch;
 mod hull;
@@ -163,6 +164,65 @@ impl Obb {
             } else {
                 1.
             }
+        } else {
+            enter
+        }
+    }
+
+    /// Exact continuous test of the wedge inside this box. Most of the box ahead
+    /// of a swept wing is empty, so its own faces must not decide the contact.
+    fn sweep_taper(&self, planes: &[f64], other: &Self, gap: V, travel: V) -> f64 {
+        let corners = taper::corners(planes).map(|p| self.world(p));
+        let edges = taper::EDGES.map(|[a, b]| sub(corners[b], corners[a]));
+        let (mut enter, mut leave) = (f64::NEG_INFINITY, f64::INFINITY);
+        let mut nearest = f64::INFINITY;
+        let mut closing = false;
+        for i in 0..27 {
+            let axis = match i {
+                0..=2 => other.axes[i],
+                3..=8 => self.world(xyz(&planes[(i - 3) * 4..])),
+                _ => {
+                    let v = cross(edges[(i - 9) / 3], other.axes[i % 3]);
+                    let length_sq = dot(v, v);
+                    if length_sq < 1e-12 {
+                        continue;
+                    }
+                    v.map(|c| c / length_sq.sqrt())
+                }
+            };
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &p in &corners {
+                let value = dot(p, axis);
+                lo = lo.min(value);
+                hi = hi.max(value);
+            }
+            let radius = other.radius(axis);
+            let d = dot(gap, axis);
+            // Signed room until the obstacle touches the high and the low side.
+            let (ahead, behind) = (d - radius - hi, d + radius - lo);
+            let speed = dot(travel, axis);
+            let overlap = (-ahead).min(behind);
+            if overlap < nearest {
+                nearest = overlap;
+                closing = if -ahead < behind { speed } else { -speed } > 1e-10;
+            }
+            if speed.abs() < 1e-9 {
+                if overlap <= 1e-7 {
+                    return 1.;
+                }
+                continue;
+            }
+            let (a, b) = (ahead / speed, behind / speed);
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+            if enter > leave || enter >= 1. || leave <= 0. {
+                return 1.;
+            }
+        }
+        if dot(travel, travel) == 0. || enter < 0. && closing {
+            0.
+        } else if enter < 0. {
+            1.
         } else {
             enter
         }
@@ -335,6 +395,43 @@ unsafe extern "system" fn Java_dev_kvn_NativeCore_contact(
 }
 
 #[no_mangle]
+unsafe extern "system" fn Java_dev_kvn_NativeCore_taperContact(
+    env: *mut JNIEnv,
+    _: jclass,
+    data: jdoubleArray,
+    other: jdoubleArray,
+    planes: jdoubleArray,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    hx: f64,
+    hy: f64,
+    hz: f64,
+) -> jdouble {
+    let Some(body) = load(env, data) else {
+        return 1.;
+    };
+    let obstacle = if other.is_null() {
+        Obb {
+            half: [hx, hy, hz],
+            axes: WORLD,
+        }
+    } else {
+        let Some(obstacle) = load(env, other) else {
+            return 1.;
+        };
+        obstacle
+    };
+    let Some(planes) = read::<{ taper::PLANES }>(env, planes) else {
+        return 1.;
+    };
+    body.sweep_taper(&planes, &obstacle, [dx, dy, dz], [vx, vy, vz])
+}
+
+#[no_mangle]
 unsafe extern "system" fn Java_dev_kvn_NativeCore_edgeOverlap(
     env: *mut JNIEnv,
     _: jclass,
@@ -384,5 +481,31 @@ mod tests {
         assert_eq!(body.pick(a, b, Some(&planes)), 0.375);
         assert!(body.contains([0.75, 0., 0.], None));
         assert!(!body.contains([0.75, 0., 0.], Some(&planes)));
+    }
+
+    #[test]
+    fn swept_edge_lets_a_block_into_the_empty_corner() {
+        // Root chord z -1..1 at x=-1, tip chord -1..-0.5 at x=1.
+        let planes = taper::planes(&(0, [[-0.1, 0.1, -1., 1.], [-0.1, 0.1, -1., -0.5]]), 1., 1.);
+        let body = Obb {
+            half: [1., 0.1, 1.],
+            axes: WORLD,
+        };
+        let block = Obb {
+            half: [0.1; 3],
+            axes: WORLD,
+        };
+        let sweep = |gap, travel| body.sweep_taper(&planes, &block, gap, travel);
+        // Ahead of the slanted edge but inside the enclosing box.
+        assert_eq!(body.sweep(&block, [0.7, 0., 0.7], [0.; 3]), 0.);
+        assert_eq!(sweep([0.7, 0., 0.7], [0.; 3]), 1.);
+        assert_eq!(sweep([0.7, 0., -0.7], [0.; 3]), 0.);
+        // At the near corner x=0.6 the edge lies at z=-0.2, 0.8 behind the block.
+        let t = sweep([0.7, 0., 0.7], [0., 0., 2.]);
+        assert!((t - 0.4).abs() < 1e-9, "{t}");
+        assert_eq!(sweep([0.7, 0., 0.7], [0., 0., -2.]), 1.);
+        // Touching parts may still separate.
+        assert_eq!(sweep([0.7, 0., -0.3], [0., 0., 0.1]), 0.);
+        assert_eq!(sweep([0.7, 0., -0.3], [0., 0., -0.1]), 1.);
     }
 }

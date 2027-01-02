@@ -15,7 +15,7 @@ import static dev.kvn.OrientedBox.Part.*;
 public final class Airframe {
     public record Rotor(float x, float y, float z, int sign, float rest) {}
     private static final int KVN = 0, MAVIC = 1, SWIFT = 3;
-    private static final int STRIDE = 24, MAX_PARTS = 45;
+    private static final int STRIDE = 24 + Taper.PLANES, MAX_PARTS = 45;
     private static final OrientedBox.Part[] PARTS = {BODY, ARM, MOTOR, BLADE, LEG, CAMERA, POD, RACK, SOCKET};
     // Keep the entire snapshot for batched ray and movement queries.
     private final double[] parts = new double[MAX_PARTS * STRIDE];
@@ -132,7 +132,7 @@ public final class Airframe {
         boxes = new ArrayList<>(count);
         AABB total = null;
         for (int i = 0; i < count * STRIDE; i += STRIDE) {
-            var box = new OrientedBox(PARTS[(int)parts[i]], (int)parts[i + 1], base, parts, i + 2);
+            var box = part(base, parts, i);
             parts[i + 2] = box.center.x;
             parts[i + 3] = box.center.y;
             parts[i + 4] = box.center.z;
@@ -140,6 +140,13 @@ public final class Airframe {
             total = total == null ? box.bounds : total.minmax(box.bounds);
         }
         bounds = total;
+    }
+
+    private static OrientedBox part(Vec3 base, double[] data, int i) {
+        var part = PARTS[(int)data[i]];
+        int index = (int)data[i + 1];
+        return Taper.at(data, i + 24) ? new Taper(part, index, base, data, i + 2, i + 24)
+                : new OrientedBox(part, index, base, data, i + 2);
     }
 
     public List<OrientedBox> boxes() { return boxes; }
@@ -150,7 +157,7 @@ public final class Airframe {
         int n=NativeCore.airframe(wing.geometry(),1,0,0,0,0,0,Drone.SCALE,q.x,q.y,q.z,q.w,SOCKETS,data);
         Vec3 base=pivot.subtract(0,wing.pivot(),0);
         for (int i=0;i<n*STRIDE;i+=STRIDE)
-            result.add(new OrientedBox(PARTS[(int)data[i]],(int)data[i+1],base,data,i+2));
+            result.add(part(base,data,i));
     }
 
     public static Hit pick(Player player, float partial) {
@@ -229,7 +236,7 @@ public final class Airframe {
                 else {
                     var swept=box.bounds.expandTowards(travel).inflate(1e-6);
                     for (var part:parts) if (part.part!=SOCKET && swept.intersects(part.bounds))
-                        first=Math.min(first,part.contact(box,travel.reverse()));
+                        first=Math.min(first,OrientedBox.first(part,box,travel.reverse()));
                 }
                 if (first==0) return 0;
             }

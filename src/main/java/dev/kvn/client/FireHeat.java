@@ -276,11 +276,14 @@ public final class FireHeat {
             // Keep the gaps between the wings and avoid flicker from spinning blades.
             var boxes=new ArrayList<AABB>(16);
             for (var b:new Airframe(drone,partial).boxes()) {
-                switch (b.part) {
+                // The bounds of a whole swept wing would also cover the air ahead of it.
+                if (b instanceof Taper taper && taper.length()>1) {
+                    boxes.addAll(taper.slices(3));
+                } else if (Math.max(b.half.x,Math.max(b.half.y,b.half.z))>.2) switch (b.part) {
                     case BODY, ARM, MOTOR, POD, RACK -> boxes.add(b.bounds);
                     default -> {}
                 }
-                if (boxes.size()==16) break;
+                if (boxes.size()>=16) break;
             }
             return boxes;
         }

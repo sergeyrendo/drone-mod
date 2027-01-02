@@ -15,10 +15,10 @@ import java.util.Arrays;
 final class FlightContacts {
     private static final double[] EMPTY = {};
     // contacts.rs: part count, block count, rotation pivot Y above the entity origin.
-    private static final int HEADER = 3, PART = 11, BLOCK = 7;
+    private static final int HEADER = 3, PART = 11, BLOCK = 7, WEDGE = 16;
     private double[] data = EMPTY;
     private double[] geometry = EMPTY;
-    private int cursor, surface;
+    private int cursor, surface, wedges;
     private final Shapes.DoubleLineConsumer writer = this::block;
 
     double[] geometry() {
@@ -93,6 +93,11 @@ final class FlightContacts {
         data[0] = parts;
         data[1] = (cursor - blockStart) / BLOCK;
         data[2] = pivot;
+        // Slanted wings and noses follow the blocks. Each part refers to its own by number.
+        wedges = 0;
+        if (hull != null) for (var box : hull.boxes()) {
+            if (box instanceof Taper) cursor = append(cursor, box.planes());
+        }
         cursor = HEADER;
         if (net != null) {
             // Same broad faces and narrow rim as the wrapped model.
@@ -109,6 +114,7 @@ final class FlightContacts {
                 if (box.part == OrientedBox.Part.SOCKET) continue;
                 int rotor = box.part == OrientedBox.Part.MOTOR || box.part == OrientedBox.Part.BLADE
                         ? 1 << box.index : 0;
+                if (box instanceof Taper) rotor += WEDGE * ++wedges;
                 part(box.center.x - center.x, box.center.y - center.y, box.center.z - center.z,
                         box.rotation, box.half, rotor);
             }
@@ -129,6 +135,12 @@ final class FlightContacts {
         data[cursor++] = half.y;
         data[cursor++] = half.z;
         data[cursor++] = rotor;
+    }
+
+    private int append(int at, double[] planes) {
+        if (at + planes.length > data.length) data = Arrays.copyOf(data, Math.max(at + 16 * planes.length, data.length * 2));
+        System.arraycopy(planes, 0, data, at, planes.length);
+        return at + planes.length;
     }
 
     private void block(double x0, double y0, double z0, double x1, double y1, double z1) {

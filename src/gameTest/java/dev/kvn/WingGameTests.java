@@ -118,12 +118,12 @@ public class WingGameTests {
             craft.refreshHull();
             var bounds=(ModelBounds)craft.getBoundingBox();
             var arm = hull.boxes().stream().filter(b -> b.part == OrientedBox.Part.ARM && b.index==0)
-                    .skip(5).findFirst().orElseThrow();
+                    .max(java.util.Comparator.comparingDouble(b -> b.half.x)).orElseThrow();
             var vertical=OrientedBox.rotate(rotation,new Vec3(0,1,0));
             var wingHit=bounds.firstContact(arm.center.add(vertical),arm.center.subtract(vertical));
             test.assertTrue(wingHit!=null && wingHit.part()==OrientedBox.Part.ARM,variant+" first wing contact");
             var pods = hull.boxes().stream().filter(b -> b.part == OrientedBox.Part.POD).toList();
-            test.assertTrue(pods.size()==1,variant+" payload count");
+            test.assertTrue(pods.size()==2,variant+" payload count");
             craft.intercept(wingHit.point(),wingHit.part(),2);
             test.assertTrue(!craft.downed() && craft.damagePoints()==2,variant+" first impact");
             craft.intercept(wingHit.point(),wingHit.part(),2);
@@ -138,6 +138,46 @@ public class WingGameTests {
             test.assertTrue(hit!=null && hit.part()==OrientedBox.Part.POD,variant+" payload ray");
             craft.intercept(hit.point(),hit.part(),2);
             test.assertTrue(craft.isRemoved(),variant+" payload hit");
+        }
+        test.succeed();
+    }
+
+    /** The boxes used to follow the swept wing in steps that stuck out ahead of it. */
+    @GameTest(template = "flight")
+    public static void geranHitboxFollowsSweptWing(GameTestHelper test) {
+        for (var variant : WingVariant.values()) {
+            if (!variant.geran()) continue;
+            var craft = test.spawn(variant.aircraftType(), 7, 6, 7);
+            var rotation = new org.joml.Quaternionf().rotateY(.47f).rotateX(-.16f).rotateZ(.35f);
+            craft.getEntityData().set(Drone.ROTATION, rotation);
+            craft.refreshHull();
+            var hull = new Airframe(craft, 1);
+            var bounds = (ModelBounds)craft.getBoundingBox();
+            var boxes = hull.boxes();
+            test.assertTrue(boxes.size() <= 25, variant + " parts " + boxes.size());
+            test.assertTrue(boxes.stream().filter(b -> b.part == OrientedBox.Part.ARM && b instanceof Taper).count() >= 2,
+                    variant + " has no slanted wing");
+            Vec3 pivot = craft.position().add(0, variant.pivot(), 0);
+            // Span and depth of the leading edge in the mesh, in local model pixels.
+            double[][] edge = variant == WingVariant.GERAN_4
+                    ? new double[][]{{9.32, 19.77}, {12, 14.5}, {16.5, 5.69}, {22, -2.1}, {27.29, -9.5}, {31.2, -14.94}}
+                    : new double[][]{{7, 14.99}, {12, 8.91}, {18, 1.61}, {24, -5.69}, {32, -15.43}};
+            for (int side : new int[]{-1, 1}) for (var p : edge) {
+                // Straight down through the wing just behind and just ahead of its edge.
+                for (double offset : new double[]{-1.6, 1.2}) {
+                    Vec3 at = pivot.add(OrientedBox.rotate(rotation, new Vec3(side * p[0], .1, p[1] + offset).scale(1/16.)));
+                    Vec3 up = OrientedBox.rotate(rotation, new Vec3(0, .6, 0));
+                    var hit = hull.pick(craft, at.add(up), at.subtract(up));
+                    var bullet = bounds.clip(at.add(up), at.subtract(up));
+                    boolean block = bounds.intersects(new AABB(at, at).inflate(.002));
+                    boolean inside = offset < 0;
+                    test.assertTrue((hit != null) == inside && bullet.isPresent() == inside && block == inside,
+                            variant + " edge " + side * p[0] + " " + offset);
+                    if (inside) test.assertTrue(hit.box().part == OrientedBox.Part.ARM
+                            && hit.point().distanceTo(bullet.orElseThrow()) < 1e-4, variant + " wing part");
+                }
+            }
+            craft.discard();
         }
         test.succeed();
     }

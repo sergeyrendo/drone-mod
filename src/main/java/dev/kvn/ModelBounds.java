@@ -73,8 +73,8 @@ public final class ModelBounds extends AABB {
             for (var box:boxes) {
                 if (box.part==SOCKET || !box.bounds.intersects(at)) continue;
                 Vec3 gap=box.center.subtract(other.center).subtract(shift);
-                if (NativeCore.contact(other.geometry,box.geometry,other.planes(),gap.x,gap.y,gap.z,
-                        0,0,0,0,0,0)==0) return true;
+                if (other.sweep(box,gap,Vec3.ZERO,0,0,0)==0
+                        && (!(box instanceof Taper) || box.sweep(other,gap.reverse(),Vec3.ZERO,0,0,0)==0)) return true;
             }
         }
         return false;

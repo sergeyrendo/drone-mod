@@ -106,7 +106,7 @@ public final class FlyingNet extends Projectile {
             Vec3 delta = step.subtract(travel);
             for (var part : new Airframe(drone, 1).boxes()) {
                 if (part.part == OrientedBox.Part.SOCKET) continue;
-                double hit = relative.contact(part, delta);
+                double hit = OrientedBox.first(relative, part, delta);
                 if (hit < first) {
                     first = hit;
                     target = drone;

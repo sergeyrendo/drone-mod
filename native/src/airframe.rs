@@ -2,6 +2,7 @@
 //! transfer array is shared by all parts of a frame, with no native heap objects.
 use crate::arrays::{read_float, write, write_float};
 use crate::common::slot_type;
+use crate::taper::{self, Taper};
 use jni_sys::*;
 
 const MAVIC: i32 = 1;
@@ -28,7 +29,9 @@ pub(crate) const MOLNIYA: i32 = 8;
 pub(crate) const GERAN_2: i32 = 9;
 pub(crate) const GERAN_4: i32 = 10;
 include!("wing_parts.rs");
-pub(crate) const STRIDE: usize = 24;
+// Tag, index, centre, quaternion and the packed box, then the planes of a taper.
+const BOX: usize = 24;
+pub(crate) const STRIDE: usize = BOX + taper::PLANES;
 pub(crate) const MAX_PARTS: usize = 45; // Fully loaded Mavic: 22 body parts + 23 rack parts.
 pub(crate) const SOCKET: f64 = Part::Socket as u8 as f64;
 type Parts = [f64; STRIDE * MAX_PARTS];
@@ -186,6 +189,24 @@ impl<'a> Frame<'a> {
                 + axes[1][i].abs() * half[1]
                 + axes[2][i].abs() * half[2];
         }
+        dst[BOX..].fill(0.);
+    }
+
+    /// Cut the last part down to a wedge inside its box.
+    fn cut(&mut self, shape: &Taper) {
+        let dst = &mut self.out[(self.count - 1) * STRIDE..][..STRIDE];
+        let planes = taper::planes(shape, dst[9 + shape.0], self.unit);
+        dst[BOX..].copy_from_slice(&planes);
+        let corners = taper::corners(&planes);
+        for i in 0..3 {
+            let reach = |p: &V| {
+                (0..3)
+                    .map(|j| dst[12 + 3 * j + i] * p[j])
+                    .sum::<f64>()
+                    .abs()
+            };
+            dst[21 + i] = corners.iter().map(reach).fold(0., f64::max);
+        }
     }
 
     fn aileron(&mut self, index: usize, mut center: V, size: V, pitch: f32, height: f32) {
@@ -218,7 +239,7 @@ impl<'a> Frame<'a> {
             2 if !fittings.is_empty() => &fittings[..1], // only the pod travels with the aircraft
             _ => &[],
         };
-        for &(part, index, mut center, size) in parts.iter().chain(mount) {
+        for &(part, index, mut center, size, shape) in parts.iter().chain(mount) {
             center[1] += self.origin;
             if let Aileron = part {
                 // Both Geran meshes pivot at .006 blocks above the model origin.
@@ -241,6 +262,9 @@ impl<'a> Frame<'a> {
             } else {
                 self.add(part, index, center, size);
             }
+            if let Some(shape) = shape {
+                self.cut(&shape);
+            }
         }
     }
 
@@ -261,8 +285,19 @@ impl<'a> Frame<'a> {
         for (i, side) in [-1., 1.].into_iter().enumerate() {
             self.add(Arm, i, [side * 2.475, 7.345, 0.48], [2.25, 1.07, 4.13]);
             self.add(Arm, i, [side * 12.61, 7.425, 0.9175], [18.02, 0.87, 2.995]);
-            self.add(Arm, i, [side * 5.96833, 7.425, -1.0225], [4.73667, 0.87, 0.885]);
-            self.aileron(i, [side * 14.97833, 7.36, -1.0225], [13.28334, 0.71, 0.885], 0., self.spin[2]);
+            self.add(
+                Arm,
+                i,
+                [side * 5.96833, 7.425, -1.0225],
+                [4.73667, 0.87, 0.885],
+            );
+            self.aileron(
+                i,
+                [side * 14.97833, 7.36, -1.0225],
+                [13.28334, 0.71, 0.885],
+                0.,
+                self.spin[2],
+            );
             self.add(Arm, i, [side * 22.78, 7.34, 0.45], [2.33, 0.68, 3.73]);
         }
         self.add(Arm, 2, [0., 5.75, -17.385], [15.96, 0.54, 2.97]);
@@ -277,25 +312,35 @@ impl<'a> Frame<'a> {
         self.pusher_blades(-20.445, 2, 22.5, [3.615, 0.57, 0.2]);
     }
 
-    // OBJ sections in the wing's own axes: span, surface normal, chord.
+    // Root and tip of a panel in the wing's own axes: span, then the surface
+    // normal and the chord as [low, high, back, front].
     // Mirror the taper about the shaft without filling the gaps in the X.
-    fn panels(&mut self, first: usize, degrees: f32, sections: &[[f64; 6]]) {
+    fn panels(&mut self, first: usize, degrees: f32, span: [f64; 2], ends: [[f64; 4]; 2]) {
         let angle = degrees.to_radians();
         let (sin, cos) = f64::from(angle).sin_cos();
-        for &[a, b, lo, hi, back, front] in sections {
-            let x = (cos * (a + b) - sin * (lo + hi)) / 2.;
-            let y = (sin * (a + b) + cos * (lo + hi)) / 2.;
-            for i in 0..4 {
-                let sx = if i & 2 == 0 { 1. } else { -1. };
-                let sy = if i & 1 == 0 { 1. } else { -1. };
-                self.oriented(
-                    Arm,
-                    first + i,
-                    [sx * x, self.origin + sy * y, (back + front) / 2.],
-                    [b - a, hi - lo, front - back],
-                    Rotation::Z((sx * sy) as f32 * angle),
-                );
-            }
+        let low: [f64; 4] = std::array::from_fn(|i| ends[0][i].min(ends[1][i]));
+        let high: [f64; 4] = std::array::from_fn(|i| ends[0][i].max(ends[1][i]));
+        let (lo, hi, back, front) = (low[0], high[1], low[2], high[3]);
+        let (normal, chord) = ((lo + hi) / 2., (back + front) / 2.);
+        let along = (span[0] + span[1]) / 2.;
+        let x = cos * along - sin * normal;
+        let y = sin * along + cos * normal;
+        for i in 0..4 {
+            let sx = if i & 2 == 0 { 1. } else { -1. };
+            let sy = if i & 1 == 0 { 1. } else { -1. };
+            self.oriented(
+                Arm,
+                first + i,
+                [sx * x, self.origin + sy * y, chord],
+                [span[1] - span[0], hi - lo, front - back],
+                Rotation::Z((sx * sy) as f32 * angle),
+            );
+            let end = |[a, b, c, d]: [f64; 4]| {
+                let (a, b) = (sy * (a - normal), sy * (b - normal));
+                [a.min(b), a.max(b), c - chord, d - chord]
+            };
+            let [root, tip] = ends.map(end);
+            self.cut(&(0, if sx > 0. { [root, tip] } else { [tip, root] }));
         }
     }
 
@@ -342,21 +387,16 @@ impl<'a> Frame<'a> {
         self.panels(
             0,
             32.,
-            &[
-                [1.439, 3.30, -0.021, 1.021, -0.872, 6.423],
-                [3.30, 10.15, 0.18, 0.84, -0.55, 6.26],
-                [10.15, 15.68, 0.22, 0.80, -0.30, 5.94],
-                [15.68, 16.326, 0.27, 0.75, -0.15, 5.59],
-            ],
+            [1.439, 16.326],
+            [[0.003, 0.997, -0.833, 6.431], [0.259, 0.741, -0.121, 5.624]],
         );
         self.panels(
             4,
             34.,
-            &[
-                [1.18, 3.18, -0.10, 0.816, -16.30, -10.59],
-                [3.18, 10.79, 0.08, 0.66, -16.16, -11.01],
-                [10.79, 14.4, 0.11, 0.61, -16.07, -11.47],
-                [14.4, 14.973, 0.14, 0.59, -16., -11.97],
+            [1.18, 14.973],
+            [
+                [-0.10, 0.82, -16.166, -10.767],
+                [0.13, 0.584, -16.017, -11.79],
             ],
         );
         self.pusher(-22.915, 2.03, 2, -35.47, [4.596, 0.996, 0.28]);
@@ -373,21 +413,16 @@ impl<'a> Frame<'a> {
         self.panels(
             0,
             29.,
-            &[
-                [1.31, 3.21, -0.12, 0.96, -3.2, 2.69],
-                [3.21, 15.23, 0.08, 0.76, -2.9, 2.42],
-                [15.23, 20.57, 0.19, 0.68, -2.63, 1.51],
-                [20.57, 21.354, 0.245, 0.613, -2.36, 0.99],
-            ],
+            [1.31, 21.354],
+            [[-0.092, 0.84, -3.017, 2.487], [0.223, 0.616, -2.453, 1.066]],
         );
         self.panels(
             4,
             42.,
-            &[
-                [1.02, 2.92, -0.28, 0.59, -16.79, -12.8],
-                [2.92, 6.32, -0.10, 0.43, -16.68, -13.18],
-                [6.32, 9.42, -0.05, 0.41, -16.65, -13.60],
-                [9.42, 10.378, -0.035, 0.354, -16.62, -13.99],
+            [1.02, 10.378],
+            [
+                [-0.31, 0.59, -16.82, -12.8],
+                [-0.068, 0.38, -16.61, -14.105],
             ],
         );
         self.pusher(-20.265, 1.87, 3, 39.32, [4., 0.75, 0.22]);
@@ -718,7 +753,11 @@ mod tests {
         ] {
             let pose = |angle, pitch| {
                 let mut data = [0.; MAX_PARTS * STRIDE];
-                let third = if matches!(model, GERAN_2 | GERAN_4) { pitch } else { y };
+                let third = if matches!(model, GERAN_2 | GERAN_4) {
+                    pitch
+                } else {
+                    y
+                };
                 let mut f = Frame::new(&mut data, model, IDENTITY, 1., [0., angle, third, z], 0);
                 if model == HORNET {
                     f.hornet();
@@ -800,6 +839,16 @@ mod tests {
                             .map(|j| (point[j] - part[2 + j]) * part[12 + 3 * i + j])
                             .sum();
                         local.abs() <= part[9 + i] + 0.01 / 16.
+                    }) && part[BOX..].chunks_exact(4).all(|plane| {
+                        let d: f64 = (0..3)
+                            .map(|i| {
+                                let local: f64 = (0..3)
+                                    .map(|j| (point[j] - part[2 + j]) * part[12 + 3 * i + j])
+                                    .sum();
+                                local * plane[i]
+                            })
+                            .sum();
+                        d <= plane[3] + 0.01 / 16.
                     })
                 });
                 if !covered {
@@ -840,18 +889,40 @@ mod tests {
                 );
                 assert_eq!(matching(Motor).count(), 1);
                 assert!(matching(Arm).all(|p| (p[3] - 6. / 16.).abs() > p[22]));
+                // The bounds of a wedge are symmetric about its box. Measure the actual corners.
+                let reach = |i: usize, sign: f64| {
+                    parts
+                        .clone()
+                        .map(|p| {
+                            if p[BOX..BOX + 3] == [0.; 3] {
+                                return p[2 + i] + sign * p[21 + i];
+                            }
+                            taper::corners(&p[BOX..])
+                                .iter()
+                                .map(|c| {
+                                    p[2 + i] + (0..3).map(|j| p[12 + 3 * j + i] * c[j]).sum::<f64>()
+                                })
+                                .fold(-sign * f64::INFINITY, |a, b| {
+                                    if sign > 0. {
+                                        a.max(b)
+                                    } else {
+                                        a.min(b)
+                                    }
+                                })
+                        })
+                        .fold(-sign * f64::INFINITY, |a, b| {
+                            if sign > 0. {
+                                a.max(b)
+                            } else {
+                                a.min(b)
+                            }
+                        })
+                };
                 for (i, (min, max)) in [(-span, span), (6. - height, 6. + height), (tail, nose)]
                     .into_iter()
                     .enumerate()
                 {
-                    let lo = parts
-                        .clone()
-                        .map(|p| p[2 + i] - p[21 + i])
-                        .fold(f64::INFINITY, f64::min);
-                    let hi = parts
-                        .clone()
-                        .map(|p| p[2 + i] + p[21 + i])
-                        .fold(f64::NEG_INFINITY, f64::max);
+                    let (lo, hi) = (reach(i, -1.), reach(i, 1.));
                     assert!((lo * 16. - min).abs() < 0.15 && (hi * 16. - max).abs() < 0.15);
                 }
             }
