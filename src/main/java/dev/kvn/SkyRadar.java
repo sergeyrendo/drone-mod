@@ -1,5 +1,6 @@
 package dev.kvn;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -9,6 +10,7 @@ import net.minecraft.world.entity.FlyingMob;
 import net.minecraft.world.entity.animal.FlyingAnimal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -17,7 +19,13 @@ import java.util.List;
 /** Both the sight and the operator console use server-verified contacts. */
 public final class SkyRadar {
     public static final int RANGE = 1024;
-    public static final List<Integer> SCALES = List.of(96,128,256,RANGE);
+    /** The Pantsir's search radar. Guns and effects keep the shorter RANGE. */
+    public static final int LONG_RANGE = RANGE+5000;
+    private static final List<Integer> SCALES = List.of(96,128,256,RANGE,2048,4096,LONG_RANGE);
+
+    public static List<Integer> scales(SkyRanger sky) {
+        return SCALES.stream().filter(scale -> scale<=sky.radarRange()).toList();
+    }
 
     public static Vec3 center(Entity e, float partial) {
         if (e instanceof Hornet wing) return e.getPosition(partial).add(0,wing.variant().pivot(),0);
@@ -41,7 +49,8 @@ public final class SkyRadar {
                 || e.isPassengerOfSameVehicle(sky)) return false;
         var point = center(e,1);
         var delta = point.subtract(origin);
-        if (delta.lengthSqr() > RANGE*RANGE) return false;
+        double range = sky.radarRange();
+        if (delta.lengthSqr() > range*range || sky.radarBlind(delta)) return false;
         return clearSight(sky, origin, point, true);
     }
 
@@ -50,19 +59,36 @@ public final class SkyRadar {
         // A distant drone can be loaded by a second player. Check terrain in
         // loaded chunks only, without generating the intervening corridor.
         var ray = new ClipContext(origin,point,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,observer);
-        return BlockGetter.traverseBlocks(origin,point,ray,(context,pos)->{
-            var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
+        // Walk 16-block sections first. A ray of several kilometres crosses mostly
+        // empty or missing ones, and only the rest need a block-by-block check.
+        return BlockGetter.traverseBlocks(origin.scale(1/16.0),point.scale(1/16.0),ray,(context,section)->{
+            var chunk=level.getChunkSource().getChunkNow(section.getX(),section.getZ());
             if (chunk==null) return allowMissingChunks ? null : Boolean.FALSE;
+            int index=chunk.getSectionIndexFromSectionY(section.getY());
+            if (index<0 || index>=chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir()) return null;
+            return clearSection(context,chunk,section.immutable(),origin,point) ? null : Boolean.FALSE;
+        },context->Boolean.TRUE);
+    }
+
+    private static boolean clearSection(ClipContext context,LevelChunk chunk,BlockPos section,Vec3 origin,Vec3 point) {
+        // The margin keeps a block whose face lies exactly on the section border.
+        var box=new AABB(section.getX()*16,section.getY()*16,section.getZ()*16,
+                section.getX()*16+16,section.getY()*16+16,section.getZ()*16+16).inflate(0.01);
+        var from=box.contains(origin) ? origin : box.clip(origin,point).orElse(null);
+        var to=box.contains(point) ? point : box.clip(point,origin).orElse(null);
+        if (from==null || to==null) return true;
+        return BlockGetter.traverseBlocks(from,to,context,(ray,pos)->{
+            if (pos.getX()>>4!=section.getX() || pos.getY()>>4!=section.getY() || pos.getZ()>>4!=section.getZ()) return null;
             var state=chunk.getBlockState(pos);
             if (state.isAir()) return null;
-            var shape=context.getBlockShape(state,chunk,pos);
+            var shape=ray.getBlockShape(state,chunk,pos);
             return shape.clip(origin,point,pos)==null ? null : Boolean.FALSE;
-        },context->Boolean.TRUE);
+        },ray->Boolean.TRUE);
     }
 
     static List<Entity> contacts(SkyRanger sky) {
         var origin = sky.radarOrigin(1);
-        return sky.level().getEntities(sky,new AABB(origin,origin).inflate(RANGE),e -> visible(sky,origin,e));
+        return sky.level().getEntities(sky,new AABB(origin,origin).inflate(sky.radarRange()),e -> visible(sky,origin,e));
     }
 
     public enum Type {

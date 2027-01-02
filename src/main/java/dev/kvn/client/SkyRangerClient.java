@@ -50,7 +50,7 @@ public final class SkyRangerClient {
     static final KeyMapping CABIN = new KeyMapping("key.kvn.sky.cabin", GLFW.GLFW_KEY_I, "key.categories.kvn");
     static final KeyMapping BELT = new KeyMapping("key.kvn.sky.belt", GLFW.GLFW_KEY_B, "key.categories.kvn");
     private static boolean interior=true;
-    private static int viewedSeat;
+    private static int viewedSeat, scoped;
     private static float seatHeading;
     private static List<Contact> contacts = List.of();
 
@@ -193,6 +193,7 @@ public final class SkyRangerClient {
             SkyParticles.clear();
             SkyCases.clear();
             SkyRadarScreen.range=SkyRadar.RANGE;
+            scoped=0;
             chase=oldChase=desiredChase=9;
             contacts = List.of();
         }
@@ -236,6 +237,11 @@ public final class SkyRangerClient {
         while (BELT.consumeClick()) belt=true;
         boolean open = false;
         while (CONSOLE.consumeClick()) open = true;
+        if (sky != null && scoped != sky.getId()) {
+            // The Pantsir and SkyRanger have different radar ranges.
+            scoped = sky.getId();
+            SkyRadarScreen.range = sky.radarRange();
+        }
         if (sky != null && !mc.isPaused()) {
             var keys = mc.options;
             boolean active = mc.screen == null && mc.isWindowActive();

@@ -8,11 +8,15 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static dev.kvn.PantsirArmor.*;
 
@@ -30,8 +34,12 @@ public final class Pantsir extends SkyRanger {
             SynchedEntityData.defineId(Pantsir.class,EntityDataSerializers.BYTE);
     private static final int PARK=16, SHIFT_TICKS=12, BRAKE_TICKS=12;
     private static final int[] UP={0,8,15,24,34,46,60,76,90};
+    /** The antenna looks no higher than this. Above it is a cone where a drone breaks the lock. */
+    public static final double RADAR_ELEVATION=60;
+    private static final double BLIND=Math.sin(Math.toRadians(RADAR_ELEVATION));
     private int lastGear,previousGear,shiftTick=-100,brakeTick=-100;
     private boolean lastPark;
+    private final List<PantsirMissile> airborne=new ArrayList<>();
     final PantsirPhysics truck=new PantsirPhysics();
     private final float[] spin=new float[8], oldSpin=new float[8];
 
@@ -117,6 +125,13 @@ public final class Pantsir extends SkyRanger {
     }
 
     @Override public Vec3 radarOrigin(float t) { return worldPoint(turretPoint(0,76.4,SCAN.z,t),t); }
+    @Override public int radarRange() { return SkyRadar.LONG_RANGE; }
+    @Override boolean radarBlind(Vec3 direction) { return direction.y>direction.length()*BLIND; }
+
+    /** Whether the radar still sees a missile's target, even after the gunner has locked another one. */
+    boolean illuminates(Entity target) {
+        return lockId()==target.getId() || SkyRadar.visible(this,radarOrigin(1),target);
+    }
     @Override public Vec3 gunnerEye(float t) { return worldPoint(turretPoint(0,68,9,t),t); }
 
     /** Distance along the actual gun axis. The edge of loaded terrain isn't a target. */
@@ -204,6 +219,7 @@ public final class Pantsir extends SkyRanger {
         if (lockId()>0 && !SkyRadar.visible(this,radarOrigin(1),contact)) return;
         missile.launch(this,gunner,tube,socket,contact);
         if (!level.addFreshEntity(missile)) return;
+        airborne.add(missile);
         entityData.set(LAUNCH,(level.getGameTime()<<4)|(index+1));
         FlightControl.broadcast(level,this,new SkyBurst(SkyBurst.key(this,-missile.getId()),SkyBurst.Kind.LAUNCH,
                 socket.mouth(),socket.axis()));
@@ -268,9 +284,19 @@ public final class Pantsir extends SkyRanger {
         if (tickCount<=1) lastLids=state;
     }
 
+    @Override public void onRemovedFromLevel() {
+        super.onRemovedFromLevel();
+        // Nobody else would ever move a missile that is over unloaded terrain.
+        if (level() instanceof ServerLevel server) for (var missile:List.copyOf(airborne))
+            if (!server.isPositionEntityTicking(missile.blockPosition())) missile.discard();
+        airborne.clear();
+    }
+
     @Override public void tick() {
         super.tick();
-        if (!level().isClientSide) {
+        if (level() instanceof ServerLevel server) {
+            airborne.removeIf(Entity::isRemoved);
+            for (var missile:airborne) missile.sustain(server);
             int heat=entityData.get(HEAT);
             if (heat!=0 && shotAge(1)>4) {
                 int cooled=Math.max(0,Math.abs(heat)-2);
