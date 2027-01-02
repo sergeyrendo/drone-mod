@@ -95,6 +95,11 @@ public final class Mavic extends Drone {
         }
     }
 
+    @Override void hang(Vec3 base, float yaw) {
+        super.hang(base, yaw);
+        entityData.set(CAMERA, new Quaternionf(entityData.get(ROTATION)));
+    }
+
     void loadItem(ItemStack item) {
         if (item.is(KvnMod.MAVIC_PROMO.get())) {
             drum.read(StackData.read(item), registryAccess());

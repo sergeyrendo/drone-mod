@@ -5,7 +5,6 @@ import dev.kvn.Drone;
 import dev.kvn.Drum;
 import dev.kvn.FlightControl;
 import dev.kvn.Handheld;
-import dev.kvn.Hornet;
 import dev.kvn.KvnMod;
 import dev.kvn.Mavic;
 import dev.kvn.OrientedBox;
@@ -80,20 +79,14 @@ public final class DroneHitboxes {
         var pose = event.getPoseStack();
         var buffers = mc.renderBuffers().bufferSource();
         var lines = buffers.getBuffer(RenderType.lines());
-        for (var drone : mc.level.getEntitiesOfClass(Drone.class,mc.player.getBoundingBox().inflate(debug ? 24 : 5))) {
-            if (drone instanceof Hornet) continue; // SkyDebugMixin draws the rail and the aircraft.
-            if (!debug && (!(drone instanceof Mavic m) || m.layout()<0)) continue;
+        // SkyDebugMixin draws the solid parts of every aircraft. Only the drum slots are marked here.
+        for (var drone : mc.level.getEntitiesOfClass(Mavic.class,mc.player.getBoundingBox().inflate(debug ? 24 : 5))) {
+            if (drone.layout()<0) continue;
             for (var box : new Airframe(drone,partial).boxes()) {
-                boolean slot = box.part == OrientedBox.Part.SOCKET;
-                boolean selected = slot && socket && pick.drone()==drone && pick.box().index==box.index;
-                if (!debug && !(slot && (selected || loading))) continue;
-                int color = switch (box.part) {
-                    case BLADE -> 0x54d8ff;
-                    case MOTOR -> 0xe7d15b;
-                    case CAMERA, POD -> 0xff794d;
-                    case SOCKET -> Drum.slotType(((Mavic)drone).layout(),box.index) == 0 ? 0x56ffae : 0xffad43;
-                    default -> 0xa39aff;
-                };
+                if (box.part != OrientedBox.Part.SOCKET) continue;
+                boolean selected = socket && pick.drone()==drone && pick.box().index==box.index;
+                if (!debug && !selected && !loading) continue;
+                int color = Drum.slotType(drone.layout(),box.index) == 0 ? 0x56ffae : 0xffad43;
                 var size = box.half.scale(selected ? 1.10 : 1);
                 var p = box.center.subtract(camera);
                 pose.pushPose();
