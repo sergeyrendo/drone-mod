@@ -61,7 +61,7 @@ abstract class FireSmokeMixin extends TextureSheetParticle {
                     Math.min(255,(int)(255*gCol+46*warmth))<<8 | (int)(255*bCol);
             int seed=System.identityHashCode(this)&1023;
             if (SkyParticles.fireSmoke(out,camera,at,getQuadSize(partial)*1.04f,seed+time*.009f,
-                    alpha*fade*.33f,seed%5,rgb,getLightColor(partial))) return;
+                    alpha*fade*.33f,seed%5,rgb,getLightColor(partial),time)) return;
         }
         super.render(out,camera,partial);
     }

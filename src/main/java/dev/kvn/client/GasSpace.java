@@ -11,35 +11,72 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.List;
+
 /** Local limits of a parcel of gas. Moving centres slide along the surface.
  * Their cross sections must stop at the same wall even when seen edge-on. */
 public final class GasSpace {
     private static final int REACH=10;
-    private static final Long2ObjectOpenHashMap<AABB> cache=new Long2ObjectOpenHashMap<>();
+    // Walls rarely change while a cloud drifts past them. Block updates drop
+    // the affected rays at once. The short life covers doors of other mods,
+    // pistons and chunk borders, which can change without a block update.
+    private static final int LIFE=20, BURST=24;
+    private record Room(AABB box,List<AABB> parts,long expires) {}
+    private static final Long2ObjectOpenHashMap<Room> cache=new Long2ObjectOpenHashMap<>();
+    private static ClientLevel owner;
     private static long tick=Long.MIN_VALUE;
+    private static int changes, revision;
     private static final Direction[] faces=Direction.values();
     private static final AABB FREE=new AABB(-4e7,-4e7,-4e7,4e7,4e7,4e7);
     private static final AABB SEALED=new AABB(0,0,0,0,0,0);
 
-    static void clear() { cache.clear(); tick=Long.MIN_VALUE; }
+    static void clear() { cache.clear(); owner=null; tick=Long.MIN_VALUE; revision++; }
+
+    private static void advance(ClientLevel world) {
+        long now=world.getGameTime();
+        if (owner!=world || now<tick) cache.clear();
+        else if (now==tick) return;
+        else if (now/LIFE!=tick/LIFE) cache.values().removeIf(room->room.expires<=now);
+        owner=world;
+        tick=now;
+        changes=0;
+    }
+
+    /** A wall can only be reached along its own axis, or along the axis of
+     * a neighbour that it narrows. Explosions clear the whole cache instead. */
+    public static void changed(BlockPos pos) {
+        revision++;
+        if (cache.isEmpty()) return;
+        if (++changes>BURST) {
+            cache.clear();
+            return;
+        }
+        for (int near=-1;near<faces.length;near++) {
+            int x=pos.getX(),y=pos.getY(),z=pos.getZ();
+            if (near>=0) {
+                x+=faces[near].getStepX();
+                y+=faces[near].getStepY();
+                z+=faces[near].getStepZ();
+            }
+            for (var side:faces) for (int i=0;i<=REACH;i++)
+                cache.remove(BlockPos.asLong(x+i*side.getStepX(),y+i*side.getStepY(),z+i*side.getStepZ()));
+        }
+    }
 
     static AABB limits(ClientLevel world,Vec3 centre) {
-        if (tick!=world.getGameTime()) {
-            cache.clear();
-            tick=world.getGameTime();
-        }
+        advance(world);
         BlockPos block=BlockPos.containing(centre);
-        var box=cache.get(block.asLong());
-        if (box!=null) return box;
-        if (!VoxyView.loaded(world,centre.x,centre.z)) return FREE;
-        var cursor=block.mutable();
-        if (solid(world,cursor)) return SEALED;
-        var own=world.getBlockState(block).getCollisionShape(world,block);
-        double x0=FREE.minX,y0=FREE.minY,z0=FREE.minZ,x1=FREE.maxX,y1=FREE.maxY,z1=FREE.maxZ;
+        var room=cache.get(block.asLong());
+        if (room==null || room.expires<=tick) {
+            if (!VoxyView.loaded(world,centre.x,centre.z)) return FREE;
+            room=scan(world,block);
+            cache.put(block.asLong(),room);
+        }
+        if (room.parts==null) return room.box;
         // Inside a slab or door cell the available side depends on the exact
-        // position, so do not reuse this answer for the entire block.
-        if (!own.isEmpty()) for (var local:own.toAabbs()) {
-            var part=local.move(block);
+        // position. Only this part is repeated for every point in the block.
+        double x0=room.box.minX,y0=room.box.minY,z0=room.box.minZ,x1=room.box.maxX,y1=room.box.maxY,z1=room.box.maxZ;
+        for (var part:room.parts) {
             if (part.contains(centre)) return SEALED;
             if (centre.x<part.minX) x1=Math.min(x1,part.minX);
             else if (centre.x>=part.maxX) x0=Math.max(x0,part.maxX);
@@ -48,6 +85,16 @@ public final class GasSpace {
             else if (centre.z<part.minZ) z1=Math.min(z1,part.minZ);
             else z0=Math.max(z0,part.maxZ);
         }
+        return new AABB(x0,y0,z0,x1,y1,z1);
+    }
+
+    private static Room scan(ClientLevel world,BlockPos block) {
+        // Spread the renewals of a large cloud over several ticks.
+        long expires=tick+LIFE-(block.hashCode()&7);
+        var cursor=block.mutable();
+        if (solid(world,cursor)) return new Room(SEALED,null,expires);
+        var own=world.getBlockState(block).getCollisionShape(world,block);
+        double x0=FREE.minX,y0=FREE.minY,z0=FREE.minZ,x1=FREE.maxX,y1=FREE.maxY,z1=FREE.maxZ;
         for (var side:faces) {
             cursor.set(block);
             for (int i=1;i<=REACH;i++) {
@@ -69,9 +116,44 @@ public final class GasSpace {
                 break;
             }
         }
-        box=new AABB(x0,y0,z0,x1,y1,z1);
-        if (own.isEmpty()) cache.put(block.asLong(),box);
-        return box;
+        var parts=own.isEmpty() ? null : own.toAabbs().stream().map(part->part.move(block)).toList();
+        return new Room(new AABB(x0,y0,z0,x1,y1,z1),parts,expires);
+    }
+
+    /** Compare the stored answer with a fresh scan. Used by the client checks. */
+    static boolean current(ClientLevel world,Vec3 centre) {
+        var stored=limits(world,centre);
+        cache.remove(BlockPos.containing(centre).asLong());
+        return stored.equals(limits(world,centre));
+    }
+
+    /** Empty space around one puff. While it stays inside and no block has
+     * changed, its movement needs no collision sweep and gives the same path. */
+    static final class Clearance {
+        private static final int RETRY=5;
+        private AABB free;
+        private int seen;
+        private long retry=Long.MIN_VALUE, expires;
+
+        boolean open(ClientLevel world,AABB box,Vec3 movement) {
+            var swept=box.expandTowards(movement);
+            long now=world.getGameTime();
+            if (seen!=revision || now>=expires) { free=null; seen=revision; }
+            if (free!=null && free.minX<=swept.minX && free.minY<=swept.minY && free.minZ<=swept.minZ
+                    && free.maxX>=swept.maxX && free.maxY>=swept.maxY && free.maxZ>=swept.maxZ) return true;
+            free=null;
+            if (now<retry) return false;
+            var room=swept.inflate(.7);
+            if (!VoxyView.loaded(world,room.minX,room.minZ) || !VoxyView.loaded(world,room.maxX,room.maxZ)
+                    || !world.noBlockCollision(null,room)) {
+                // Close to the ground or a wall the exact sweep is needed anyway.
+                retry=now+RETRY;
+                return false;
+            }
+            free=room;
+            expires=now+LIFE;
+            return true;
+        }
     }
 
     private static boolean spans(VoxelShape shape,Direction.Axis axis) {

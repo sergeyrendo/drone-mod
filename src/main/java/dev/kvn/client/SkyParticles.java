@@ -60,13 +60,13 @@ public final class SkyParticles {
     // Keep AFS wind, room escape and lifetime, but shade its moving smoke
     // with the same SnAssets clusters as the plume above the impact.
     public static boolean fireSmoke(VertexConsumer out,Camera camera,Vec3 at,float radius,float angle,
-                                    float alpha,int frame,int rgb,int light) {
+                                    float alpha,int frame,int rgb,int light,float age) {
         if (blastTextures==null) return false;
         if (alpha<.008f) return true;
         var delta=at.subtract(camera.getPosition());
         SkyDust.volume(out,camera,blastTextures.get(frame,PlumeDeck.LAST_FRAME),
                 (float)delta.x,(float)delta.y,(float)delta.z,radius,1.22f,angle,
-                delta.lengthSqr()<24*24 ? 2 : 1,alpha,rgb,light);
+                delta.lengthSqr()<24*24 ? 2 : 1,alpha,rgb,light,SmokeLoad.thin(age,delta.lengthSqr(),frame+angle));
         return true;
     }
     private static final ArrayDeque<Sprite> powder=new ArrayDeque<>();
@@ -152,6 +152,7 @@ public final class SkyParticles {
         SkyBlast.clear();
         DronePlume.clear();
         SkyDust.clear();
+        SmokeLoad.clear();
         lastTick=0;
         detailBudget=roadBudget=blastBudget=ignitionBudget=0;
     }

@@ -90,7 +90,8 @@ void main() {
         float power = FireEnergyRadius[2*i];
         float broad = smoothstep(6.0,21.0,power);
         float flux = power*falloff*falloff*incidence/(1.0+mix(0.19,0.046,broad)*d2);
-        if (flux<0.002) continue;
+        // Less than one step of an 8-bit colour. Do not trace a shadow for it.
+        if (flux<0.005) continue;
         vec3 ray = source-from;
         float lengthRay = length(ray);
         vec3 dir = ray / max(0.001,lengthRay);

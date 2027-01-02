@@ -17,6 +17,7 @@ final class BlastFlow {
     Vec3 previous, position;
     private double floor;
     private final boolean clockwise;
+    private final GasSpace.Clearance clearance=new GasSpace.Clearance();
 
     BlastFlow(Vec3 origin,boolean clockwise) {
         previous=position=origin;
@@ -79,6 +80,10 @@ final class BlastFlow {
             return;
         }
         var box=AABB.ofSize(position,width,width,width);
+        if (clearance.open(level,box,movement)) {
+            position=GasSpace.constrain(level,position,position.add(movement));
+            return;
+        }
         var allowed=Entity.collideBoundingBox(null,movement,box,level,List.of());
         double blocked=movement.subtract(allowed).horizontalDistance();
         // Split the blocked flow along the wall. A head-on hit sends lobes

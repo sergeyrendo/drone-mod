@@ -203,7 +203,8 @@ final class DronePlume extends TextureSheetParticle {
                             1.08f,-spin,1,density,temperature(Math.min(1,heat*1.29f)),light);
             }
             SkyDust.volume(out,camera,l.cluster,(float)p.x,(float)p.y,(float)p.z,radius,
-                    1+.13f*Mth.sin(l.phase),spin,half,density,rgb,light);
+                    1+.13f*Mth.sin(l.phase),spin,half,density,rgb,light,
+                    l.layer==Layer.SOOT ? SmokeLoad.thin(t,distance*distance,l.phase) : 0);
         }
     }
 }

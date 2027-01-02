@@ -19,6 +19,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL30;
 import ru.player.firesystem.api.client.FireClientHooks;
 
 import java.io.IOException;
@@ -36,6 +37,7 @@ public final class FireVolume {
     private boolean visible,uploaded;
     private final List<FireFront> sources=new ArrayList<>();
     private AABB bounds, occupied;
+    private float[] area;
     private int width,height,depth,columns,row,rows;
 
     static int transferredRows() {
@@ -275,8 +277,18 @@ public final class FireVolume {
         int a=RenderSystem.getShaderTexture(0), b=RenderSystem.getShaderTexture(1), c=RenderSystem.getShaderTexture(2);
         try {
             if (dirty) upload();
+            var view=new Matrix4f(projection).mul(modelView);
+            // Only the pixels behind a flame read the scene depth.
+            float x0=1,y0=1,x1=-1,y1=-1;
+            for (var f:fields) {
+                f.area=f.visible && f.occupied!=null ? FireHeat.area(f.occupied.move(-eye.x,-eye.y,-eye.z),view) : null;
+                if (f.area==null) continue;
+                x0=Math.min(x0,f.area[0]); y0=Math.min(y0,f.area[1]);
+                x1=Math.max(x1,f.area[2]); y1=Math.max(y1,f.area[3]);
+            }
+            if (x0>=x1 || y0>=y1) return;
             var scene=FireHeat.scratch();
-            scene.copyDepthFrom(target);
+            FireHeat.copy(target,GL30.GL_DEPTH_BUFFER_BIT,x0,y0,x1,y1);
             target.bindWrite(true);
             RenderSystem.disableDepthTest();
             RenderSystem.depthMask(false);
@@ -286,14 +298,13 @@ public final class FireVolume {
             RenderSystem.setShaderTexture(0,fuel.getId());
             RenderSystem.setShaderTexture(1,scene.getDepthTextureId());
             RenderSystem.setShaderTexture(2,noise.getId());
-            var view=new Matrix4f(projection).mul(modelView);
             shader.safeGetUniform("InverseView").set(new Matrix4f(view).invert());
             float time=(mc.level.getGameTime()%24000+partial)*.05f;
             shader.safeGetUniform("Flow").set((float)(eye.x%256),(float)(eye.y%256),(float)(eye.z%256),time);
             // Regions are packed nearest first. Blend in reverse order.
             for (int i=fields.size()-1;i>=0;i--) {
                 var f=fields.get(i);
-                if (f.visible && f.occupied!=null) f.render(eye,view);
+                if (f.area!=null) f.render(eye);
             }
         } finally {
             target.bindWrite(true);
@@ -307,20 +318,9 @@ public final class FireVolume {
         }
     }
 
-    private void render(Vec3 eye,Matrix4f view) {
+    private void render(Vec3 eye) {
         var box=occupied.move(-eye.x,-eye.y,-eye.z);
-        var p=new org.joml.Vector4f();
-        float x0=1,y0=1,x1=-1,y1=-1;
-        for (int i=0;i<8;i++) {
-            p.set((float)((i&1)==0?box.minX:box.maxX),
-                    (float)((i&2)==0?box.minY:box.maxY),(float)((i&4)==0?box.minZ:box.maxZ),1).mul(view);
-            if (p.w<.01f) { x0=y0=-1; x1=y1=1; break; }
-            x0=Math.min(x0,p.x/p.w); y0=Math.min(y0,p.y/p.w);
-            x1=Math.max(x1,p.x/p.w); y1=Math.max(y1,p.y/p.w);
-        }
-        x0=Math.max(-1,x0); x1=Math.min(1,x1);
-        y0=Math.max(-1,y0); y1=Math.min(1,y1);
-        if (x0>=x1 || y0>=y1) return;
+        float x0=area[0],y0=area[1],x1=area[2],y1=area[3];
         shader.safeGetUniform("Origin").set((float)(bounds.minX-eye.x),(float)(bounds.minY-eye.y),
                 (float)(bounds.minZ-eye.z),(float)GRID);
         shader.safeGetUniform("ClipMin").set((float)box.minX,(float)box.minY,(float)box.minZ);

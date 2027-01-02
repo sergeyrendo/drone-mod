@@ -39,6 +39,8 @@ public final class NativeClientTest {
         dustAndPowder();
         movingMuzzle();
         fires();
+        smokeOrder();
+        heatArea();
     }
 
     private static void wingIcons() throws IOException {
@@ -303,6 +305,94 @@ public final class NativeClientTest {
             assert launch.head(serverTip,start,hit).equals(hit);
             assert launch.head(serverTip,start,tip).equals(tip);
         }
+    }
+
+    // Repeat the two hit tests of heat.fsh over the screen. No pixel that they
+    // touch may fall outside the copied rectangle.
+    private static void heatArea() {
+        var random=new java.util.Random(17);
+        int touched=0,partial=0,h=540;
+        for (int n=0;n<600;n++) {
+            float fov=(float)Math.toRadians(n%5==0 ? 12 : 40+random.nextInt(60));
+            var view=new org.joml.Matrix4f().perspective(fov,16/9f,.05f,1500)
+                    .rotateX(random.nextFloat()*2-1).rotateY(random.nextFloat()*6);
+            var inverse=new org.joml.Matrix4f(view).invert();
+            float pixel=2*(float)Math.tan(fov/2)/h;
+            double range=n%2==0 ? 260+random.nextInt(700) : 2+random.nextInt(22);
+            var ahead=inverse.transformProject(new org.joml.Vector3f(random.nextFloat()*2.4f-1.2f,random.nextFloat()*2.4f-1.2f,.9f)).normalize();
+            var at=new Vec3(ahead).scale(range);
+            boolean shock=n%2==0;
+            var wave=new FireHeat.Wave(at,.5f+random.nextFloat()*25,1);
+            var light=new ru.player.firesystem.client.FireLighting.Light(at,1,10);
+            float[] area=FireHeat.affected(view,shock ? java.util.List.of() : java.util.List.of(light),Vec3.ZERO,shock ? wave : null,null,pixel);
+            if (area!=null && (area[2]-area[0])*(area[3]-area[1])<2) partial++;
+            var p=new org.joml.Vector3f();
+            for (int i=0;i<160;i++) for (int j=0;j<90;j++) {
+                float u=(i+.5f)/80-1,v=(j+.5f)/45-1;
+                var ray=new Vec3(inverse.transformProject(p.set(u,v,1)).normalize());
+                boolean hit;
+                if (shock) {
+                    double along=at.dot(ray),outer=wave.radius()+Math.max(.15+.19*wave.radius(),1.65*along*pixel);
+                    hit=along+outer>0 && outer*outer>ray.scale(along).subtract(at).lengthSqr();
+                } else {
+                    var centre=at.add(0,1.15,0);
+                    var stretched=ray.multiply(1,.52,1);
+                    double t=stretched.dot(centre.multiply(1,.52,1))/stretched.lengthSqr();
+                    hit=t>0 && ray.scale(t).subtract(centre).multiply(1,.52,1).lengthSqr()<1.24;
+                }
+                if (!hit) continue;
+                touched++;
+                assert area!=null && u>=area[0]-1e-3 && u<=area[2]+1e-3 && v>=area[1]-1e-3 && v<=area[3]+1e-3
+                        : "Cut "+(shock ? "wave" : "heat")+" at "+u+" "+v+" "+java.util.Arrays.toString(area);
+            }
+        }
+        assert touched>10000 && partial>200 : touched+" "+partial;
+    }
+
+    private static void smokeOrder() {
+        var random=new java.util.Random(41);
+        var look=new org.joml.Vector3f(.3f,-.2f,-.9f).normalize();
+        for (int quads:new int[]{1,2,500,9000,20000}) {
+            var source=new com.mojang.blaze3d.vertex.ByteBufferBuilder(1024);
+            var out=new com.mojang.blaze3d.vertex.BufferBuilder(source,com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS,
+                    com.mojang.blaze3d.vertex.DefaultVertexFormat.PARTICLE);
+            for (int i=0;i<quads;i++) {
+                // Every seventh puff repeats a position, and some are behind the camera.
+                float x=i%7==0 ? 3 : random.nextFloat()*60-30, y=i%7==0 ? 1 : random.nextFloat()*20, z=i%7==0 ? -9 : random.nextFloat()*80-60;
+                for (int j=0;j<4;j++) out.addVertex(x+(j&1),y+(j>>1),z).setUv(0,0).setColor(-1).setLight(0);
+            }
+            try (var mesh=out.buildOrThrow();
+                 var vanilla=new com.mojang.blaze3d.vertex.ByteBufferBuilder(64);
+                 var ours=new com.mojang.blaze3d.vertex.ByteBufferBuilder(64)) {
+                mesh.sortQuads(vanilla,com.mojang.blaze3d.vertex.VertexSorting.byDistance(look::dot));
+                try (var result=SmokeOrder.indices(mesh,ours,look,.2f)) {
+                    assert result.byteBuffer().equals(mesh.indexBuffer()) : "Different smoke order for "+quads;
+                }
+                if (quads<9000) continue;
+                long a=0,b=0;
+                for (int i=0;i<60;i++) {
+                    long t=System.nanoTime();
+                    mesh.sortQuads(vanilla,com.mojang.blaze3d.vertex.VertexSorting.byDistance(look::dot));
+                    long u=System.nanoTime();
+                    SmokeOrder.indices(mesh,ours,look,.2f).close();
+                    if (i>=30) { a+=u-t; b+=System.nanoTime()-u; }
+                }
+                System.out.printf(java.util.Locale.ROOT,"Smoke order of %d quads: %.2f ms before, %.2f ms now%n",quads,a/3e7,b/3e7);
+            }
+            source.close();
+        }
+        // Fresh smoke never changes. Old and distant puffs go first, in small steps.
+        for (float phase=0;phase<6;phase+=.3f) {
+            assert SmokeLoad.thin(1,60,0,phase)==0 && SmokeLoad.thin(0,400,1e4,phase)==0;
+            assert SmokeLoad.thin(1,260,0,phase)==1;
+            assert SmokeLoad.thin(.5f,300,64*64,phase)>=SmokeLoad.thin(.5f,120,10,phase);
+            for (float age=60;age<400;age++) assert SmokeLoad.thin(.8f,age+1,400,phase)-SmokeLoad.thin(.8f,age,400,phase)<.12f;
+        }
+        float level=0;
+        for (int i=0;i<100;i++) level=SmokeLoad.step(level,3);
+        assert level==1 && SmokeLoad.step(level,.8f)==1;
+        for (int i=0;i<101;i++) level=SmokeLoad.step(level,.2f);
+        assert level==0;
     }
 
     private static void fires() throws IOException {

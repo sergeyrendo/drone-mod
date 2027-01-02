@@ -48,6 +48,14 @@ final class PantsirSmoke extends TextureSheetParticle {
     }
 
     private boolean starter;
+    private final GasSpace.Clearance clearance=new GasSpace.Clearance();
+
+    @Override public void tick() {
+        // The next step includes this tick's lift. In open air it cannot
+        // touch a block, so the vanilla collision sweep has nothing to find.
+        hasPhysics=!clearance.open(level,getBoundingBox(),new Vec3(xd,yd-.04*gravity,zd));
+        super.tick();
+    }
 
     static void exhaust(Vec3 point,Vec3 motion,float size,int ticks,int color,float opacity) {
         var cloud=emit(point,motion,size,ticks,color,opacity,null,0);
@@ -121,17 +129,28 @@ final class PantsirSmoke extends TextureSheetParticle {
             SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,slices,opacity,tint,getLightColor(partial));
             return;
         }
+        float thin=half>0 ? SmokeLoad.thin(t,d2,roll) : 0;
         if (GasSpace.clipper(level,eye,dx,dy,dz,size*1.45f)!=null) {
             int tint=(int)(255*rCol)<<16 | (int)(255*gCol)<<8 | (int)(255*bCol);
-            SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,half,opacity,tint,getLightColor(partial));
+            SkyDust.volume(out,camera,sprite,dx,dy,dz,size,1,roll+t*spin,half,opacity,tint,getLightColor(partial),thin);
             return;
         }
         var look=camera.getLookVector();
+        float middle=1;
+        for (int layer=1;layer<=half;layer++) {
+            float depth=layer/(half+0.65f);
+            middle+=2*thin*(1-0.48f*depth*depth);
+        }
+        if (thin>=1) {
+            opacity=Math.min(1,opacity*middle/(1+1.2f*half));
+            middle=1;
+            half=0;
+        }
         for (int layer=half;layer>=-half;layer--) {
             float depth=layer/(half+0.65f);
             float offset=depth*size;
             quadSize=Mth.sqrt(1-depth*depth)*size;
-            alpha=opacity*(1-0.48f*depth*depth)/(1+1.2f*half);
+            alpha=opacity*(layer==0 ? middle : (1-thin)*(1-0.48f*depth*depth))/(1+1.2f*half);
             if (alpha<1/255f) continue;
             rotation.set(camera.rotation()).rotateZ(roll+t*spin+0.37f*depth);
             renderRotatedQuad(out,rotation,dx+look.x*offset,dy+look.y*offset,dz+look.z*offset,partial);

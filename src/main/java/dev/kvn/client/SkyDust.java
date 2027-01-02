@@ -324,7 +324,8 @@ final class SkyDust extends TextureSheetParticle {
             float shade=.86f+.12f*Mth.cos(p.roll);
             int rgb=((int)((tint>>16)*shade)<<16)|((int)((tint>>8&255)*shade)<<8)|(int)((tint&255)*shade);
             float spin=p.roll+t*.003f*style.shape().spin();
-            volume(out,camera,p.texture,cx,cy,cz,w,squash,spin,half,density,rgb,light);
+            volume(out,camera,p.texture,cx,cy,cz,w,squash,spin,half,density,rgb,light,
+                    SmokeLoad.thin(t,x*x+y*y+z*z,p.roll));
             if (p.grains!=null && detail>2 && t<30)
                 volume(out,camera,p.grains,cx,cy,cz,w*.62f,squash,spin,1,density*.46f*(1-t/30),rgb,light);
         }
@@ -334,6 +335,26 @@ final class SkyDust extends TextureSheetParticle {
     // footprint stays horizontal as the observer orbits the blast.
     static void volume(VertexConsumer out,Camera camera,TextureAtlasSprite texture,float cx,float cy,float cz,
                        float w,float squash,float roll,int half,float density,int rgb,int light) {
+        volume(out,camera,texture,cx,cy,cz,w,squash,roll,half,density,rgb,light,0);
+    }
+
+    // Thin takes slices away without a jump in opacity. Of five the outer pair
+    // fades into the rest. Of three the middle one fades while the other two
+    // close in, which keeps the soft rim that a single card would lose.
+    static void volume(VertexConsumer out,Camera camera,TextureAtlasSprite texture,float cx,float cy,float cz,
+                       float w,float squash,float roll,int half,float density,int rgb,int light,float thin) {
+        float inner=1,outer=1,rim=half/(half+.63f);
+        if (thin>0 && half==1) {
+            float sum=3-2*rim*rim;
+            rim=Mth.lerp(thin,rim,.34f);
+            inner=1-thin;
+            outer=(sum-inner)/(2*(1-rim*rim));
+        } else if (thin>0 && half>1) {
+            float rest=1;
+            for (int k=1;k<half;k++) rest+=2*(1-k*k/((half+.63f)*(half+.63f)));
+            inner=1+thin*2*(1-rim*rim)/rest;
+            outer=1-thin;
+        }
         var look=camera.getLookVector();
         var up=camera.getUpVector();
         var left=camera.getLeftVector();
@@ -341,9 +362,11 @@ final class SkyDust extends TextureSheetParticle {
                 1.45f*w*Math.max(1,squash));
         if (clip!=null && clip.sealed()) return;
         for (int k=-half;k<=half;k++) {
-            float depth=k/(half+.63f);
+            boolean edge=half>0 && Math.abs(k)==half;
+            float depth=edge ? Math.signum(k)*rim : k/(half+.63f);
             float q=1-depth*depth;
-            int alpha=Math.min(255,(int)(255*density*q/(1+half*1.25f)));
+            float share=edge ? outer : inner;
+            int alpha=Math.min(255,(int)(255*density*q*share/(1+half*1.25f)));
             if (alpha<2) continue;
             float radius=w*Mth.sqrt(q);
             float spin=roll+depth*.27f;

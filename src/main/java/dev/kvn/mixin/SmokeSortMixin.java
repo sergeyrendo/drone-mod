@@ -5,8 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.kvn.client.SkyParticles;
+import dev.kvn.client.SmokeLoad;
 import dev.kvn.client.VoxyView;
 import net.minecraft.client.Camera;
 import net.minecraft.client.particle.ParticleEngine;
@@ -29,7 +29,7 @@ abstract class SmokeSortMixin {
     private void kvn$sortSmoke(MeshData mesh,Operation<Void> draw,@Local(argsOnly=true) Camera camera,
                                @Local ParticleRenderType sheet) {
         if (sheet==SkyParticles.SMOKE)
-            mesh.sortQuads(kvn$indices,VertexSorting.byDistance(camera.getLookVector()::dot));
+            ((SmokeMeshAccess)mesh).kvn$indices(SmokeLoad.sort(mesh,kvn$indices,camera));
         // Smooth magnified SnAssets texels only for this draw. Do not change
         // the filtering of the shared Minecraft particle atlas.
         boolean filter=sheet==SkyParticles.SMOKE && GL.getCapabilities().OpenGL33;

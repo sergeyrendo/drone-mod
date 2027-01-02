@@ -42,7 +42,8 @@ void main() {
     float hi = min(depth,min(farFace.x,min(farFace.y,farFace.z)));
     if (hi<=lo) discard;
     // Two samples per fuel cell, bounded for long rays through a large fire.
-    float stepSize = max((hi-lo)/48.0,0.5/Origin.w);
+    // Far away a cell is smaller than the curls it would resolve.
+    float stepSize = max((hi-lo)/48.0,0.5/Origin.w*clamp(lo/20.0,1.0,2.5));
     // Integrate the final partial step up to the terrain. Jitter inside
     // the interval so grazing views have no contour bands at the contact.
     float jitter = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.005837))));
@@ -55,7 +56,7 @@ void main() {
         vec3 p = ray*(t+segment*(0.34+0.32*jitter));
         vec3 local = p-Origin.xyz;
         vec4 raw = field(local);
-        if (raw.r+raw.b<0.012) {
+        if (raw.r+raw.b<0.018) {
             // Empty fuel cells are 0.2 blocks across. Skip the next
             // sub-sample only when it would still be in this neighbourhood.
             t+=max(0.0,.18-stepSize);
@@ -67,7 +68,7 @@ void main() {
         vec2 roll = eddy(q*vec3(1.36,.82,1.36)-Flow.w*vec3(.18,1.62,-.17));
         vec3 adv = q+vec3(roll.x,0.0,roll.y)*(.10+.23*raw.g);
         vec2 curl = eddy(adv*vec3(3.9,1.8,3.9)-Flow.w*vec3(-.42,4.1,.35));
-        vec2 fine = eddy(adv*vec3(8,4,8)-Flow.w*vec3(.76,9.8,0.0));
+        vec2 fine = lo>56.0 ? vec2(0.0) : eddy(adv*vec3(8,4,8)-Flow.w*vec3(.76,9.8,0.0));
         local.xz += (roll*.34+curl*.16+fine*.045)*(.14+raw.g);
         local.y -= raw.g*(.35*roll.y+.15*curl.x);
         vec4 gas = field(local);

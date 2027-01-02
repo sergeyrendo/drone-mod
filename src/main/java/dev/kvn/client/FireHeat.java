@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -44,8 +45,27 @@ import static org.lwjgl.opengl.GL30.*;
 /** Client lighting only. Use the existing AFS block shadow volume and light budget. */
 @EventBusSubscriber(modid=KvnMod.ID,value=Dist.CLIENT)
 public final class FireHeat {
-    private record Flash(Vec3 position,long start,float energy,float radius,int life) {}
-    private record Wave(Vec3 origin,float radius,float gain) {}
+    private record Flash(Vec3 position,long start,float energy,float radius,int life,Sight sight) {
+        Flash(Vec3 position,long start,float energy,float radius,int life) {
+            this(position,start,energy,radius,life,new Sight());
+        }
+    }
+
+    /** Cover between the eye and a burst, renewed on the next tick or step of the eye. */
+    private static final class Sight {
+        private Vec3 from;
+        private long checked;
+        private boolean covered;
+
+        boolean covered(Minecraft mc,Vec3 eye,Vec3 end,long now) {
+            if (from!=null && checked==now && from.distanceToSqr(eye)<.0025) return covered;
+            from=eye;
+            checked=now;
+            return covered=mc.level.clip(new ClipContext(eye,end,ClipContext.Block.VISUAL,
+                    ClipContext.Fluid.NONE,mc.player)).getType()!=HitResult.Type.MISS;
+        }
+    }
+    record Wave(Vec3 origin,float radius,float gain) {}
     private static final List<Flash> flashes=new ArrayList<>();
     private static final List<Flash> impacts=new ArrayList<>();
     private static ShaderInstance shader, fireLight;
@@ -324,8 +344,7 @@ public final class FireHeat {
             if (strength<=best && (gain<=0 || second!=null && gain<=second.gain)) continue;
             double reach=Math.min(distance,mc.gameRenderer.getRenderDistance());
             Vec3 end=reach<distance ? eye.lerp(f.position,reach/distance) : f.position;
-            if (mc.level.clip(new ClipContext(eye,end,ClipContext.Block.VISUAL,
-                    ClipContext.Fluid.NONE,mc.player)).getType()!=HitResult.Type.MISS) continue;
+            if (f.sight.covered(mc,eye,end,now)) continue;
             if (gain>0) {
                 float projection=SkyEffectView.depthScale(distance);
                 float size=FireDetail.waveScale(f.energy,(float)(distance/focal));
@@ -338,7 +357,7 @@ public final class FireHeat {
                 centre=delta;
             }
         }
-        if (best>.004f || first!=null) apply(event,List.of(),centre,best,first,second);
+        if (best>.004f || first!=null) apply(event,List.of(),best>.004f ? centre : null,best,first,second);
     }
 
     static TextureTarget scratch() {
@@ -354,6 +373,60 @@ public final class FireHeat {
             copy.setFilterMode(GL_LINEAR);
         }
         return copy;
+    }
+
+    /** Screen rectangle of a box given relative to the camera, or null when it is out of view. */
+    static float[] area(AABB box,Matrix4f view) {
+        var p=new org.joml.Vector4f();
+        float x0=1,y0=1,x1=-1,y1=-1;
+        for (int i=0;i<8;i++) {
+            p.set((float)((i&1)==0?box.minX:box.maxX),
+                    (float)((i&2)==0?box.minY:box.maxY),(float)((i&4)==0?box.minZ:box.maxZ),1).mul(view);
+            if (p.w<.01f) return new float[]{-1,-1,1,1};
+            x0=Math.min(x0,p.x/p.w); y0=Math.min(y0,p.y/p.w);
+            x1=Math.max(x1,p.x/p.w); y1=Math.max(y1,p.y/p.w);
+        }
+        x0=Math.max(-1,x0); x1=Math.min(1,x1);
+        y0=Math.max(-1,y0); y1=Math.min(1,y1);
+        return x0>=x1 || y0>=y1 ? null : new float[]{x0,y0,x1,y1};
+    }
+
+    /** Copy part of the frame to the same pixels of the scratch target. */
+    static void copy(RenderTarget target,int parts,float x0,float y0,float x1,float y1) {
+        int w=target.width,h=target.height;
+        int left=Math.max(0,Mth.floor((x0*.5f+.5f)*w)-2),bottom=Math.max(0,Mth.floor((y0*.5f+.5f)*h)-2);
+        int right=Math.min(w,Mth.ceil((x1*.5f+.5f)*w)+2),top=Math.min(h,Mth.ceil((y1*.5f+.5f)*h)+2);
+        GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER,target.frameBufferId);
+        GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER,copy.frameBufferId);
+        GlStateManager._glBlitFrameBuffer(left,bottom,right,top,left,bottom,right,top,parts,GL_NEAREST);
+    }
+
+    // The refraction moves a sample by up to .022 of the screen.
+    private static final float SHIFT=.05f;
+
+    // Pixels outside this rectangle would only be written back unchanged.
+    static float[] affected(Matrix4f view,List<Light> lights,Vec3 eye,Wave first,Wave second,float pixel) {
+        float[] all=null;
+        int count=0;
+        for (var light:lights) {
+            Vec3 delta=light.pos().subtract(eye);
+            if (delta.lengthSqr()>24*24 || light.energy()<.08f) continue;
+            // The bounds of the shader's stretched column of hot air.
+            all=union(all,area(AABB.ofSize(delta.add(0,1.15,0),2.3,4.4,2.3),view));
+            if (++count==4) break;
+        }
+        for (var wave:new Wave[]{first,second}) {
+            if (wave==null) continue;
+            double outer=wave.radius+Math.max(.15+.19*wave.radius,1.65*pixel*(wave.origin.length()+wave.radius));
+            all=union(all,area(AABB.ofSize(wave.origin,2*outer,2*outer,2*outer),view));
+        }
+        return all;
+    }
+
+    private static float[] union(float[] a,float[] b) {
+        if (a==null) return b;
+        if (b==null) return a;
+        return new float[]{Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])};
     }
 
     private static void waveUniform(String name,Wave wave) {
@@ -390,13 +463,15 @@ public final class FireHeat {
         while (count<4) shader.safeGetUniform("Source"+count++).set(0f,0f,0f,0f);
         var target=mc.getMainRenderTarget();
         int w=target.width,h=target.height;
+        var view=new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+        float[] area=burst!=null || warmth>0 ? new float[]{-1,-1,1,1} :
+                affected(view,lights,eye,first,second,2f/(h*Math.abs(event.getProjectionMatrix().m11())));
+        if (area==null) return;
         scratch();
         var oldShader=RenderSystem.getShader();
         int old0=RenderSystem.getShaderTexture(0),old1=RenderSystem.getShaderTexture(1);
         try {
-            GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER,target.frameBufferId);
-            GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER,copy.frameBufferId);
-            GlStateManager._glBlitFrameBuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+            copy(target,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,area[0]-SHIFT,area[1]-SHIFT,area[2]+SHIFT,area[3]+SHIFT);
             target.bindWrite(true);
             RenderSystem.disableDepthTest();
             RenderSystem.depthMask(false);
@@ -406,12 +481,12 @@ public final class FireHeat {
             RenderSystem.setShaderTexture(1,copy.getDepthTextureId());
             float t=(mc.level.getGameTime()%24000+event.getPartialTick().getGameTimeDeltaPartialTick(false))*.05f;
             shader.safeGetUniform("Heat").set(t,Math.min(warmth,1),gain,(float)h/w);
-            shader.safeGetUniform("InverseView").set(new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).invert());
+            shader.safeGetUniform("InverseView").set(view.invert());
             var quad=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX);
-            quad.addVertex(-1,-1,0).setUv(0,0);
-            quad.addVertex(1,-1,0).setUv(1,0);
-            quad.addVertex(1,1,0).setUv(1,1);
-            quad.addVertex(-1,1,0).setUv(0,1);
+            quad.addVertex(area[0],area[1],0).setUv(.5f+.5f*area[0],.5f+.5f*area[1]);
+            quad.addVertex(area[2],area[1],0).setUv(.5f+.5f*area[2],.5f+.5f*area[1]);
+            quad.addVertex(area[2],area[3],0).setUv(.5f+.5f*area[2],.5f+.5f*area[3]);
+            quad.addVertex(area[0],area[3],0).setUv(.5f+.5f*area[0],.5f+.5f*area[3]);
             BufferUploader.drawWithShader(quad.buildOrThrow());
         } finally {
             target.bindWrite(true);
