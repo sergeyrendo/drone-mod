@@ -112,6 +112,24 @@ fn booster_climbs_then_returns_to_normal_flight() {
 }
 
 #[test]
+fn main_engine_runs_through_the_booster_launch() {
+    for mesh in [9, 10] {
+        let mut r = Run::new(5, 200);
+        r.v[22] = mesh as f64;
+        r.v[10] = 0.;
+        r.v[15] = 0.65;
+        r.v[42] = 6800.;
+        r.v[11..15].copy_from_slice(&DQuat::from_rotation_x(-17.55_f64.to_radians()).to_array());
+        for age in 0..60 {
+            r.v[24] = age as f64;
+            r.v[47] = if age < 39 { 1. } else { 0. };
+            r.steps(1);
+            assert!(r.out[12] > 6500., "mesh {mesh} rpm {}", r.out[12]);
+        }
+    }
+}
+
+#[test]
 fn imported_wings_cruise_and_limit_world_speed() {
     for (preset, mesh, cruise, max) in [
         (4, 6, 60., 160.),

@@ -289,7 +289,7 @@ public class WingGameTests {
             new FlightControl.StartWing(craft.getId()+1).handle(player);
             test.assertTrue(mounted.awaitingStart(), "Wrong aircraft accepted Y");
             new FlightControl.StartWing(craft.getId()).handle(player);
-            test.assertTrue(!mounted.awaitingStart() && mounted.flightTicks()==-Hornet.START_TICKS
+            test.assertTrue(!mounted.awaitingStart() && mounted.flightTicks()==-mounted.startTicks()
                     && craft.power()>0, variant + " did not accept Y");
             test.assertTrue(mounted.boostPower(1)==0, variant + " booster ignited before spool-up");
             FlightControl.stop(laptop, test.getLevel());
@@ -305,6 +305,47 @@ public class WingGameTests {
                     variant + " returned the wrong rail");
         }
         test.succeed();
+    }
+
+    @GameTest(template = "flight", timeoutTicks = 200)
+    public static void pistonRunsBeforeBooster(GameTestHelper test) { engineRunsBeforeBooster(test, WingVariant.GERAN_2_WHITE); }
+
+    @GameTest(template = "flight", timeoutTicks = 200)
+    public static void jetRunsBeforeBooster(GameTestHelper test) { engineRunsBeforeBooster(test, WingVariant.GERAN_4); }
+
+    private static void engineRunsBeforeBooster(GameTestHelper test, WingVariant variant) {
+        var player = pilot(test);
+        var frame = test.spawn(variant.rail().launcherType(), 7, 3, 7);
+        player.setItemInHand(MAIN_HAND, new ItemStack(variant.aircraftItem()));
+        frame.interact(player, MAIN_HAND);
+        var laptop = new ItemStack(KvnMod.LAPTOP.get());
+        player.setItemInHand(MAIN_HAND, laptop);
+        frame.launch(player, laptop);
+        var craft = (Hornet)FlightControl.find(test.getLevel(), laptop);
+        new FlightControl.StartWing(craft.getId()).handle(player);
+        double[] last = {0};
+        int[] firing = {0};
+        test.onEachTick(() -> {
+            if (firing[0] < 0) return;
+            test.assertTrue(!craft.isRemoved(), "Launch cancelled at " + craft.flightTicks() + " " + craft.getRemovalReason() + " frame=" + frame.loaded());
+            new FlightControl.Keys(false, false, 0, 0, 0, 0, 0, false).handle(player);
+            long time = craft.flightTicks();
+            double rpm = craft.telemetry()[12];
+            if (time < 0) {
+                test.assertTrue(craft.boostPower(0)==0 || time >= -2, "Booster fired on the rail at " + time);
+                test.assertTrue(rpm >= last[0], "Revs dropped on the rail at " + time);
+                if (time > -18) test.assertTrue(rpm > 6500, "Engine too slow before the booster: " + rpm);
+            } else {
+                test.assertTrue(rpm > 6000, "Engine stopped under the booster: " + rpm);
+                if (craft.boostPower(0) > 0 && ++firing[0] >= 5) {
+                    firing[0] = -1;
+                    FlightControl.stop(laptop, test.getLevel());
+                    craft.discard();
+                    test.succeed();
+                }
+            }
+            last[0] = rpm;
+        });
     }
 
     @GameTest(template = "flight")

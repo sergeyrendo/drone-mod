@@ -27,6 +27,8 @@ import java.util.WeakHashMap;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class GeranBoost extends TextureSheetParticle {
     static SpriteSet flare;
+    // Flight ticks. The fuel lights half a second into geran_4_start.
+    static final int JET_LIGHT = -46, JET_OPEN = 10;
     private static final WeakHashMap<Hornet, Long> seen = new WeakHashMap<>();
     private static final WeakHashMap<Hornet, Long> jets = new WeakHashMap<>();
     private final Hornet wing;
@@ -42,7 +44,7 @@ public final class GeranBoost extends TextureSheetParticle {
         this.wing = wing;
         this.jet = jet;
         compactPlume = jet || wing.variant() != WingVariant.GERAN_4;
-        if (jet && wing.flightTicks() >= 0) {
+        if (jet) {
             prevDrive = drive = thrust(wing.flightTicks(),wing.power());
             prevHeat = heat = drive * drive;
         }
@@ -56,7 +58,7 @@ public final class GeranBoost extends TextureSheetParticle {
                 || !wing.variant().geran() || wing.awaitingStart()) return;
         long t = wing.flightTicks();
         // A heartbeat also restores the persistent jet after a particle engine flush.
-        if (t >= Hornet.BOOST_FADE && wing.variant() == WingVariant.GERAN_4 && flare != null && !wing.netted() && !wing.damaged()) {
+        if (t >= JET_LIGHT && wing.variant() == WingVariant.GERAN_4 && flare != null && !wing.netted() && !wing.damaged()) {
             Long tick = jets.get(wing);
             if (tick == null || level.getGameTime() - tick > 3) {
                 jets.put(wing,level.getGameTime());
@@ -86,9 +88,11 @@ public final class GeranBoost extends TextureSheetParticle {
     }
 
     static float thrust(long tick, int percent) {
-        float u = Math.clamp((tick-Hornet.BOOST_FADE)/(float)(Hornet.BOOST_DROP-Hornet.BOOST_FADE),0,1);
+        // Light-up on the rail, a shorter idle flame, then full thrust after release.
+        float lit = Mth.clamp((tick-JET_LIGHT)/20f,0,1), open = Mth.clamp((tick+2)/(JET_OPEN+2f),0,1);
+        float flame = .62f*lit*lit*(3-2*lit) + .38f*open*open*(3-2*open);
         float throttle = .14f + .86f * Math.clamp(percent * .01f, 0, 1);
-        return u*u*(3-2*u) * throttle;
+        return flame * throttle;
     }
 
     @Override public void tick() {
@@ -104,7 +108,7 @@ public final class GeranBoost extends TextureSheetParticle {
             prevDrive = drive;
             prevHeat = heat;
             float target = thrust(wing.flightTicks(),wing.power());
-            drive += (wing.flightTicks() <= Hornet.BOOST_DROP ? 1 : .24f) * (target - drive);
+            drive += (wing.flightTicks() <= JET_OPEN ? 1 : .24f) * (target - drive);
             float load = drive*drive;
             heat += (load > heat ? .085f : .038f) * (load - heat);
             if (drive > .15f && (wing.flightTicks() & 1) == 0 && SkyEffectView.range(Minecraft.getInstance(),p) < 48)

@@ -184,9 +184,11 @@ public final class NativeClientTest {
             lastBand=band;
         }
         float spool=0;
-        for (int tick=-dev.kvn.Hornet.START_TICKS; tick<=dev.kvn.Hornet.BOOST_DROP; tick++) {
+        for (int tick=-dev.kvn.Hornet.GERAN_START_TICKS; tick<=dev.kvn.Hornet.BOOST_DROP; tick++) {
             float drive=GeranBoost.thrust(tick,100);
-            if (tick<=dev.kvn.Hornet.BOOST_FADE) assert drive==0;
+            if (tick<=GeranBoost.JET_LIGHT) assert drive==0;
+            // Both engines are up before the booster fires.
+            if (tick>=-20) assert drive>.6f;
             assert drive>=spool && drive-spool<=.15f;
             spool=drive;
         }

@@ -32,6 +32,8 @@ public final class Hornet extends Drone {
     public static final int OBSERVE_MODE = 1;
     public static final int DETONATE_MODE = 2;
     public static final int START_TICKS = 24;
+    // Both Gerans run the main engine up on the rail before the booster fires.
+    public static final int GERAN_START_TICKS = 60;
     public static final double PIVOT = WingVariant.HORNET.pivot();
     private static final EntityDataAccessor<Optional<BlockPos>> LOCK =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
@@ -367,7 +369,7 @@ public final class Hornet extends Drone {
         if (!awaitingStart() || !controlledBy(player) || damaged() || !signal()) return;
         var frame = rail();
         if (frame == null || !frame.holding(this)) return;
-        long release = level().getGameTime() + START_TICKS;
+        long release = level().getGameTime() + startTicks();
         entityData.set(START, release);
         entityData.set(POWER, 65);
         frame.release(release);
@@ -384,12 +386,14 @@ public final class Hornet extends Drone {
             return;
         }
         // Integrate the speed ramp so the propeller accelerates continuously.
-        double age = Math.clamp(START_TICKS + flightTicks(), 0, START_TICKS);
+        double age = Math.clamp(startTicks() + flightTicks(), 0, startTicks());
         if (variant.geran()) {
-            // On Y the starter prepares the lower booster. Keep the propeller
-            // stowed and the main engine cold while the aircraft is on its rail.
-            flight.out[12] = flight.out[38] = 0;
+            // The engine catches, reaches its flying revs and holds them,
+            // so the booster always fires on a running engine.
+            flight.out[12] = geranRpm(age);
+            flight.out[38] = (flight.out[38] + flight.out[12] / 1200 * Mth.TWO_PI) % Mth.TWO_PI;
             syncRotors();
+            FlightNoise.engines(this);
             return;
         }
         flight.out[12] = 4120 * age / START_TICKS;
@@ -398,8 +402,15 @@ public final class Hornet extends Drone {
         FlightNoise.engines(this);
     }
 
+    private static double geranRpm(double age) {
+        double crank = Math.clamp(age / 6, 0, 1), run = Math.clamp((age - 6) / 34, 0, 1);
+        return 420 * crank + 6380 * run * run * (3 - 2 * run);
+    }
+
+    public int startTicks() { return variant.geran() ? GERAN_START_TICKS : START_TICKS; }
+
     public long flightTicks() {
-        return awaitingStart() ? -START_TICKS : level().getGameTime() - entityData.get(START);
+        return awaitingStart() ? -startTicks() : level().getGameTime() - entityData.get(START);
     }
 
     // Signed lateral component of the same world wind that drives the airframe.

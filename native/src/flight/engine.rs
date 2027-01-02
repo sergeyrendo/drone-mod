@@ -252,9 +252,8 @@ impl Aircraft {
             }
             let motor_input = if fixed {
                 // For the Geran meshes only the disposable booster moves the
-                // aircraft at launch. Its fade hands over to the main motor.
-                let main = if booster_launch { 1. - boost } else { 1. };
-                [c.power.sqrt() * main, 0., 0., 0.]
+                // aircraft at launch. The main engine already runs on the rail.
+                [c.power.sqrt(), 0., 0., 0.]
             } else {
                 self.controller.mix(&c, b, &f, dt)
             };

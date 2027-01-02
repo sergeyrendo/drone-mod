@@ -662,8 +662,10 @@ public final class FlightClientBenchmark {
                         + " power=" + fpv.power() + " rpm=" + fpv.telemetry()[12] + " removed=" + fpv.isRemoved());
             startMotor=true;
         }
+        // Every later step counts from the release. Wait out the longer run-up of the Gerans.
+        if (age==62 && fpv instanceof Hornet h && !h.awaitingStart() && h.flightTicks() < 2-Hornet.START_TICKS) return;
         if (age==76 && (((Hornet)fpv).awaitingStart()
-                || (variant.geran() ? fpv.telemetry()[12]!=0 : fpv.telemetry()[12]<500)))
+                || fpv.telemetry()[12]<500))
             throw new AssertionError("Y failed to start the motor");
         if (MODELS) {
             if (BOOST && age == 35) {
@@ -780,7 +782,7 @@ public final class FlightClientBenchmark {
                     if (boosterStarts!=1+ticks/MODEL_TICKS)
                         throw new AssertionError("Booster sound count "+boosterStarts);
                     boolean firing = age == 100;
-                    if (firing ? wing.telemetry()[12] > 1 : wing.telemetry()[12] < 100)
+                    if (wing.telemetry()[12] < 3000)
                         throw new AssertionError("Wrong engine during booster handover " + wing.telemetry()[12]);
                     if (wing.hasBooster() != firing || (wing.boostPower(0) > 0) != firing || parts != (firing ? 1 : 0))
                         throw new AssertionError("Booster phase " + variant + " " + wing.flightTicks() + " boxes=" + parts);

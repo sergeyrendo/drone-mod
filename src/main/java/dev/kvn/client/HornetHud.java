@@ -199,7 +199,7 @@ final class HornetHud {
         if (craft.flightTicks() < 0) {
             var line = craft.awaitingStart()
                     ? net.minecraft.network.chat.Component.translatable("kvn.wing.start", DroneInput.startLabel())
-                    : net.minecraft.network.chat.Component.translatable(craft.variant().geran() ? "kvn.wing.ignition" : "kvn.wing.starting");
+                    : net.minecraft.network.chat.Component.translatable(craft.variant().geran() && !craft.variant().piston() ? "kvn.wing.ignition" : "kvn.wing.starting");
             var font = Minecraft.getInstance().font;
             int half = font.width(line) / 2 + 8;
             gui.pose().pushPose();
