@@ -95,13 +95,14 @@ public final class ShootdownBench {
                 level.setDayTime(4000);
                 level.setWeatherParameters(100000, 0, false, false);
                 // The dives start farther away than the simulation distance of the bench.
-                for (int cx = X - 48 >> 4; cx <= X + 48 >> 4; cx++) for (int cz = Z - 128 >> 4; cz <= Z + 96 >> 4; cz++) level.setChunkForced(cx, cz, true);
+                for (int cx = X - 48 >> 4; cx <= X + 48 >> 4; cx++) for (int cz = Z - 160 >> 4; cz <= Z + 96 >> 4; cz++) level.setChunkForced(cx, cz, true);
                 for (int i = -30; i <= 30; i++) for (int k = -30; k <= 30; k++) {
                     level.setBlock(new BlockPos(X + i, Y - 1, Z + k), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
                     level.setBlock(new BlockPos(X + i, Y - 2, Z + k), Blocks.STONE.defaultBlockState(), 2);
                 }
                 // The world is kept between runs.
                 level.getEntitiesOfClass(GeranWreck.class, new AABB(X, Y, Z, X, Y, Z).inflate(80)).forEach(Entity::discard);
+                level.getEntitiesOfClass(Hornet.class, new AABB(X, Y, Z, X, Y, Z).inflate(200)).forEach(Entity::discard);
                 player.getInventory().clearContent();
                 player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
                 player.setNoGravity(true);
@@ -110,7 +111,12 @@ public final class ShootdownBench {
                 player.onUpdateAbilities();
                 player.teleportTo(level, X - 7, Y + 30, Z + 8, 180, 4);
             });
-            case 39 -> { if (System.getProperty("kvn.shootdown.scenes", "").equals("dives")) tick = DIVES - 1; }
+            case 39 -> { 
+                // "dives" skips to the dives, the id of an aircraft to its dive.
+                String scenes = System.getProperty("kvn.shootdown.scenes", "");
+                for (int i = 0; i < FALLS.length; i++) if (FALLS[i].variant.id().equals(scenes)) dive = i;
+                if (scenes.equals("dives") || dive > 0) tick = DIVES - 1;
+            }
             case 40 -> spawn(WingVariant.GERAN_2_WHITE, 46, null);
             // A cruising target loses its wing and rolls away.
             case 60 -> server((level, player) -> {
@@ -144,7 +150,7 @@ public final class ShootdownBench {
     private record Dive(WingVariant variant, FallPattern pattern, double height, double ahead) {}
     private static final Dive[] FALLS = {new Dive(WingVariant.GERAN_2_WHITE, FallPattern.DIVE, 62, 100),
             new Dive(WingVariant.GERAN_2_BLACK, FallPattern.ROLL, 62, 75), new Dive(WingVariant.LANCET, FallPattern.SPIRAL, 62, 85),
-            new Dive(WingVariant.GERAN_4, FallPattern.DIVE, 62, 100)};
+            new Dive(WingVariant.GERAN_4, FallPattern.DIVE, 62, 140)};
     private static int dive, age, gone;
 
     /** Shot down at the cruising speed. From the hit to the explosion on the ground, seen from one place. */
