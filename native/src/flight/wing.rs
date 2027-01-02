@@ -4,7 +4,7 @@ use super::{
     profile::{Frame, Wing},
     rigid_body::{Body, G, RHO},
 };
-use glam::{DQuat, DVec3, EulerRot};
+use glam::{DQuat, DVec2, DVec3, EulerRot};
 
 /// Minecraft world speeds in blocks/s. The initial 65% setting is cruise.
 #[derive(Clone, Copy)]
@@ -61,6 +61,8 @@ impl Ailerons {
     }
 }
 
+/// Tightest turn of the Geran-4 onto a marked point, rad/s.
+const JET_TURN: f64 = 1.6;
 const ROLL_THROW: f64 = 0.75;
 const PITCH_THROW: f64 = 0.76;
 
@@ -87,9 +89,28 @@ pub enum Handling {
     Jet,
 }
 
-/// How much quicker the Geran-4 comes round above its cruise speed.
-pub fn jet_pace(speed: f64) -> f64 {
-    (speed / 90.).clamp(1., 1.6).sqrt()
+/// What the heavy jet carries over from one step to the next while it follows a point.
+#[derive(Default, Clone, Copy)]
+pub struct Pursuit {
+    pub active: bool,
+    demand: DVec2,
+    turn: f64,
+    tilt: f64,
+    /// Flying straight on, because the point lies inside the tightest turn.
+    pub extending: bool,
+}
+
+impl Pursuit {
+    pub fn begin(b: &Body) -> Self {
+        let turn = -(b.q * b.omega).y;
+        Self { active: true, demand: DVec2::new(turn, b.omega.x), turn, tilt: b.omega.x, extending: false }
+    }
+
+    pub fn end(&mut self, b: &mut Body) {
+        let world = DVec3::NEG_Y * self.turn;
+        b.omega = b.q.conjugate() * world + DVec3::X * self.tilt;
+        *self = Self::default();
+    }
 }
 
 /// Arcade turn for a selected Minecraft entity. Ease the camera into a bank,
@@ -97,9 +118,15 @@ pub fn jet_pace(speed: f64) -> f64 {
 /// drag, gravity and collision steps still determine speed and displacement.
 /// A heavy airframe turns and banks slowly, and pulls harder only when the
 /// point would otherwise end up inside its turning circle. The jet is twice as
-/// fast, so it turns more than twice as quickly to keep the same circle, and
-/// quicker still at full thrust.
-pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, handling: Handling) {
+/// fast and turns quicker, but its rates have inertia: they build up and fade.
+pub fn follow(
+    b: &mut Body,
+    point: DVec3,
+    dt: f64,
+    response: f64,
+    handling: Handling,
+    pursuit: &mut Pursuit,
+) {
     let angles = b.angles();
     let horizontal = point.x.hypot(point.z);
     let turn = if horizontal < 0.5 {
@@ -108,21 +135,49 @@ pub fn follow(b: &mut Body, point: DVec3, dt: f64, response: f64, handling: Hand
         wrap((-point.x).atan2(point.z) - angles.y)
     };
     let pitch = (-point.y).atan2(horizontal);
-    let lean = if handling == Handling::Jet { 0.85 } else { 0.49 };
-    let bank = (turn * 2.5).clamp(-lean, lean);
+    let lean = if handling == Handling::Jet { 0.7 } else { 0.49 };
+    let mut bank = (turn * 2.5).clamp(-lean, lean);
     let needed = 2.5 * b.velocity.length() * turn.sin().abs() / point.length().max(1.);
+    // Seconds left to the point. Corrections get finer on the last stretch.
+    let time = (horizontal / b.velocity.length().max(1.)).max(0.01);
+    let tightest = JET_TURN * (b.velocity.length() / 90.).clamp(1., 1.6).sqrt();
     let (gain, limit, tilt, tilt_limit, settle) = match handling {
         Handling::Light => (2.8, 0.85, 3.2, 1.1, 3.6),
         Handling::Heavy => (1.7, needed.clamp(0.48, 0.85), 2., needed.clamp(0.55, 1.1), 1.9),
         Handling::Jet => {
-            let pace = jet_pace(b.velocity.length());
-            let limit = needed.clamp(1.3 * pace, 2. * pace);
-            (2.8 * pace, limit, 3. * pace, needed.clamp(0.9 * pace, 1.5 * pace), 3.2 * pace)
+            let near = needed * 1.6;
+            let gain = (2.5 / time).clamp(1., 8.);
+            (gain, near.clamp(0.65, tightest), 1.5, near.clamp(0.6, 1.4), 2.)
         }
     };
-    let yaw = angles.y + (turn * gain).clamp(-limit, limit) * dt * response;
-    let nose =
-        angles.x + ((pitch - angles.x) * tilt).clamp(-tilt_limit, tilt_limit) * dt * response;
+    let mut yaw_rate = (turn * gain).clamp(-limit, limit);
+    let mut tilt_rate = ((pitch - angles.x) * tilt).clamp(-tilt_limit, tilt_limit);
+    if handling == Handling::Jet {
+        // A point inside the tightest circle can only be orbited. Fly on until
+        // there is room to come round to it.
+        let radius = b.velocity.length() / tightest;
+        let (side, ahead) = (horizontal * turn.sin().abs(), horizontal * turn.cos());
+        pursuit.extending = if pursuit.extending {
+            horizontal < 5. * radius
+        } else {
+            horizontal > 4. && (side - radius).hypot(ahead) < radius
+        };
+        if pursuit.extending {
+            yaw_rate = 0.;
+        }
+        // Two lags in a row: even the start of a turn is gradual.
+        // They fade only for the small corrections right before the point.
+        let inertia = 0.33 * (time / 3.).max(turn.abs() * 2.).clamp(0.08, 1.);
+        let blend = 1. - (-dt / inertia).exp();
+        pursuit.demand += (DVec2::new(yaw_rate, tilt_rate) - pursuit.demand) * blend;
+        pursuit.turn += (pursuit.demand.x - pursuit.turn) * blend;
+        pursuit.tilt += (pursuit.demand.y - pursuit.tilt) * blend;
+        (yaw_rate, tilt_rate) = (pursuit.turn, pursuit.tilt);
+        // Lean with the turn that is really being flown.
+        bank = (pursuit.turn * 0.8).clamp(-lean, lean);
+    }
+    let yaw = angles.y + yaw_rate * dt * response;
+    let nose = angles.x + tilt_rate * dt * response;
     let roll = angles.z + wrap(bank - angles.z) * (1. - (-settle * dt * response.min(1.)).exp());
     b.q = DQuat::from_euler(EulerRot::YXZ, -yaw, nose, roll);
     b.omega *= (-14. * dt).exp();
@@ -174,12 +229,12 @@ pub fn aerodynamic(
         ((f.mass * G / (q_s.max(1.) * bank.cos()) - wing.cl0) / wing.lift_slope).clamp(-0.08, 0.17);
     let recovery = ((14. - speed) / 7.).clamp(0., 1.);
     let pitch = (glide - trim + c.axes.x * 0.8).max(-1.3 + 1.8 * recovery);
-    let yaw_rate = -G * angles.z.sin() / speed.max(9.) + c.axes.y * 0.5;
+    let yaw_rate = (-G * angles.z.sin() / speed.max(9.) + c.axes.y * 0.5) * c.agility;
     let demand = DVec3::new(
         wrap(pitch - angles.x) * 2.8,
         yaw_rate,
         wrap(bank - angles.z) * 3.2,
-    ) * c.agility;
+    );
     let rate = c.rate;
     let error = demand.clamp(-rate, rate) - b.omega;
     // Control surface forces scale with dynamic pressure. Finite deflection

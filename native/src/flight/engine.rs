@@ -24,6 +24,7 @@ pub struct Aircraft {
     pilot_axes: DVec3,
     turn_age: f64,
     last_marker: Option<DVec3>,
+    pursuit: wing::Pursuit,
     course: Course,
     initialized: bool,
 }
@@ -173,12 +174,12 @@ impl Aircraft {
         let observing = camera_wing && v[2] == 1. && c.armed;
         let tracking = (camera_wing && (observing || v[25] != 0.) || fixed && v[25] == 3.)
             && !rail && !net;
-        // The jet covers twice the ground in the same time. Turn and pull up faster
-        // by the same factor, so its path is as tight as the propeller Geran's.
+        // The jet covers twice the ground in the same time. Its turn settles at a higher
+        // rate than the propeller Geran's, but builds up and dies away even more slowly.
         if handling == wing::Handling::Jet && !rail && !net && !tracking && c.armed
             && c.broken == 0 && charge > 0. {
             if let Some(propeller) = wing::Speeds::for_mesh(crate::airframe::GERAN_2) {
-                c.agility = (b.velocity.length() / propeller.target(selection)).clamp(1., 2.7);
+                c.agility = (b.velocity.length() / propeller.target(selection)).clamp(1., 2.7).sqrt();
             }
         }
         // One input sample per 50 ms, independent of the physics substep rate.
@@ -188,8 +189,10 @@ impl Aircraft {
         } else if fixed || model == MAVIC {
             // KVN and Swift already filter their axes at the physics rate.
             // The Gerans are heavy: a command builds up and dies away over about a second.
-            let ease = if geran {
-                1. - 0.83_f64.powf(c.agility)
+            let ease = if handling == wing::Handling::Jet {
+                0.12
+            } else if geran {
+                0.17
             } else if fixed {
                 0.43
             } else {
@@ -198,8 +201,8 @@ impl Aircraft {
             self.pilot_axes = self.pilot_axes.lerp(c.axes, ease);
             c.axes = self.pilot_axes;
             if geran {
-                c.axes.y *= 0.7 * c.agility.powf(-0.35);
-                c.rate = c.rate.min(DVec3::new(0.7, 0.6, 0.75)) * c.agility;
+                c.axes.y *= 0.7;
+                c.rate = c.rate.min(DVec3::new(0.7, 0.6 * c.agility, 0.75));
             }
         }
         if boost > 0. && !rail && !tracking {
@@ -210,6 +213,14 @@ impl Aircraft {
         }
         if !tracking || observing || !c.armed || v[40] != 0. {
             self.turn_age = 0.;
+        }
+        if handling == wing::Handling::Jet && tracking != self.pursuit.active {
+            // The turn in progress carries over between the pilot and a marked point.
+            if tracking {
+                self.pursuit = wing::Pursuit::begin(b);
+            } else {
+                self.pursuit.end(b);
+            }
         }
         let destination = if observing {
             // Hold the aircraft's heading on the horizon. Camera angles stay client-side.
@@ -223,6 +234,7 @@ impl Aircraft {
         if geran && tracking && !observing && matches!(v[25], 1. | 2.) {
             if self.last_marker.is_none_or(|p| p.distance_squared(destination) > 16.) {
                 self.turn_age = 0.;
+                self.pursuit.extending = false;
             }
             self.last_marker = Some(destination);
         } else {
@@ -362,17 +374,12 @@ impl Aircraft {
                 // Blend in the arcade turn after Z. Moving the camera in X
                 // must never build up a turn while the player is looking around.
                 let offset = destination - old_pos;
-                let response = if observing {
+                let response = if observing || handling == wing::Handling::Jet {
                     1.
                 } else if geran && self.last_marker.is_some() {
                     // Keep the screen pan independent of the model's speed multiplier.
-                    let ease = if handling == wing::Handling::Jet {
-                        0.6 / wing::jet_pace(b.velocity.length())
-                    } else {
-                        1.3
-                    };
-                    self.turn_age = (self.turn_age + dt).min(ease);
-                    let t = self.turn_age / ease;
+                    self.turn_age = (self.turn_age + dt).min(1.3);
+                    let t = self.turn_age / 1.3;
                     t * t * (3. - 2. * t)
                 } else {
                     self.turn_age = (self.turn_age + dt).min(0.35);
@@ -388,7 +395,7 @@ impl Aircraft {
                         * (3. - 2. * t)
                         * travel_scale.max(1. + 2.5 * near * near * (3. - 2. * near))
                 };
-                wing::follow(b, offset, dt, response, handling);
+                wing::follow(b, offset, dt, response, handling, &mut self.pursuit);
             }
             spin += b.omega * dt;
             impact.merge(world.solve(

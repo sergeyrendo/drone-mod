@@ -676,15 +676,22 @@ fn gerans_hold_straight_and_ease_each_new_click() {
         r.v[25] = 1.;
         for side in [1., -1.] {
             let target = DVec3::from_slice(&r.v[5..]) + DVec3::new(side*500., 0., 700.);
+            let mut carried = None;
             for tick in 0..19 {
                 let offset = target - DVec3::from_slice(&r.v[5..]);
                 r.v[26..29].copy_from_slice(&offset.to_array());
                 let before = r.out[10];
                 r.steps(1);
                 let delta = (r.out[10]-before).abs();
-                // The jet eases in within 0.6 s and turns harder than the propeller aircraft.
-                let (first, most) = if mesh == 10. { (0.3, 4.8) } else { (0.15, 1.6) };
-                assert!(delta < if tick==0 { first } else { most }, "step {tick} delta {delta}");
+                if mesh == 10. {
+                    // The jet carries its turn over to the new mark and changes it gradually.
+                    let rate = r.out[10] - before;
+                    let change = (rate - carried.unwrap_or(rate)).abs();
+                    carried = Some(rate);
+                    assert!(delta < 2.5 && change < 0.4, "step {tick} delta {delta} change {change}");
+                } else {
+                    assert!(delta < if tick==0 { 0.15 } else { 1.6 }, "step {tick} delta {delta}");
+                }
                 if tick==18 { assert!(delta>0.6, "sluggish {delta}"); }
             }
         }
@@ -692,42 +699,36 @@ fn gerans_hold_straight_and_ease_each_new_click() {
 }
 
 #[test]
-fn jet_turns_briskly_onto_a_marked_zone() {
-    // Ticks until the nose is within 5 degrees of a mark 90 degrees off and 400 blocks away.
-    let turn = |mesh: f64, setting: f64| {
-        let mut r = Run::new(5, 200);
-        r.v[22] = mesh;
-        r.v[15] = setting;
-        r.steps(140);
-        r.v[25] = 1.;
-        let target = DVec3::from_slice(&r.v[5..]) + DVec3::new(400., 0., 0.);
-        let mut reached = 0;
-        let mut closest = f64::INFINITY;
-        for tick in 1..400 {
-            let offset = target - DVec3::from_slice(&r.v[5..]);
-            closest = closest.min(offset.length());
-            if r.out[46] != 0. {
-                break;
+fn jet_rolls_gradually_into_a_turn_and_reaches_every_mark() {
+    for setting in [0., 0.65, 0.8, 1.] {
+        for distance in [60., 100., 150., 250., 400., 600.] {
+            for angle in [0f64, 10., 30., 60., 90., -90., 120., 150., 175.] {
+                let mut r = Run::new(5, 200);
+                r.v[22] = 10.;
+                r.v[15] = setting;
+                r.v[6] = 200.;
+                r.steps(140);
+                r.v[25] = 1.;
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let target = DVec3::from_slice(&r.v[5..]) + DVec3::new(sin, 0., cos) * distance - DVec3::Y * 50.;
+                let (mut yaw, mut rate, mut ticks) = (r.out[10], 0., 0);
+                while r.out[46] == 0. {
+                    let offset = target - DVec3::from_slice(&r.v[5..]);
+                    r.v[26..29].copy_from_slice(&offset.to_array());
+                    r.steps(1);
+                    ticks += 1;
+                    let turned = (r.out[10] - yaw + 540.).rem_euclid(360.) - 180.;
+                    // Inertia: the turn changes slowly, except for the last corrections. A mark
+                    // right beside the aircraft needs a quicker start.
+                    if offset.length() > 120. {
+                        let limit = if distance > 200. { 0.5 } else { 0.7 };
+                        assert!((turned - rate).abs() < limit, "jerk {} at tick {ticks}", turned - rate);
+                    }
+                    (yaw, rate) = (r.out[10], turned);
+                    assert!(ticks < 700, "circles a mark {distance} away at {angle}, thrust {setting}");
+                }
             }
-            let bearing = (-offset.x).atan2(offset.z).to_degrees();
-            let error = (bearing - r.out[10] + 540.).rem_euclid(360.) - 180.;
-            if reached == 0 && error.abs() < 5. {
-                reached = tick;
-            }
-            r.v[26..29].copy_from_slice(&offset.to_array());
-            r.steps(1);
         }
-        println!("mesh {mesh} setting {setting} reached {reached} closest {closest:.1}");
-        (reached, closest)
-    };
-    let (heavy, _) = turn(9., 0.65);
-    for setting in [0.65, 1.] {
-        let (jet, closest) = turn(10., setting);
-        assert!(
-            jet > 20 && jet < 50 && jet < heavy,
-            "jet took {jet}, propeller {heavy}"
-        );
-        assert!(closest < 8., "circled the mark at {closest}");
     }
 }
 
@@ -750,8 +751,8 @@ fn gerans_follow_the_mouse_without_swinging_past_it() {
                 if reached == 0 && error < 3. {
                     reached = tick;
                 }
-                let ease = if mesh == 10. { 20. } else { 11. };
-                let demand = (((wanted - yaw) - (yaw - last) * 7.) / ease).clamp(-1., 1.);
+                let (damping, ease) = if mesh == 10. { (9., 18.) } else { (7., 11.) };
+                let demand = (((wanted - yaw) - (yaw - last) * damping) / ease).clamp(-1., 1.);
                 last = yaw;
                 bank += (demand - bank) * 0.4;
                 r.v[17] = bank;
@@ -760,7 +761,7 @@ fn gerans_follow_the_mouse_without_swinging_past_it() {
             }
             println!("mesh {mesh} side {side} angle {angle} reached {reached} past {past:.1} left {:.2}", wanted - r.out[10]);
             let limit = if angle > 20. { 110 } else { 45 };
-            assert!(reached > 8 && reached < limit, "turn took {reached}");
+            assert!(reached > 15 && reached < limit, "turn took {reached}");
             assert!(past < 2., "swung past by {past}");
             assert!((wanted - r.out[10]).abs() < 1.5);
         }
@@ -816,38 +817,27 @@ fn every_wing_comes_down_in_every_fall_pattern() {
 }
 
 #[test]
-fn jet_flies_the_same_curves_as_the_propeller_geran() {
-    // Distance flown until the path has turned by 90 degrees or climbed by 35, and the worst skid.
-    let curve = |mesh: f64, setting: f64, side: f64, pitch: f64| {
+fn jet_turns_like_a_heavy_aircraft() {
+    // Heading after 10 and 20 ticks of full bank, and the settled rate in degrees per second.
+    let turn = |mesh: f64| {
         let mut r = Run::new(5, 200);
         r.v[22] = mesh;
-        r.v[15] = setting;
-        r.v[6] = 3000.;
+        r.v[15] = 0.65;
         r.steps(200);
-        let (mut distance, mut slip) = (0., 0f64);
-        for _ in 0..160 {
-            r.v[16] = pitch;
-            r.v[17] = side;
-            r.v[18] = side * 0.68;
-            r.steps(1);
-            let velocity = DVec3::from_slice(&r.v[8..]);
-            let nose = DQuat::from_slice(&r.v[11..]) * DVec3::Z;
-            distance += velocity.length() * 0.05;
-            slip = slip.max(velocity.angle_between(nose).to_degrees());
-            let turned = velocity.angle_between(DVec3::Z).to_degrees();
-            if turned >= if side != 0. { 90. } else { 35. } {
-                return (distance, slip);
-            }
-        }
-        panic!("mesh {mesh} never finished the turn");
+        r.v[17] = 1.;
+        r.v[18] = 0.68;
+        r.steps(10);
+        let early = r.out[10].abs();
+        r.steps(10);
+        let later = r.out[10].abs();
+        r.steps(60);
+        let before = r.out[10];
+        r.steps(1);
+        (early, later, (r.out[10] - before).abs() * 20.)
     };
-    for setting in [0.65, 1.] {
-        for (side, pitch) in [(1., 0.), (-1., 0.), (0., -1.), (0., 1.)] {
-            let (propeller, _) = curve(9., setting, side, pitch);
-            let (jet, slip) = curve(10., setting, side, pitch);
-            println!("setting {setting} side {side} pitch {pitch}: {propeller:.0} and {jet:.0} blocks, slip {slip:.1}");
-            assert!((0.9..1.1).contains(&(jet / propeller)), "{jet} against {propeller}");
-            assert!(slip < 10., "skidded by {slip}");
-        }
-    }
+    let (_, _, propeller) = turn(9.);
+    let (early, later, jet) = turn(10.);
+    println!("jet {early:.1} {later:.1} rate {jet:.1}, propeller rate {propeller:.1}");
+    assert!(early < 5. && later < 17., "snaps into the turn {early} {later}");
+    assert!((1.4..1.9).contains(&(jet / propeller)), "{jet} against {propeller}");
 }
