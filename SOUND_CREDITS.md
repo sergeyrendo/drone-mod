@@ -2,6 +2,21 @@
 
 Звуки аппаратов в игре представляют собой реконструкции по аналогам. Взрывы смонтированы из записей Freesound, звуковой дорожки видео Sounds of Changes и трёх роликов, предоставленных автором сборки. Модель аппарата на каждой записи не установлена.
 
+## Обработка моторов в scripts/drone_motors.py
+
+Файлы `_low`, `_fly`, `_high`, `_fly_far`, `_air`, `_start`, `_stop`, `_flyby`, `_up`, `_cut` с префиксами `kvn`, `fpv`, `mavic`, `lancet`, `bulava`, `hornet` и файлы `geran_4_fly`, `geran_4_frame`, `geran_4_fly_far` пересобраны из своих же прежних версий. Исходники, авторы и лицензии в таблицах ниже остаются в силе. Изменения: тоны моторов отделены от шума и перестроены по высоте, добавлен уход оборотов, шум воздуха промодулирован частотой лопастей, изменены эквализация и уровень. Средние петли КВН и Swift сведены из прежних малой и высокой.
+
+Добавлены слои из новых записей. Использованы MP3-превью HQ с Freesound, время указано в секундах относительно них.
+
+| Запись и автор | Лицензия на странице | Использование |
+|---|---|---|
+| [FPV Drone Flight 1](https://freesound.org/people/qubodup/sounds/854464/), [FPV Drone Flight 2](https://freesound.org/people/qubodup/sounds/854465/) — qubodup | CC0 | Петли `kvn_low`, `kvn_fly`, `kvn_high`, `kvn_fly_far`, из них пуск и остановка |
+| [FPV Drone Flight 3](https://freesound.org/people/qubodup/sounds/854466/) — qubodup | CC0 | Петли `fpv_low`, `fpv_fly`, `fpv_high`, `fpv_fly_far`, из них пуск и остановка |
+| [UAS Drone Flying 01.wav](https://freesound.org/people/DCPoke/sounds/387984/) — DCPoke | CC0 | 12,15–13,5 с, `kvn_flyby`, `fpv_flyby`, `mavic_flyby` |
+| [Jet Turbine Noise.flac](https://freesound.org/people/qubodup/sounds/205581/) — qubodup | CC0 | 14–26,5 с, `geran_4_fly`, `geran_4_frame`, `geran_4_fly_far` |
+
+Полёты FPV автор взял из видео Fort Benning «Maneuver Battle Lab Quarterly Drone Race» (Brandon Dorrill). В описании на странице есть и отсылка к CC BY, поэтому автор и источник указаны. Запись турбины взята из видео ведомства США.
+
 ## Взрывы БПЛА в протоколе 30
 
 Для 33 дублей с суффиксом `_close` использованы перечисленные ниже исходные миксы. Скрипт `scripts/close_blasts.py` усиливает полосу 36–135 Гц, добавляет короткие отражения нижних частот и выравнивает динамику с мягким ограничением пиков. Исходные атрибуции сохраняются.

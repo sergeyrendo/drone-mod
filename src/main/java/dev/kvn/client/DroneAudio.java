@@ -539,11 +539,18 @@ public final class DroneAudio {
         float fade=started==0 ? 1 : Mth.clamp((ticks-started+1)/(jet ? 18f : 10f),0,1);
         if (!running) fade*=Math.min(1,mix.drive*4);
         float volume=(motor==KvnMod.MAVIC_MOTOR ? .63f : .89f)*(.28f+.72f*mix.drive)*fade*gain;
-        float pitch=jet ? .94f+.09f*mix.drive : prop ? .83f+.22f*mix.drive
+        float pitch=jet ? .84f+.21f*mix.drive : prop ? .83f+.22f*mix.drive
                 : motor==KvnMod.MAVIC_MOTOR ? .87f+.25f*mix.drive
                 : bands!=null ? mix.rotorPitch() : .78f+.38f*mix.drive;
         // The airflow spins the propeller up in a dive.
         if (prop) pitch=Mth.lerp(mix.dive,pitch,1.11f);
+        if (!geran) {
+            // A quadcopter keeps correcting its revs, a single propeller hunts slowly.
+            volume*=FlightMix.drift(range,ticks,id);
+            pitch*=1+(bands!=null ? .012f*FlightMix.hunting(ticks*3,id)
+                    : motor==KvnMod.MAVIC_MOTOR ? .007f*FlightMix.hunting(ticks*2,id)
+                    : .005f*FlightMix.hunting(ticks,id));
+        }
         float close=volume*Mth.sqrt(1-blend);
         float worldPitch=pitch*mix.rate*tuning;
         if (geran) {
@@ -567,11 +574,10 @@ public final class DroneAudio {
             return;
         }
         if (bands!=null) {
-            // Match the recordings' principal tones at the crossovers
-            // (Swift 321/337/510 Hz, KVN 187/210/303 Hz).
-            boolean kvn=motor==KvnMod.KVN_MOTOR;
-            low=layer(low,bands.low().get(),close*mix.low,worldPitch*(kvn ? 210f/187 : 337f/321));
-            high=layer(high,bands.high().get(),close*mix.high,worldPitch*(kvn ? 210f/303 : 337f/510));
+            // All three loops hold the same blade tone (KVN 240 Hz, Swift 385 Hz),
+            // so the crossovers never sound like a second aircraft.
+            low=layer(low,bands.low().get(),close*mix.low,worldPitch);
+            high=layer(high,bands.high().get(),close*mix.high,worldPitch);
             close*=mix.mid;
         }
         near=layer(near,motor.flight().near().get(),close,worldPitch);

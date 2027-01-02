@@ -7,6 +7,7 @@ mod ffi;
 mod motors;
 mod profile;
 mod rigid_body;
+mod turbine;
 mod wind;
 mod wing;
 pub use engine::{scenario, Aircraft};

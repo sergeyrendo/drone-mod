@@ -133,6 +133,7 @@ public class Drone extends Entity {
             flight.out[12 + i] = brokenRotor(i) ? 0 : rpm;
             flight.out[38 + i] = (flight.out[38 + i] + flight.out[12 + i] * Mth.TWO_PI / 1200) % Mth.TWO_PI;
         }
+        if (this instanceof Hornet wing && wing.variant().jet()) wing.cruisingJet(flight.out);
         syncRotors();
     }
 
@@ -555,7 +556,8 @@ public class Drone extends Entity {
         for (int i = 0; i < 4; i++) {
             float end = ((packed >>> (i * 16)) & 255) * Mth.TWO_PI / 256;
             float rpm = ((packed >>> (i * 16 + 8)) & 255) * 80;
-            totalRpm += rpm;
+            // The jet keeps its flame and fuel flow in the slots after the only shaft.
+            if (i == 0 || !(this instanceof Hornet)) totalRpm += rpm;
             float start = phase[i] + rotorStep[i];
             phase[i] = start % Mth.TWO_PI;
             float estimate = rpm * Mth.TWO_PI / 1200;
@@ -577,7 +579,7 @@ public class Drone extends Entity {
             setPos(position().lerp(target, 1f / steps--));
         }
         targetAge++;
-        dev.kvn.client.DroneAudio.update(this, this instanceof Hornet ? totalRpm : totalRpm * .25f);
+        dev.kvn.client.DroneAudio.update(this, this instanceof Hornet wing ? wing.audible(totalRpm) : totalRpm * .25f);
     }
 
     @Override public void tick() {
@@ -720,6 +722,11 @@ public class Drone extends Entity {
         syncRotors();
         afterFlight(state);
         return NativeFlight.vector(state, 0).scale(.05);
+    }
+
+    /** The synced speed of one rotor, in steps of 80 rpm. */
+    final float rotorRpm(int index) {
+        return ((entityData.get(ROTOR) >>> (index * 16 + 8)) & 255) * 80;
     }
 
     final void syncRotors() {

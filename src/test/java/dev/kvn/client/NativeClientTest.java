@@ -183,17 +183,26 @@ public final class NativeClientTest {
             assert DroneAudio.jetMix(block,1)>=band && DroneAudio.jetMix(block,1)<=2;
             lastBand=band;
         }
-        float spool=0;
-        for (int tick=-dev.kvn.Hornet.GERAN_START_TICKS; tick<=dev.kvn.Hornet.BOOST_DROP; tick++) {
-            float drive=GeranBoost.thrust(tick,100);
-            if (tick<=GeranBoost.JET_LIGHT) assert drive==0;
-            // Both engines are up before the booster fires.
-            if (tick>=-20) assert drive>.6f;
-            assert drive>=spool && drive-spool<=.15f;
-            spool=drive;
+        // The jet is a leaf: a wide flat root, a belly at a third of the length and a sharp tip.
+        assert JetPlume.outline(0)==1 && JetPlume.outline(1)==0;
+        float widest=0, belly=0, width=0;
+        for (int i=0; i<=200; i++) {
+            float half=JetPlume.outline(i/200f);
+            if (half>widest) { widest=half; belly=i/200f; }
+            if (i>0) assert Math.abs(half-width)<.016f;
+            width=half;
         }
-        assert spool==1 && GeranBoost.thrust(60,100)==1;
-        assert GeranBoost.thrust(60,65)<spool && GeranBoost.thrust(60,0)<GeranBoost.thrust(60,65);
+        assert widest>1.3f && widest<1.45f && belly>.22f && belly<.34f;
+        assert JetPlume.outline(.6f)<1 && JetPlume.outline(.9f)<.3f;
+        assert JetPlume.length(1,0,1)==0;
+        for (float revs=.35f, last=0; revs<=1; revs+=.05f) {
+            float reach=JetPlume.length(revs,1,.2f);
+            assert reach>last;
+            last=reach;
+        }
+        assert Math.abs(JetPlume.length(.764f,1,.718f)/(2*JetPlume.NOZZLE)-4.28f)<.05f;
+        // Fuel answers the throttle before the shaft does and throws a longer flame.
+        assert JetPlume.length(.5f,1,1)>JetPlume.length(.5f,1,.4f);
         assert DroneAudio.doppler(0)==1 && DroneAudio.doppler(-12)==1;
         var generator=RandomSource.create(3124);
         int previous=-1;

@@ -140,8 +140,11 @@ public final class FlightNoise {
         if (e instanceof Drone drone) {
             source=Source.of(drone);
             double[] state=drone.telemetry();
-            for (int i=0;i<4;i++) rpm+=Math.clamp(Math.round(state[12+i]),0,20400);
-            if (!(drone instanceof Hornet)) rpm/=4;
+            if (drone instanceof Hornet wing) rpm=Math.round(wing.audible((float)Math.clamp(state[12],0,20400)));
+            else {
+                for (int i=0;i<4;i++) rpm+=Math.clamp(Math.round(state[12+i]),0,20400);
+                rpm/=4;
+            }
             if (rpm<120) return;
         }
         int radius=source.radius()+32;
