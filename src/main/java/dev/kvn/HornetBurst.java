@@ -31,7 +31,15 @@ public record HornetBurst(int id, WingVariant variant, Vec3 center, Vec3 velocit
     public long seed() { return id*0x9e3779b97f4a7c15L ^ BlockPos.containing(center).asLong(); }
 
     void send(ServerLevel level, Entity source) {
-        if (!wreck()) GroundBurst.send(level,source,center,1.55f,.95,SkyBurst.VIEW_RANGE);
+        if (!wreck()) {
+            if (variant==WingVariant.GERAN_4) {
+                // In a steep dive the centre of the hull is still high above the ground. Look for the
+                // contact below the front half, past the depth of the nose in case it hits an old crater.
+                var nose=OrientedBox.rotate(rotation,new Vec3(0,0,variant.extents().z));
+                GroundBurst.send(level,source,center.add(nose.x*.5,0,nose.z*.5),GroundBurst.HEAVY,
+                        1+1.5*Math.max(0,-nose.y),SkyBurst.VIEW_RANGE);
+            } else GroundBurst.send(level,source,center,1.55f,.95,SkyBurst.VIEW_RANGE);
+        }
         var audio=new FlightNoise.Report(center,FlightNoise.Blast.wing(variant),1);
         for (var player : level.players()) {
             if (player.distanceToSqr(center) <= SkyBurst.VIEW_RANGE * SkyBurst.VIEW_RANGE

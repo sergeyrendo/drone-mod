@@ -44,6 +44,8 @@ public final class Hornet extends Drone {
     private static final EntityDataAccessor<Byte> GUST =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
     private float lastSway, sway;
+    /** Out of control since before this tick. Such a Geran leaves a wreck instead of exploding. */
+    private boolean falling;
     private static final EntityDataAccessor<Byte> AILERON =
             SynchedEntityData.defineId(Hornet.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> ELEVON =
@@ -700,6 +702,8 @@ public final class Hornet extends Drone {
     }
 
     @Override protected void afterFlight(double[] state) {
+        // The blades are checked after this. What the impact itself breaks must not disarm the warhead.
+        falling = downed();
         // Use the simulation's changing wind, excluding the steady drift already
         // included in the flight path. Observers receive the same gust as the pilot.
         double side = crosswind();
@@ -716,7 +720,7 @@ public final class Hornet extends Drone {
     }
 
     @Override protected void afterMove(Airframe hull, Vec3 travel, Vec3 velocity) {
-        if (downed()) {
+        if (falling) {
             if (horizontalCollision || verticalCollision || onGround() || hull.hitsEntity(this, travel))
                 breakApart((ServerLevel) level(), HornetBurst.Damage.WRECK);
         } else if (horizontalCollision || verticalCollision || hull.hitsEntity(this, travel)) {

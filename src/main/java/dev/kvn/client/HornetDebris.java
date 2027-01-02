@@ -59,7 +59,8 @@ public final class HornetDebris {
         } else {
             DroneAudio.detonation(mc,dev.kvn.FlightNoise.Blast.wing(burst.variant()).sound(),p,1,
                     DroneAudio.contact(mc,p,.95));
-            SkyParticles.aircraftBlast(p,burst.id(),SkyParticles.AIRFRAME_BLAST_SCALE,null);
+            // A heavy warhead on the ground is already drawn from its point of contact.
+            if (!GroundBlast.covers(p)) SkyParticles.aircraftBlast(p,burst.id(),SkyParticles.AIRFRAME_BLAST_SCALE,null);
         }
         double distance=SkyEffectView.range(mc,p);
         int step=mc.options.particles().get()==ParticleStatus.MINIMAL || distance>92 ? 4 :

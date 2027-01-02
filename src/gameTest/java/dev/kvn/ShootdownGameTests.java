@@ -238,6 +238,36 @@ public class ShootdownGameTests {
         test.succeed();
     }
 
+    // The tail touches the ground in the same tick as the nose. It must not turn a hit into a wreck.
+    @GameTest(template = "flight")
+    public static void intactGeranAlwaysExplodesOnTheGround(GameTestHelper test) {
+        int broken = 0, dives = 0;
+        for (var variant : new WingVariant[]{WingVariant.GERAN_2_WHITE, WingVariant.GERAN_4}) {
+            for (int pitch : new int[]{40, 52, 62, 75, 88}) for (int phase = 0; phase < 6; phase++) {
+                for (int i = 1; i < 14; i++) for (int j = 1; j < 14; j++) test.setBlock(i, 1, j, Blocks.STONE);
+                var course = Vec3.directionFromRotation(pitch, 0);
+                double speed = variant == WingVariant.GERAN_4 ? 4 : 2.1;
+                var craft = variant.aircraftType().create(test.getLevel());
+                craft.moveTo(Vec3.atCenterOf(test.absolutePos(new BlockPos(7, 2, 7)))
+                        .subtract(course.scale(5.5 + phase * speed / 6)), 0, pitch);
+                var saved = craft.saveWithoutId(new net.minecraft.nbt.CompoundTag());
+                saved.putLong("Start", test.getLevel().getGameTime() - 90);
+                saved.putUUID("Launcher", java.util.UUID.randomUUID());
+                saved.remove("NetQw");
+                craft.readAdditionalSaveData(saved);
+                craft.setDeltaMovement(course.scale(speed));
+                test.getLevel().addFreshEntity(craft);
+                for (int i = 0; i < 30 && craft.isAlive(); i++) craft.tick();
+                test.assertTrue(craft.isRemoved(), variant + " did not reach the ground at " + pitch);
+                test.assertTrue(wrecks(test).isEmpty(), variant + " left a wreck after a dive at " + pitch + ", phase " + phase);
+                dives++;
+                if (craft.downed()) broken++;
+            }
+        }
+        com.mojang.logging.LogUtils.getLogger().info("Tail broken by the impact itself in {} of {} dives", broken, dives);
+        test.succeed();
+    }
+
     @GameTest(template = "flight", timeoutTicks = 200)
     public static void fallCommand(GameTestHelper test) {
         var craft = hang(test, WingVariant.GERAN_4);

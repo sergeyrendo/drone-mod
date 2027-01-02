@@ -141,6 +141,10 @@ public final class SkyParticles {
     public static void ground(dev.kvn.GroundBurst burst) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || blastTextures==null) return;
+        if (burst.heavy()) {
+            GroundBlast.play(burst,blastTextures);
+            return;
+        }
         float wave=burst.scale()>2 ? MISSILE_SCALE : burst.scale()>=1.5f ? AIRFRAME_BLAST_SCALE : burst.scale();
         SkyDust.emit(mc.level,burst.point(),new Vec3(0,1,0),burst.material(),blastTextures,SMOKE,burst.scale(),wave);
     }
@@ -153,6 +157,7 @@ public final class SkyParticles {
         powder.clear();
         SkyBlast.clear();
         DronePlume.clear();
+        GroundBlast.clear();
         AirframeFire.clear();
         SkyDust.clear();
         SmokeLoad.clear();
@@ -172,6 +177,19 @@ public final class SkyParticles {
 
     static void boosterSpark(Vec3 p, Vec3 motion, float size) {
         var spark = emit(SKY_TRACER,p,motion,size,6,0xffb342,.95f);
+        if (spark != null) spark.sparkPhysics();
+    }
+
+    /** The glare of a heavy blast. The screen effects setting dims it. */
+    static void flare(Vec3 p, double range) {
+        float strength = .45f+.55f*Minecraft.getInstance().options.screenEffectScale().get().floatValue();
+        float size = (float)Math.max(1,range/90);
+        emit(SKY_GLOW,p,Vec3.ZERO,4.4f*size,3,0xffe2b0,.6f*strength);
+        emit(SKY_GLOW,p,Vec3.ZERO,7.5f*size,12,0xff8a30,.12f*strength);
+    }
+
+    static void ember(Vec3 p, Vec3 motion, float size, int life) {
+        var spark = emit(SKY_TRACER,p,motion,size,life,0xffa23a,.95f);
         if (spark != null) spark.sparkPhysics();
     }
 
