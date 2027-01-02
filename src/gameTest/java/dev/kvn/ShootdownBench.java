@@ -94,6 +94,8 @@ public final class ShootdownBench {
             case 1 -> server((level, player) -> {
                 level.setDayTime(4000);
                 level.setWeatherParameters(100000, 0, false, false);
+                // The dives start farther away than the simulation distance of the bench.
+                for (int cx = X - 48 >> 4; cx <= X + 48 >> 4; cx++) for (int cz = Z - 128 >> 4; cz <= Z + 96 >> 4; cz++) level.setChunkForced(cx, cz, true);
                 for (int i = -30; i <= 30; i++) for (int k = -30; k <= 30; k++) {
                     level.setBlock(new BlockPos(X + i, Y - 1, Z + k), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
                     level.setBlock(new BlockPos(X + i, Y - 2, Z + k), Blocks.STONE.defaultBlockState(), 2);
@@ -141,7 +143,7 @@ public final class ShootdownBench {
 
     private record Dive(WingVariant variant, FallPattern pattern, double height, double ahead) {}
     private static final Dive[] FALLS = {new Dive(WingVariant.GERAN_2_WHITE, FallPattern.DIVE, 62, 100),
-            new Dive(WingVariant.GERAN_2_BLACK, FallPattern.ROLL, 62, 110), new Dive(WingVariant.LANCET, FallPattern.SPIRAL, 62, 85),
+            new Dive(WingVariant.GERAN_2_BLACK, FallPattern.ROLL, 62, 75), new Dive(WingVariant.LANCET, FallPattern.SPIRAL, 62, 85),
             new Dive(WingVariant.GERAN_4, FallPattern.DIVE, 62, 100)};
     private static int dive, age, gone;
 
