@@ -163,7 +163,7 @@ public final class HornetDebris {
     }
 
     /** What stays on the ground of a Geran. Its seed leaves the same stumps that lost the flying tips. */
-    static List<Face> hull(GeranWreck wreck,boolean empty) {
+    static List<Face> hull(GeranWreck wreck) {
         var models=Minecraft.getInstance().getModelManager();
         var model=models.getModel(HornetModels.model(wreck.variant(),"airframe"));
         var section=new HornetSection(model.getParticleIcon());
@@ -172,12 +172,7 @@ public final class HornetDebris {
         skin=new ArrayList<>(skin);
         if (wreck.propeller() && wreck.variant().propellers()>0)
             skin.addAll(HornetSkin.original(models.getModel(HornetModels.model(wreck.variant(),"propeller"))));
-        var burnt=Scorch.apply(skin,Bounds.of(skin).extent,(int)wreck.seed()&255,true);
-        if (!empty) return burnt;
-        // The nose section went with the warhead. Close the bay behind it.
-        var body=new ArrayList<Face>();
-        split(section,burnt,new Vec3(0,0,1),GeranWreck.BAY,body,new ArrayList<>());
-        return body;
+        return Scorch.apply(skin,Bounds.of(skin).extent,(int)wreck.seed()&255,true);
     }
 
     // Breaks the span of a crashed hull. The entity and the packet of the same crash share the seed.
@@ -326,9 +321,10 @@ public final class HornetDebris {
     }
 
     private static void split(HornetSection section,List<Face> faces,Vec3 axis,double offset,List<Face> a,List<Face> b) {
-        for (var face:faces) face.split(axis,offset,a,b);
-        var thickness=Math.abs(axis.y)>.7 ? new Vec3(1,0,0) : new Vec3(0,1,0);
-        section.seal(a,axis,offset,thickness,a,b,145);
+        if (faces.isEmpty()) return;
+        // Scale the teeth to the part. Small scraps get a few coarse ones, because there are many of them.
+        double size=Bounds.of(faces).extent.length(), depth=Math.clamp(size*.09,.03,.16);
+        section.fracture(faces,axis,offset,depth,depth*(size>1.8 ? 1.1 : 3.2),axis.hashCode()*31L+Double.hashCode(offset),a,b,145);
     }
 
     private static void add(List<Face> faces,HornetBurst burst,Quaternionf rotation,Scatter scatter) {

@@ -24,11 +24,12 @@ final class Scorch {
         }
         double span = high-low;
         if (span < 1e-7) return faces;
-        // Add samples to long uninterrupted sheets, keeping the outer silhouette intact.
+        // Add samples to long uninterrupted sheets, keeping the outer silhouette intact. Scraps have short ones.
         List<Face> strips = new ArrayList<>(faces.size()), rest = faces;
-        for (int i=1;i<5;i++) {
+        int bands = extent.length() < .8f ? 2 : 5;
+        for (int i=1;i<bands;i++) {
             List<Face> next = new ArrayList<>();
-            for (Face face : rest) face.split(axis,low+span*i/5,strips,next);
+            for (Face face : rest) face.split(axis,low+span*i/bands,strips,next);
             rest = next;
         }
         strips.addAll(rest);

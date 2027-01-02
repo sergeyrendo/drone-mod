@@ -51,14 +51,15 @@ public final class DroneHitboxes {
                 || mc.player.isSpectator() || !Display.receiver(mc).isEmpty()
                 || !(mc.hitResult instanceof EntityHitResult hit) || !(hit.getEntity() instanceof GeranWreck wreck)
                 || !wreck.resting() || wreck.state() == GeranWreck.State.EMPTY) return;
-        boolean live = wreck.state() == GeranWreck.State.LIVE;
+        boolean closed = wreck.state() == GeranWreck.State.LIVE, wired = wreck.state() == GeranWreck.State.OPEN;
         boolean tool = GeranWreck.cutters(mc.player.getMainHandItem()) || GeranWreck.cutters(mc.player.getOffhandItem());
         var use = mc.options.keyUse.getTranslatedKeyMessage();
-        var text = !live ? Component.translatable("kvn.wreck.pull",use)
+        var text = closed ? Component.translatable("kvn.wreck.open",use)
+                : !wired ? Component.translatable("kvn.wreck.pull",use)
                 : tool ? Component.translatable("kvn.wreck.cut",use) : Component.translatable("kvn.wreck.live");
         var g = event.getGuiGraphics();
-        int x=g.guiWidth()/2, y=g.guiHeight()/2+19, half=mc.font.width(text)/2+5;
-        int color = live ? tool ? 0xffffce72 : 0xffff7a5c : 0xff70ffc8;
+        int x=g.guiWidth()/2, y=g.guiHeight()/2+40, half=mc.font.width(text)/2+5;
+        int color = closed || wired && tool ? 0xffffce72 : wired ? 0xffff7a5c : 0xff70ffc8;
         g.fill(x-half,y-3,x+half,y+11,0xc4121720);
         g.drawCenteredString(mc.font,text,x,y,color);
         int done = wreck.progress();

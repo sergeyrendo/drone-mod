@@ -32,28 +32,6 @@ public final class Taper extends OrientedBox {
         return new Taper(part, index, center, half, rotation, moved);
     }
 
-    /**
-     * The part of a swept wing behind a plane across the fuselage, at this local Z. The root in front of the
-     * plane becomes a plain box up to it, and the wedge starts where its leading edge crosses the plane.
-     */
-    List<OrientedBox> behind(double z) {
-        double inner = side(20, 0, 2, -half.x), outer = side(20, 0, 2, half.x);
-        if (axis() != 0 || Math.max(inner, outer) <= z) return List.of(this);
-        // The end with the longer chord is the root. Its share of the length reaches past the plane.
-        int root = inner > outer ? -1 : 1;
-        double near = Math.max(inner, outer), far = Math.min(inner, outer);
-        double width = far >= z ? 2 * half.x : 2 * half.x * (near - z) / (near - far);
-        var rest = new ArrayList<OrientedBox>();
-        double depth = z + half.z;
-        if (depth > .02 && width > .02) rest.add(new OrientedBox(part, index,
-                center.add(rotate(rotation, new Vec3(root * (half.x - width / 2), 0, (z - half.z) / 2))),
-                new Vec3(width / 2, half.y, depth / 2), rotation));
-        double left = 2 * half.x - width;
-        if (left > .02) rest.add(cut(center.add(rotate(rotation, new Vec3(-root * (half.x - left / 2), 0, 0))),
-                new Vec3(left / 2, half.y, half.z), part));
-        return rest;
-    }
-
     static boolean at(double[] data, int i) {
         return data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 0;
     }

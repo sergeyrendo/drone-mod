@@ -35,14 +35,19 @@ import java.util.UUID;
 
 /** A downed Geran on the ground. It is solid, and its warhead stays live until the fuse is cut. */
 public final class GeranWreck extends Entity {
-    /** LIVE can still explode, SAFE has a cut fuse, EMPTY has given up its warhead. */
-    public enum State { LIVE, SAFE, EMPTY }
+    /** OPEN has lost the cover over the warhead, SAFE has its fuse wires cut too, EMPTY has given up the warhead. */
+    public enum State {
+        LIVE, OPEN, SAFE, EMPTY;
+        /** The warhead can still explode. */
+        public boolean live() { return this == LIVE || this == OPEN; }
+    }
 
     // Model-space planes shared by the mesh in HornetDebris and the solid parts here.
-    public static final double SHORT_WING = 1.16, LONG_WING = 2.04, BAY = 1.25;
+    public static final double SHORT_WING = 1.16, LONG_WING = 2.04;
     /** Height of the propeller shaft above the underside of the hull. */
     public static final double BELLY = .215;
-    static final int CUT_TICKS = 60, PULL_TICKS = 40;
+    static final int OPEN_TICKS = 40, CUT_TICKS = 60, PULL_TICKS = 40;
+    private static final int WIRES = 4;
     private static final int EMPTY_LIFE = 20 * 60 * 5, PAUSE = 8;
     private static final double BLAST_TRIGGER = 12;
     private static final double[] KEEL = {-1.9, -1.1, -.4, .4, 1.1, 1.8, 2.5};
@@ -129,10 +134,12 @@ public final class GeranWreck extends Entity {
         if ((torn & (side > 0 ? 1 : 2)) != 0) return variant.wingRoot();
         return side == shortSide(seed) ? SHORT_WING : LONG_WING;
     }
-    public State state() { return State.values()[Mth.clamp(entityData.get(STATE), 0, 2)]; }
+    public State state() { return State.values()[Mth.clamp(entityData.get(STATE), 0, 3)]; }
     public boolean resting() { return entityData.get(RESTING); }
-    /** Work on the fuse or the warhead, in percent. */
+    /** Work on the cover, the wires or the warhead, in percent. */
     public int progress() { return entityData.get(PROGRESS); }
+    /** The wires under the cover are cut one after another. */
+    public static int wiresCut(int percent) { return percent * WIRES / 100; }
 
     /** The wing that broke off closer to the hull. HornetDebris draws the same number first. */
     public static int shortSide(long seed) { return RandomSource.create(seed).nextBoolean() ? 1 : -1; }
@@ -164,19 +171,12 @@ public final class GeranWreck extends Entity {
         boolean empty = state() == State.EMPTY;
         var parts = new ArrayList<OrientedBox>();
         for (var box : Airframe.hull(variant, center(), q, propeller())) {
-            box = Airframe.trim(box, center(), q, right, left, -99, empty ? BAY : 99);
+            box = Airframe.trim(box, center(), q, right, left, -99);
             if (box == null) continue;
-            if (!empty) parts.add(box);
-            else if (box instanceof Taper taper) {
-                double bay = BAY - OrientedBox.rotate(new Quaternionf(q).conjugate(), box.center.subtract(center())).z;
-                for (var rest : taper.behind(bay)) parts.add(rest.cut(rest.center, rest.half, bare(rest.part)));
-            } else parts.add(box.cut(box.center, box.half, bare(box.part)));
+            // The nose stays on without its charge.
+            parts.add(empty && box.part == OrientedBox.Part.POD ? box.cut(box.center, box.half, OrientedBox.Part.BODY) : box);
         }
         return parts;
-    }
-
-    private static OrientedBox.Part bare(OrientedBox.Part part) {
-        return part == OrientedBox.Part.POD ? OrientedBox.Part.BODY : part;
     }
 
     @Override public boolean canBeCollidedWith() { return isAlive() && resting(); }
@@ -266,8 +266,8 @@ public final class GeranWreck extends Entity {
         if (!(level() instanceof ServerLevel server) || isRemoved() || isInvulnerableTo(source) || !(amount > 0)) return false;
         if (source.is(DamageTypeTags.IS_EXPLOSION)) {
             // Neighbours go off one after another instead of nesting their explosions.
-            if (state() == State.LIVE && amount >= BLAST_TRIGGER && fuse == 0) fuse = 2 + random.nextInt(4);
-            return state() == State.LIVE;
+            if (state().live() && amount >= BLAST_TRIGGER && fuse == 0) fuse = 2 + random.nextInt(4);
+            return state().live();
         }
         if (!(source.getDirectEntity() instanceof Projectile shot)) return false;
         var bounds = new ModelBounds(parts());
@@ -278,13 +278,13 @@ public final class GeranWreck extends Entity {
     }
 
     void strike(ServerLevel server, Vec3 point, OrientedBox.Part part, Vec3 direction) {
-        if (state() == State.LIVE && Airframe.reachesWarhead(parts(), part, point, direction)) detonate(server);
+        if (state().live() && Airframe.reachesWarhead(parts(), part, point, direction)) detonate(server);
         else server.playSound(null, point.x, point.y, point.z, KvnMod.AIRFRAME_HIT.near().get(),
                 SoundSource.NEUTRAL, .6f, .95f);
     }
 
     private void detonate(ServerLevel server) {
-        if (isRemoved() || state() != State.LIVE) return;
+        if (isRemoved() || !state().live()) return;
         var burst = new HornetBurst(getId(), variant, center(), Vec3.ZERO, new Quaternionf(entityData.get(ROTATION)),
                 0, propeller(), HornetBurst.Damage.BLAST, torn(), cuts());
         burst.send(server, this);
@@ -295,7 +295,7 @@ public final class GeranWreck extends Entity {
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
         var state = state();
         if (state == State.EMPTY || !resting() || player.isSpectator()) return InteractionResult.PASS;
-        boolean cutting = state == State.LIVE;
+        boolean cutting = state == State.OPEN;
         var held = player.getItemInHand(hand);
         // Let the other hand use the tool it holds.
         if (cutting && !cutters(held)) return InteractionResult.PASS;
@@ -309,16 +309,22 @@ public final class GeranWreck extends Entity {
         work = resumed ? work + (int)(now - touched) : 0;
         worker = player.getUUID();
         touched = now;
-        int total = cutting ? CUT_TICKS : PULL_TICKS;
+        int total = state == State.LIVE ? OPEN_TICKS : cutting ? CUT_TICKS : PULL_TICKS;
         if (work < total) {
-            entityData.set(PROGRESS, Math.max(1, 100 * work / total));
-            if (!resumed || before / 12 != work / 12)
+            int done = 100 * work / total;
+            entityData.set(PROGRESS, Math.max(1, done));
+            // One snip for every wire, a steady creak for the cover and the charge.
+            if (cutting ? resumed && wiresCut(done) != wiresCut(100 * before / total) : !resumed || before / 12 != work / 12)
                 server.playSound(null, getX(), getY(), getZ(), cutting ? SoundEvents.SHEEP_SHEAR : SoundEvents.CHAIN_STEP,
                         SoundSource.BLOCKS, .5f, cutting ? 1.5f : .8f);
             return InteractionResult.SUCCESS;
         }
         stopWork();
-        if (cutting) {
+        if (state == State.LIVE) {
+            entityData.set(STATE, (byte)State.OPEN.ordinal());
+            server.playSound(null, getX(), getY(), getZ(), SoundEvents.IRON_TRAPDOOR_OPEN, SoundSource.BLOCKS, .8f, 1.1f);
+            player.displayClientMessage(Component.translatable("kvn.wreck.opened"), true);
+        } else if (cutting) {
             entityData.set(STATE, (byte)State.SAFE.ordinal());
             held.hurtAndBreak(1, player, hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND);
             server.playSound(null, getX(), getY(), getZ(), SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, .7f, 1.5f);

@@ -12,6 +12,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.client.resources.model.ModelResourceLocation;
+import net.minecraft.util.FastColor;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 
@@ -184,7 +185,8 @@ final class HornetSkin {
     record Vertex(Vec3 pos, float u, float v, int rgb) {
         Vertex(Vec3 pos,float u,float v) { this(pos,u,v,0xffffff); }
         Vertex between(Vertex b, double t) {
-            return new Vertex(pos.lerp(b.pos,t), (float)(u+(b.u-u)*t), (float)(v+(b.v-v)*t));
+            return new Vertex(pos.lerp(b.pos,t), (float)(u+(b.u-u)*t), (float)(v+(b.v-v)*t),
+                    rgb==b.rgb ? rgb : FastColor.ARGB32.lerp((float)t,rgb,b.rgb)&0xffffff);
         }
     }
 
@@ -271,9 +273,9 @@ final class HornetSkin {
             (tail ? hull : whole).add(face);
         }
         List<Face> stub=new ArrayList<>();
-        for (var face:whole) face.split(axis,root,stub,lost);
+        double depth=variant.geran() ? .17 : .075;
+        section.fracture(whole,axis,root,depth,depth*.95,variant.ordinal()*31L+side,stub,lost,120);
         if (lost.isEmpty()) return faces;
-        section.seal(stub,axis,root,new Vec3(0,1,0),stub,lost,120);
         for (int i=0;i<2;i++) {
             double z=variant.geran() ? i==0 ? .35 : -1.05 : i==0 ? .16 : -.14;
             stub=cut(stub,new Vec3(side*(root-.03),.03,z),(variant.geran() ? .19 : .1)-.04*i,side*31L+i,section);

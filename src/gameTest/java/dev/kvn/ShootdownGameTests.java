@@ -191,9 +191,12 @@ public class ShootdownGameTests {
 
             var player = player(test);
             player.setPos(wreck.position().add(1.5, 0, 0));
+            // The cover comes off by hand. The wires under it need a tool, and the charge stays live until they are cut.
             player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            work(test, wreck, player, GeranWreck.State.OPEN);
             wreck.interact(player, InteractionHand.MAIN_HAND);
-            test.assertTrue(wreck.state() == GeranWreck.State.LIVE && wreck.progress() == 0, variant + " was defused by hand");
+            test.assertTrue(wreck.state() == GeranWreck.State.OPEN && wreck.progress() == 0, variant + " was defused by hand");
+            test.assertTrue(wreck.state().live(), variant + " lost its fuse with the cover");
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(KvnMod.CUTTERS.get()));
             work(test, wreck, player, GeranWreck.State.SAFE);
             test.assertTrue(player.getInventory().countItem(KvnMod.GERAN_WARHEAD.get()) == 0, "Warhead came out too early");
@@ -207,16 +210,10 @@ public class ShootdownGameTests {
             work(test, wreck, player, GeranWreck.State.EMPTY);
             test.assertTrue(player.getInventory().countItem(KvnMod.GERAN_WARHEAD.get()) == 1, variant + " gave no warhead");
             test.assertTrue(wreck.parts().stream().noneMatch(box -> box.part == OrientedBox.Part.POD), variant + " kept its payload");
-            // Nothing is left in front of the opened bay, and the hull behind it stays solid.
-            Vec3 center = wreck.center();
-            var pose = wreck.orientation(1);
-            for (double x = -2; x <= 2; x += .25) for (double y = -.2; y <= .25; y += .09) {
-                Vec3 front = center.add(OrientedBox.rotate(pose, new Vec3(x, y, GeranWreck.BAY + .05)));
-                test.assertTrue(wreck.parts().stream().noneMatch(box -> box.contains(front)), variant + " invisible nose at " + x);
-            }
-            for (double x : new double[]{0, .4, -.4}) {
-                Vec3 behind = center.add(OrientedBox.rotate(pose, new Vec3(x, .03, .5)));
-                test.assertTrue(wreck.parts().stream().anyMatch(box -> box.contains(behind)), variant + " hole in the hull at " + x);
+            // The nose and the hull behind it stay solid.
+            for (double z : new double[]{2.2, 1.8, 1.4, .5}) {
+                Vec3 hull = wreck.center().add(OrientedBox.rotate(wreck.orientation(1), new Vec3(0, .03, z)));
+                test.assertTrue(wreck.parts().stream().anyMatch(box -> box.contains(hull)), variant + " hole in the hull at " + z);
             }
             wreck.discard();
         }
@@ -231,6 +228,13 @@ public class ShootdownGameTests {
         test.assertTrue(wreck.isAlive(), "A round in the tail set off the wreck");
         shoot(wreck, wreck.center().add(OrientedBox.rotate(wreck.orientation(1), new Vec3(0, 0, 1.8))));
         test.assertTrue(wreck.isRemoved(), "The live warhead ignored a round");
+        // An open cover does not make it safe.
+        var open = wreck(test, WingVariant.GERAN_2_WHITE);
+        var player = player(test);
+        player.setPos(open.position().add(1.5, 0, 0));
+        work(test, open, player, GeranWreck.State.OPEN);
+        shoot(open, open.center().add(OrientedBox.rotate(open.orientation(1), new Vec3(0, 0, 1.8))));
+        test.assertTrue(open.isRemoved(), "The warhead under the open cover ignored a round");
         test.succeed();
     }
 

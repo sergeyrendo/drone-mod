@@ -23,6 +23,8 @@ import java.util.function.BiConsumer;
 @EventBusSubscriber(modid = KvnMod.ID, value = Dist.CLIENT)
 public final class ShootdownBench {
     private static final boolean ENABLED = Boolean.getBoolean("kvn.shootdown.benchmark");
+    private static final WingVariant[] GERANS = {WingVariant.GERAN_2_WHITE, WingVariant.GERAN_2_BLACK, WingVariant.GERAN_4};
+    private static final int STEPS = 245;
     private static final int X = 112, Y = 90, Z = 224;
     private static int tick = -1, id = -1;
     private static long deadline;
@@ -86,6 +88,7 @@ public final class ShootdownBench {
         if (mc.level == null || mc.player == null) return;
         tick++;
         if (tick < 250) mc.options.hideGui = true;
+        if (tick >= 200) defuse(mc, (tick - 200) / STEPS, (tick - 200) % STEPS);
         switch (tick) {
             case 1 -> server((level, player) -> {
                 level.setDayTime(4000);
@@ -115,7 +118,6 @@ public final class ShootdownBench {
             case 75 -> mc.getEntityRenderDispatcher().setRenderHitBoxes(true);
             case 78 -> capture = "wing-hitbox.png";
             case 79 -> mc.getEntityRenderDispatcher().setRenderHitBoxes(false);
-            case 440 -> mc.getEntityRenderDispatcher().setRenderHitBoxes(true);
             case 72 -> capture = "wing-12.png";
             case 84 -> capture = "wing-24.png";
             case 100 -> { craft.getServer().execute(() -> craft.discard()); spawn(WingVariant.GERAN_4, 60, null); }
@@ -130,43 +132,70 @@ public final class ShootdownBench {
             case 163 -> capture = "missile-03.png";
             case 172 -> capture = "missile-12.png";
             case 186 -> capture = "missile-26.png";
-            case 200 -> spawn(WingVariant.GERAN_4, 9, plane -> {
-                plane.setYRot(35);
-                for (int i = 0; i < 6; i++) plane.puncture(wing(plane, -1.1 - .1 * i, -.7), 2);
-            });
-            case 262 -> {
-                expect(wreck(mc) != null && wreck(mc).resting(), "No wreck on the ground");
-                capture = "wreck-fresh.png";
-                server((level, player) -> player.getInventory().setItem(0, ItemStack.EMPTY));
-            }
-            case 275 -> capture = "wreck-hint.png";
-            case 280 -> server((level, player) -> {
-                player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-                player.getAbilities().mayfly = player.getAbilities().flying = true;
-                player.onUpdateAbilities();
-                player.getInventory().setItem(player.getInventory().selected, new ItemStack(KvnMod.CUTTERS.get()));
-            });
-            case 290 -> mc.options.keyUse.setDown(true);
-            case 320 -> { capture = "wreck-cutting.png"; expect(wreck(mc).progress() > 20, "No progress on the fuse"); }
-            case 372 -> {
-                expect(wreck(mc).state() != GeranWreck.State.LIVE, "Fuse was not cut by holding the button");
-                capture = "wreck-pull.png";
-            }
-            case 430 -> {
-                mc.options.keyUse.setDown(false);
-                expect(wreck(mc).state() == GeranWreck.State.EMPTY, "Warhead was not taken out");
-                expect(mc.player.getInventory().countItem(KvnMod.GERAN_WARHEAD.get()) == 1, "No warhead in the inventory");
-                capture = "wreck-empty.png";
-                mc.player.getInventory().selected = mc.player.getInventory().findSlotMatchingItem(new ItemStack(KvnMod.GERAN_WARHEAD.get()));
-            }
-            case 445 -> capture = "warhead-item.png";
-            case 455 -> {
-                LogUtils.getLogger().info("SHOOTDOWN scenes finished");
-                mc.stop();
-            }
             default -> {}
         }
         camera(mc);
+    }
+
+    /** Every Geran goes down and is taken apart with the button held, in the order of the real work. */
+    private static void defuse(Minecraft mc, int index, int step) {
+        if (index >= GERANS.length) {
+            if (step != 0) return;
+            LogUtils.getLogger().info("SHOOTDOWN scenes finished");
+            mc.stop();
+            return;
+        }
+        String name = GERANS[index].id();
+        var wreck = wreck(mc);
+        switch (step) {
+            case 0 -> {
+                server((level, player) -> level.getEntitiesOfClass(GeranWreck.class, new AABB(X, Y, Z, X, Y, Z).inflate(80)).forEach(Entity::discard));
+                spawn(GERANS[index], 9, plane -> {
+                    plane.setYRot(35);
+                    for (int i = 0; i < 6; i++) plane.puncture(wing(plane, index == 1 ? 1.1 + .1 * i : -1.1 - .1 * i, -.7), 2);
+                });
+            }
+            case 60 -> {
+                expect(wreck != null && wreck.resting() && wreck.variant() == GERANS[index], "No wreck on the ground");
+                capture = name + "-1-wreck.png";
+                server((level, player) -> {
+                    player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    player.getAbilities().mayfly = player.getAbilities().flying = true;
+                    player.onUpdateAbilities();
+                    player.getInventory().clearContent();
+                });
+            }
+            case 72 -> mc.options.keyUse.setDown(true);
+            case 92 -> { if (until(wreck.progress() > 45)) capture = name + "-2-cover.png"; }
+            case 112 -> {
+                if (until(wreck.state() == GeranWreck.State.OPEN)) mc.options.keyUse.setDown(false);
+            }
+            case 128 -> {
+                capture = name + "-3-open.png";
+                server((level, player) -> player.getInventory().setItem(player.getInventory().selected, new ItemStack(KvnMod.CUTTERS.get())));
+            }
+            case 140 -> mc.options.keyUse.setDown(true);
+            case 160 -> { if (until(wreck.progress() > 55)) capture = name + "-4-wires.png"; }
+            case 180 -> until(wreck.state() == GeranWreck.State.SAFE);
+            case 185 -> capture = name + "-5-safe.png";
+            case 195 -> { if (until(wreck.progress() > 65)) capture = name + "-6-pull.png"; }
+            case 215 -> {
+                if (!until(wreck.state() == GeranWreck.State.EMPTY)) return;
+                mc.options.keyUse.setDown(false);
+            }
+            case 222 -> {
+                expect(mc.player.getInventory().countItem(KvnMod.GERAN_WARHEAD.get()) == 1, "No warhead in the inventory");
+                capture = name + "-7-empty.png";
+            }
+            case 236 -> capture = name + "-8-side.png";
+            default -> {}
+        }
+    }
+
+    // The server may run behind a slow renderer. Stay on this tick until it has caught up.
+    private static boolean until(boolean ok) {
+        if (!ok) tick--;
+        return ok;
     }
 
     private static Hornet plane(Minecraft mc) {
@@ -175,13 +204,25 @@ public final class ShootdownBench {
 
     private static void camera(Minecraft mc) {
         if (tick < 42) return;
+        int step = tick < 200 ? -1 : (tick - 200) % STEPS;
+        if (step >= 58 && wreck(mc) != null) {
+            var wreck = wreck(mc);
+            // Over the nose while working, farther back to see the whole hull.
+            boolean far = step < 64 || step >= 226;
+            Vec3 at = nose(wreck, far ? new Vec3(0, 0, .6) : new Vec3(.1, .08, 1.78));
+            look(mc, at, nose(wreck, far ? new Vec3(-2.6, 2.2, 4) : new Vec3(-.75, 1.52, 2.35)));
+            mc.options.hideGui = false;
+            return;
+        }
         Entity target = plane(mc);
-        if (tick >= 250 || tick > 215 && target == null) target = wreck(mc);
+        if (step > 15 && target == null) target = wreck(mc);
         if (target != null) focus = target.position().add(0, .4, 0);
         if (focus == null) return;
-        boolean work = tick >= 264;
-        Vec3 from = focus.add(tick >= 145 && tick < 200 ? new Vec3(-9, 3, 10) : work ? new Vec3(-2.3, 1.4, 1.9) : tick > 215 ? new Vec3(-4, 2.6, 4) : view);
-        look(mc, focus.add(work ? new Vec3(0, -.3, 0) : Vec3.ZERO), from);
-        if (tick >= 264) mc.options.hideGui = false;
+        // Close behind the broken wing, then farther away.
+        look(mc, focus, focus.add(tick >= 145 ? new Vec3(-9, 3, 10) : tick < 68 ? new Vec3(2.6, 1.8, 1.6) : view));
+    }
+
+    private static Vec3 nose(GeranWreck wreck, Vec3 local) {
+        return wreck.center().add(OrientedBox.rotate(wreck.orientation(1), local));
     }
 }

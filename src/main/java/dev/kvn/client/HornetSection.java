@@ -1,5 +1,6 @@
 package dev.kvn.client;
 
+import it.unimi.dsi.fastutil.HashCommon;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.world.phys.Vec3;
 
@@ -90,6 +91,69 @@ final class HornetSection {
             start=left;
             left=right;
         }
+    }
+
+    /**
+     * Breaks a skin along a jagged line that wanders up to {@code depth} to both sides of a plane, with a tooth about
+     * every {@code step}. The line depends only on these and the seed, so panels that are cut apart from the hull, and a wreck and its flying tips, get the same teeth.
+     */
+    void fracture(List<Face> faces, Vec3 axis, double offset, double depth, double step, long seed,
+                  List<Face> low, List<Face> high, int shade) {
+        double length=axis.length();
+        Vec3 n=axis.scale(1/length), thickness=Math.abs(n.y)>.7 ? new Vec3(1,0,0) : new Vec3(0,1,0);
+        Vec3 across=thickness.cross(n).normalize();
+        double plane=offset/length, left=Double.POSITIVE_INFINITY, right=Double.NEGATIVE_INFINITY;
+        List<Face> rest=new ArrayList<>();
+        for (var face:faces) {
+            double near=Double.POSITIVE_INFINITY, far=Double.NEGATIVE_INFINITY;
+            for (var v:face.points()) {
+                double d=n.dot(v.pos())-plane;
+                near=Math.min(near,d);
+                far=Math.max(far,d);
+            }
+            if (far<=-depth) low.add(face);
+            else if (near>=depth) high.add(face);
+            else {
+                rest.add(face);
+                for (var v:face.points()) {
+                    double u=across.dot(v.pos());
+                    left=Math.min(left,u);
+                    right=Math.max(right,u);
+                }
+            }
+        }
+        if (rest.isEmpty()) return;
+        // Every strip between two teeth is cut by its own slanted plane. Neighbours meet on the line between them.
+        for (long i=(long)Math.floor(left/step)-1; !rest.isEmpty(); i++) {
+            double a=knot(seed,i,step), b=knot(seed,i+1,step);
+            if (b<=left) continue;
+            List<Face> strip=rest, next=new ArrayList<>();
+            if (b<right) {
+                strip=new ArrayList<>();
+                for (var face:rest) face.split(across,b,strip,next);
+            }
+            double from=depth*tooth(seed,i), slope=(depth*tooth(seed,i+1)-from)/(b-a);
+            Vec3 cut=n.subtract(across.scale(slope));
+            double at=plane+from-slope*a;
+            List<Face> below=new ArrayList<>();
+            for (var face:strip) face.split(cut,at,below,high);
+            seal(below,cut,at,thickness,below,high,shade);
+            low.addAll(below);
+            rest=next;
+        }
+    }
+
+    private static double knot(long seed,long i,double step) { return step*(i+.38*noise(seed,2*i)); }
+
+    // Mostly small teeth, with a deep notch or a long splinter now and then.
+    private static double tooth(long seed,long i) {
+        double v=noise(seed,2*i+1);
+        return v*(.35+.65*Math.abs(v));
+    }
+
+    private static double noise(long seed,long i) {
+        long h=HashCommon.murmurHash3(seed*0x9e3779b97f4a7c15L+i);
+        return (h>>11)*0x1p-52;
     }
 
     // Short bent strips inside the damaged skin. Two crossing ribbons keep

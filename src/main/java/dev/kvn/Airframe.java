@@ -138,7 +138,7 @@ public final class Airframe {
                 var wing = ((Hornet)drone).variant();
                 double root = wing.wingRoot();
                 box = trim(box, base.add(0, wing.pivot(), 0), attitude, (torn & 2) != 0 ? root : 99, (torn & 1) != 0 ? root : 99,
-                        wing.wingBack(), 99);
+                        wing.wingBack());
                 if (box == null) continue;
                 // Close the gap in the batch that the native rays and sweeps read.
                 System.arraycopy(parts, n * STRIDE, parts, i, STRIDE);
@@ -163,27 +163,23 @@ public final class Airframe {
     }
 
     /**
-     * What is left of a part after the airframe broke across a wing or the nose, or null.
+     * What is left of a part after the airframe broke across a wing, or null.
      * Right and left are distances from the centreline. Parts behind the back plane keep their full width.
      */
-    static OrientedBox trim(OrientedBox box, Vec3 pivot, Quaternionf q, double right, double left, double back, double nose) {
+    static OrientedBox trim(OrientedBox box, Vec3 pivot, Quaternionf q, double right, double left, double back) {
         var inverse = new Quaternionf(q).conjugate();
         Vec3 local = OrientedBox.rotate(inverse, box.center.subtract(pivot));
         if (local.z < back) right = left = 99;
         // A part that stands across the model's axes stays or goes as a whole. So does a taper
         // across its length, because the rest would no longer be a wedge.
         var x = OrientedBox.rotate(inverse, OrientedBox.rotate(box.rotation, new Vec3(1, 0, 0)));
-        var z = OrientedBox.rotate(inverse, OrientedBox.rotate(box.rotation, new Vec3(0, 0, 1)));
-        boolean alongX = Math.abs(x.x) > .999 && !(box instanceof Taper taper && taper.axis() != 0);
-        boolean alongZ = Math.abs(z.z) > .999 && !(box instanceof Taper taper && taper.axis() != 2);
-        double spanX = alongX ? box.half.x : 0, spanZ = alongZ ? box.half.z : 0;
-        double minX = Math.max(local.x - spanX, -right), maxX = Math.min(local.x + spanX, left);
-        double minZ = local.z - spanZ, maxZ = Math.min(local.z + spanZ, nose);
-        double width = maxX - minX, length = maxZ - minZ;
-        if (width < Math.min(.02, 2*spanX) - 1e-9 || length < Math.min(.02, 2*spanZ) - 1e-9) return null;
-        if (width > 2*spanX - 1e-6 && length > 2*spanZ - 1e-6) return box;
-        var center = pivot.add(OrientedBox.rotate(q, new Vec3((minX + maxX) / 2, local.y, (minZ + maxZ) / 2)));
-        return box.cut(center, new Vec3(alongX ? width / 2 : box.half.x, box.half.y, alongZ ? length / 2 : box.half.z), box.part);
+        boolean along = Math.abs(x.x) > .999 && !(box instanceof Taper taper && taper.axis() != 0);
+        double span = along ? box.half.x : 0;
+        double min = Math.max(local.x - span, -right), max = Math.min(local.x + span, left), width = max - min;
+        if (width < Math.min(.02, 2*span) - 1e-9) return null;
+        if (width > 2*span - 1e-6) return box;
+        var center = pivot.add(OrientedBox.rotate(q, new Vec3((min + max) / 2, local.y, local.z)));
+        return box.cut(center, new Vec3(width / 2, box.half.y, box.half.z), box.part);
     }
 
     public List<OrientedBox> boxes() { return boxes; }
